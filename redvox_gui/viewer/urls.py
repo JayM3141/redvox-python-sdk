@@ -4,6 +4,7 @@ from drf_yasg.views import get_schema_view
 from drf_yasg import openapi
 from . import views
 from . import auth_views
+from . import views_audio
 
 schema_view = get_schema_view(
    openapi.Info(
@@ -25,6 +26,24 @@ urlpatterns = [
     path('cli/', views.cli_runner, name='cli_runner'),
     path('analysis/', views.analysis, name='analysis'),
     path('cloud/', views.cloud, name='cloud'),
+    path('nextgen/', views_audio.nextgen_player_view, name='nextgen_player'),
+    path('nextgen/spa/', views_audio.nextgen_spa_view, name='nextgen_spa'),
+    path('aggregate-player/', views_audio.nextgen_player_view, name='aggregate_player'),
+    path('api/audio/catalog/', views_audio.api_audio_catalog, name='api_audio_catalog'),
+    path('api/audio/stream/<str:file_id>/', views_audio.api_audio_stream, name='api_audio_stream'),
+    path('api/audio/download/<str:file_id>/', views_audio.api_audio_download, name='api_audio_download'),
+    path('api/audio/continuous/', views_audio.api_audio_continuous, name='api_audio_continuous'),
+    path('api/audio/metadata/<str:file_id>/', views_audio.api_audio_metadata, name='api_audio_metadata'),
+    path('api/audio/upload/', views_audio.api_audio_upload, name='api_audio_upload'),
+    path('api/audio/cloud/catalog/', views_audio.api_audio_cloud_catalog, name='api_audio_cloud_catalog'),
+    path('api/audio/cloud/sync/', views_audio.api_audio_cloud_sync, name='api_audio_cloud_sync'),
+    path('api/audio/bulk_extract/', views_audio.api_audio_bulk_extract, name='api_audio_bulk_extract'),
+    path('api/audio/bulk_download/', views_audio.api_audio_bulk_download, name='api_audio_bulk_download'),
+    path('api/audio/multidevice/overlaps/', views_audio.api_multidevice_overlaps, name='api_multidevice_overlaps'),
+    path('api/audio/multidevice/aligned/', views_audio.api_multidevice_aligned, name='api_multidevice_aligned'),
+    path('api/audio/multidevice/channel_stream/', views_audio.api_multidevice_channel_stream, name='api_multidevice_channel_stream'),
+    path('api/audio/multidevice/export_merged/', views_audio.api_multidevice_export_merged, name='api_multidevice_export_merged'),
+    path('api/audio/multidevice/demo_array/', views_audio.api_multidevice_demo_array, name='api_multidevice_demo_array'),
     path('samples/', views.samples, name='samples'),
     path('samples/download/<str:filename>/', views.download_sample, name='download_sample'),
     path('api/info/', views.api_info, name='api_info'),

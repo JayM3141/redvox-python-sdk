@@ -1,0 +1,2181 @@
+{% extends "viewer/base.html" %}
+{% load static %}
+
+{% block title %}RedVox Next-Gen &bull; Continuous Audio Playback &amp; Multi-Device Sync Suite{% endblock %}
+{% block nav_nextgen %}active{% endblock %}
+
+{% block content %}
+<div id="nextgen-app-root">
+    <div id="vue-app">
+        <!-- Hidden file input for multi-file upload -->
+        <input ref="uploadInput" type="file" multiple accept=".rdvxm,.rdvxz" class="d-none" @change="handleFileUpload" />
+
+        <!-- Toast / Notification Banner -->
+        <div v-if="notice.message" class="alert d-flex align-items-center justify-content-between py-2 px-3 mb-3 border-0 shadow-sm"
+             :class="notice.type === 'error' ? 'alert-danger' : (notice.type === 'warning' ? 'alert-warning' : 'alert-info')">
+            <div class="small fw-semibold"><i class="bi bi-info-circle me-2"></i>[[ notice.message ]]</div>
+            <button type="button" class="btn-close btn-sm" @click="notice.message = ''"></button>
+        </div>
+
+        <!-- Loading state -->
+        <div class="glass-panel p-5 text-center my-4" v-if="loading && !catalog.total_files">
+            <div class="spinner-border text-danger mb-3" role="status"></div>
+            <h4 class="text-white">Initializing RedVox Next-Gen Continuous Audio Playback Engine...</h4>
+            <p class="text-secondary small">Indexing API 900 &amp; 1000 packets, multi-device overlaps, and 2015–2026+ chronologies.</p>
+        </div>
+
+        <div v-else>
+            <!-- Top Header -->
+            <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-3">
+                <div>
+                    <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
+                        <span class="badge rounded-pill bg-danger px-3 py-1 font-mono" style="font-size: 0.72rem;">NEXT-GEN SUITE</span>
+                        <span class="badge rounded-pill bg-dark border border-secondary text-info px-3 py-1 font-mono" style="font-size: 0.72rem;">CONTINUOUS AUDIO PLAYBACK</span>
+                        <span class="badge rounded-pill bg-dark border border-success text-success px-3 py-1 font-mono" style="font-size: 0.72rem;">MULTI-DEVICE ARRAY SYNC</span>
+                    </div>
+                    <h2 class="text-dark fw-bold mb-0" style="letter-spacing: -0.5px;">Acoustic, Infrasound &amp; Multi-Device Master Console</h2>
+                    <p class="text-muted small mb-0">
+                        RedVox Server Cloud Sync &bull; Continuous Chronological Multi-File Playback &bull; Bulk ZIP/WAV Extraction &bull; All Years (2015–2026+) &bull; Dual/Multi-Phone Synchronized Mixer &amp; Holistic Overlap Export
+                    </p>
+                </div>
+
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <button @click="triggerUploadPicker" :disabled="uploading" class="btn btn-outline-dark btn-sm rounded-pill px-3 py-2 fw-semibold d-flex align-items-center gap-2">
+                        <i class="bi bi-upload"></i>
+                        <span v-if="uploading">Uploading...</span>
+                        <span v-else>Upload .rdvxm/.rdvxz</span>
+                    </button>
+                    <button @click="openCloudModal" class="btn btn-info btn-sm text-dark rounded-pill px-3 py-2 fw-semibold d-flex align-items-center gap-2">
+                        <i class="bi bi-cloud-arrow-down-fill"></i> RedVox Server Sync
+                    </button>
+                    <button @click="loadCatalog(true)" class="btn btn-danger btn-sm rounded-pill px-3 py-2 fw-semibold d-flex align-items-center gap-2">
+                        <i class="bi bi-arrow-clockwise"></i> Refresh Catalog
+                    </button>
+                </div>
+            </div>
+
+            <!-- KPI Summary Banner -->
+            <div class="row g-3 mb-4">
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <div class="glass-panel p-3 h-100 d-flex align-items-center gap-3">
+                        <div class="kpi-icon-square bg-danger-subtle text-danger border border-danger-subtle rounded-3 d-flex align-items-center justify-content-center" style="width: 48px; height: 48px;">
+                            <i class="bi bi-file-earmark-music fs-4"></i>
+                        </div>
+                        <div>
+                            <span class="text-secondary text-uppercase fw-semibold" style="font-size: 0.68rem; letter-spacing: 0.5px;">Accessible Audio Files</span>
+                            <div class="d-flex align-items-baseline gap-2 mt-1">
+                                <h3 class="text-white fw-bold mb-0 font-mono">[[ catalog.total_files ]]</h3>
+                                <span class="badge rounded-pill bg-danger-subtle text-danger small" style="font-size: 0.65rem;">API 900 &amp; 1000</span>
+                            </div>
+                            <span class="text-secondary" style="font-size: 0.72rem;">Filtered view: [[ filteredTracks.length ]] files</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <div class="glass-panel p-3 h-100 d-flex align-items-center gap-3">
+                        <div class="kpi-icon-square bg-info-subtle text-info border border-info-subtle rounded-3 d-flex align-items-center justify-content-center" style="width: 48px; height: 48px;">
+                            <i class="bi bi-clock-history fs-4"></i>
+                        </div>
+                        <div>
+                            <span class="text-secondary text-uppercase fw-semibold" style="font-size: 0.68rem; letter-spacing: 0.5px;">Total Audio Playtime</span>
+                            <div class="d-flex align-items-baseline gap-2 mt-1">
+                                <h3 class="text-info fw-bold mb-0 font-mono">[[ catalog.total_duration_formatted ]]</h3>
+                                <span class="badge rounded-pill bg-info-subtle text-info small" style="font-size: 0.65rem;">[[ catalog.total_duration_seconds ]]s</span>
+                            </div>
+                            <span class="text-secondary" style="font-size: 0.72rem;">Years selectable: [[ yearRangeLabel ]]</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <div class="glass-panel p-3 h-100 d-flex align-items-center gap-3">
+                        <div class="kpi-icon-square bg-primary-subtle text-primary border border-primary-subtle rounded-3 d-flex align-items-center justify-content-center" style="width: 48px; height: 48px;">
+                            <i class="bi bi-broadcast fs-4"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <span class="text-secondary text-uppercase fw-semibold" style="font-size: 0.68rem; letter-spacing: 0.5px;">RedVox Stations / Devices</span>
+                            <div class="d-flex align-items-baseline gap-2 mt-1">
+                                <h3 class="text-white fw-bold mb-0 font-mono">[[ catalog.total_stations ]]</h3>
+                                <span class="badge rounded-pill bg-success-subtle text-success small" style="font-size: 0.65rem;">Multi-Device Ready</span>
+                            </div>
+                            <span class="text-secondary d-block text-truncate" style="font-size: 0.72rem;">[[ catalog.stations ? catalog.stations.join(', ') : 'None' ]]</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <div class="glass-panel p-3 h-100 d-flex align-items-center gap-3 cursor-pointer" @click="switchToMultiDevice">
+                        <div class="kpi-icon-square bg-success-subtle text-success border border-success-subtle rounded-3 d-flex align-items-center justify-content-center" style="width: 48px; height: 48px;">
+                            <i class="bi bi-layers-half fs-4"></i>
+                        </div>
+                        <div>
+                            <span class="text-secondary text-uppercase fw-semibold" style="font-size: 0.68rem; letter-spacing: 0.5px;">Aligned Device Overlaps</span>
+                            <div class="d-flex align-items-baseline gap-2 mt-1">
+                                <h3 class="text-success fw-bold mb-0 font-mono">[[ catalog.overlap_windows_count || overlapWindows.length ]]</h3>
+                                <span class="badge rounded-pill bg-success text-white small" style="font-size: 0.65rem;">Open Studio &rarr;</span>
+                            </div>
+                            <span class="text-secondary" style="font-size: 0.72rem;">Simultaneous multi-stream &amp; merge</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Main Workspace Mode Switcher -->
+            <ul class="nav nav-pills mb-4 gap-2">
+                <li class="nav-item">
+                    <button class="nav-link fw-semibold px-4 py-2 d-flex align-items-center gap-2"
+                            :class="activeTab === 'chronological' ? 'active bg-danger text-white shadow-sm' : 'bg-white text-dark border'"
+                            @click="activeTab = 'chronological'">
+                        <i class="bi bi-music-note-list"></i>
+                        Chronological Playback &amp; Bulk Extraction
+                    </button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link fw-semibold px-4 py-2 d-flex align-items-center gap-2"
+                            :class="activeTab === 'multidevice' ? 'active bg-danger text-white shadow-sm' : 'bg-white text-dark border'"
+                            @click="switchToMultiDevice">
+                        <i class="bi bi-sliders2-vertical"></i>
+                        Multi-Device Array &amp; Simultaneous Sync Studio
+                        <span class="badge rounded-pill" :class="activeTab === 'multidevice' ? 'bg-light text-danger' : 'bg-success text-white'">
+                            [[ overlapWindows.length ]] Overlaps
+                        </span>
+                    </button>
+                </li>
+            </ul>
+
+            <!-- ====================================================================== -->
+            <!-- TAB 1: CHRONOLOGICAL CONTINUOUS PLAYBACK & BULK EXTRACTION             -->
+            <!-- ====================================================================== -->
+            <div v-show="activeTab === 'chronological'">
+                <!-- Real-Time Audio Spectrum & Oscilloscope Visualizer -->
+                <div class="glass-panel p-4 mb-4">
+                    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="live-indicator-dot" :class="{ 'live-pulse': isPlaying }"></span>
+                            <h5 class="text-white fw-bold mb-0">Real-Time Acoustic &amp; Infrasonic Visualizer</h5>
+                            <span v-if="continuousStreamMode" class="badge bg-info text-dark font-mono">STITCHED CONTINUOUS STREAM</span>
+                        </div>
+                        <div class="btn-group btn-group-sm" role="group">
+                            <button type="button" @click="visMode = 'split'" :class="{ 'btn-danger': visMode === 'split', 'btn-outline-secondary text-light': visMode !== 'split' }" class="btn">Dual Display</button>
+                            <button type="button" @click="visMode = 'bars'" :class="{ 'btn-danger': visMode === 'bars', 'btn-outline-secondary text-light': visMode !== 'bars' }" class="btn">Frequency Spectrum</button>
+                            <button type="button" @click="visMode = 'wave'" :class="{ 'btn-danger': visMode === 'wave', 'btn-outline-secondary text-light': visMode !== 'wave' }" class="btn">Oscilloscope</button>
+                        </div>
+                    </div>
+
+                    <div class="visualizer-canvas-wrap position-relative rounded-3 overflow-hidden border border-secondary border-opacity-25" style="height: 150px; background: #070a12;">
+                        <canvas ref="canvasEl" class="w-100 h-100 d-block"></canvas>
+                        <div v-if="!currentTrack && !continuousStreamMode" class="canvas-empty-overlay position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center text-secondary small">
+                            <span>Select any track below or click "Play Continuous Stream" to begin chronological audio playback</span>
+                        </div>
+                    </div>
+
+                    <div v-if="currentTrack" class="d-flex align-items-center justify-content-between mt-3 pt-2 border-top border-secondary border-opacity-25 flex-wrap gap-2 text-secondary small">
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <span class="badge" :class="currentTrack.api_version === 'API 1000' ? 'bg-danger' : 'bg-success'">[[ currentTrack.api_version ]]</span>
+                            <strong class="text-white">[[ currentTrack.filename ]]</strong>
+                            <span class="text-info font-mono">Station: [[ currentTrack.station_id ]]</span>
+                            <span v-if="currentTrack.device" class="badge bg-dark border border-secondary text-light">[[ currentTrack.device ]]</span>
+                        </div>
+                        <div class="d-flex align-items-center gap-3 font-mono" style="font-size: 0.78rem;">
+                            <span>Rate: <strong class="text-white">[[ currentTrack.sample_rate_hz ]] Hz</strong></span>
+                            <span>Duration: <strong class="text-white">[[ currentTrack.duration_formatted ]]</strong></span>
+                            <span>UTC: <strong class="text-info">[[ currentTrack.display_datetime ]]</strong></span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Chronological Archive, All-Years Selector & Bulk Extraction Panel -->
+                <div class="glass-panel p-4 mb-5 pb-5">
+                    <!-- Header + Tree / Queue Mode -->
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-3">
+                        <div>
+                            <h5 class="text-white fw-bold mb-1">Chronological Archive &amp; Bulk Extraction</h5>
+                            <p class="text-secondary small mb-0">Select any year (2015 through 2026+), filter by station or date range, stream continuously across files, or bulk download WAV/ZIP archives.</p>
+                        </div>
+                        <div class="btn-group btn-group-sm">
+                            <button type="button" @click="viewMode = 'tree'" :class="{ 'btn-danger': viewMode === 'tree', 'btn-outline-secondary text-light': viewMode !== 'tree' }" class="btn fw-semibold">
+                                <i class="bi bi-diagram-3 me-1"></i> Year / Month / Day Tree
+                            </button>
+                            <button type="button" @click="viewMode = 'playlist'" :class="{ 'btn-danger': viewMode === 'playlist', 'btn-outline-secondary text-light': viewMode !== 'playlist' }" class="btn fw-semibold">
+                                <i class="bi bi-music-note-list me-1"></i> Chronological Queue
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- ALL-YEARS SELECTOR (2015 .. 2026, 2027+) -->
+                    <div class="p-3 rounded-3 bg-black bg-opacity-40 border border-secondary border-opacity-25 mb-3">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                            <span class="text-info fw-semibold small text-uppercase font-mono">
+                                <i class="bi bi-calendar-range me-1"></i> Select Year (All Years Including 2026+)
+                            </span>
+                            <div class="d-flex align-items-center gap-2">
+                                <select v-model="selectedYear" class="form-select form-select-sm bg-dark text-white border-secondary font-mono" style="width: auto;">
+                                    <option value="ALL">All Years ([[ catalog.total_files ]] files)</option>
+                                    <option v-for="yr in selectableYearsDesc" :key="'opt-' + yr" :value="String(yr)">
+                                        [[ yr ]] ([[ yearFileCount(yr) ]] files)
+                                    </option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="d-flex flex-wrap gap-1">
+                            <button @click="selectedYear = 'ALL'"
+                                    class="btn btn-sm font-mono py-0 px-2"
+                                    :class="selectedYear === 'ALL' ? 'btn-info text-dark fw-bold' : 'btn-outline-secondary text-light'">
+                                ALL
+                            </button>
+                            <button v-for="yr in selectableYearsDesc" :key="'pill-' + yr"
+                                    @click="selectedYear = String(yr)"
+                                    class="btn btn-sm font-mono py-0 px-2"
+                                    :class="selectedYear === String(yr) ? 'btn-danger text-white fw-bold' : (yearFileCount(yr) > 0 ? 'btn-outline-info text-info' : 'btn-outline-secondary text-secondary')">
+                                [[ yr ]]
+                                <span v-if="yearFileCount(yr) > 0" class="badge bg-dark text-info ms-1" style="font-size: 0.62rem;">[[ yearFileCount(yr) ]]</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Search, Station, API, Source & Date-Range Filters -->
+                    <div class="row g-2 align-items-end mb-3 pb-3 border-bottom border-secondary border-opacity-25">
+                        <div class="col-12 col-md-3">
+                            <label class="form-label text-secondary mb-1" style="font-size: 0.72rem;">Search</label>
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text bg-dark border-secondary text-secondary"><i class="bi bi-search"></i></span>
+                                <input v-model="searchQuery" type="text" class="form-control bg-dark border-secondary text-white" placeholder="Station, filename, date..." />
+                                <button v-if="searchQuery" @click="searchQuery = ''" class="btn btn-outline-secondary" type="button">&times;</button>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label text-secondary mb-1" style="font-size: 0.72rem;">Station / Device</label>
+                            <select v-model="stationFilter" class="form-select form-select-sm bg-dark border-secondary text-white font-mono">
+                                <option value="ALL">All Stations ([[ catalog.total_stations ]])</option>
+                                <option v-for="st in catalog.station_details" :key="st.station_id" :value="st.station_id">
+                                    [[ st.station_id ]] ([[ st.count ]])
+                                </option>
+                            </select>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label text-secondary mb-1" style="font-size: 0.72rem;">API / Source</label>
+                            <select v-model="apiFilter" class="form-select form-select-sm bg-dark border-secondary text-white">
+                                <option value="ALL">All Formats</option>
+                                <option value="API 1000">API 1000 (.rdvxm)</option>
+                                <option value="API 900">API 900 (.rdvxz)</option>
+                            </select>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label text-secondary mb-1" style="font-size: 0.72rem;">Start UTC</label>
+                            <input v-model="dateStart" type="datetime-local" class="form-control form-control-sm bg-dark border-secondary text-white" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label text-secondary mb-1" style="font-size: 0.72rem;">End UTC</label>
+                            <input v-model="dateEnd" type="datetime-local" class="form-control form-control-sm bg-dark border-secondary text-white" />
+                        </div>
+                        <div class="col-12 col-md-1">
+                            <button @click="resetFilters" class="btn btn-outline-secondary btn-sm w-100" title="Clear all filters">Reset</button>
+                        </div>
+                    </div>
+
+                    <!-- Continuous Stream & Bulk Extraction / Download Toolbar -->
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 p-2 px-3 rounded-3 bg-dark bg-opacity-75 border border-secondary border-opacity-25 mb-3">
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <button @click="toggleSelectAllFiltered" class="btn btn-outline-light btn-sm py-1">
+                                <i class="bi" :class="allFilteredSelected ? 'bi-check-square-fill text-info' : 'bi-square'"></i>
+                                [[ allFilteredSelected ? 'Deselect All' : 'Select All (' + filteredTracks.length + ')' ]]
+                            </button>
+                            <span class="text-secondary small font-mono" v-if="selectedTrackIds.length">
+                                <strong class="text-info">[[ selectedTrackIds.length ]]</strong> selected
+                            </span>
+                            <span class="text-secondary small font-mono" v-else>
+                                Actions apply to all <strong class="text-white">[[ filteredTracks.length ]]</strong> filtered files
+                            </span>
+                        </div>
+
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <select v-model="continuousGapMode" class="form-select form-select-sm bg-black text-light border-secondary" style="width: auto;" title="Gap handling for stitched continuous stream / WAV">
+                                <option value="skip">Continuous: Skip Gaps (Seamless)</option>
+                                <option value="pad">Continuous: Real-Time Silence Gaps</option>
+                            </select>
+
+                            <button @click="playStitchedContinuous" :disabled="!activeTargetTracks.length" class="btn btn-info btn-sm text-dark fw-semibold">
+                                <i class="bi bi-soundwave me-1"></i> Play Stitched Stream
+                            </button>
+
+                            <div class="btn-group btn-group-sm">
+                                <button @click="downloadBulk('zip_wav')" :disabled="!activeTargetTracks.length" class="btn btn-danger fw-semibold">
+                                    <i class="bi bi-file-earmark-zip me-1"></i> Bulk Download WAVs (ZIP)
+                                </button>
+                                <button type="button" class="btn btn-danger dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" :disabled="!activeTargetTracks.length"></button>
+                                <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end shadow">
+                                    <li><a class="dropdown-item" href="#" @click.prevent="downloadBulk('zip_wav')"><i class="bi bi-file-earmark-music me-2 text-info"></i>ZIP — Extracted 16-bit WAVs + Manifest</a></li>
+                                    <li><a class="dropdown-item" href="#" @click.prevent="downloadBulk('zip_wav', true)"><i class="bi bi-collection-play me-2 text-info"></i>ZIP — WAVs + Continuous Stitched per Station</a></li>
+                                    <li><a class="dropdown-item" href="#" @click.prevent="downloadBulk('zip_both')"><i class="bi bi-archive me-2 text-warning"></i>ZIP — Both Extracted WAVs &amp; Raw .rdvxm/.rdvxz</a></li>
+                                    <li><a class="dropdown-item" href="#" @click.prevent="downloadBulk('zip_raw')"><i class="bi bi-file-earmark-binary me-2 text-secondary"></i>ZIP — Raw RedVox Packets Only</a></li>
+                                    <li><hr class="dropdown-divider"></li>
+                                    <li><a class="dropdown-item" href="#" @click.prevent="downloadBulk('concat_wav')"><i class="bi bi-waveform me-2 text-success"></i>Single Continuous Chronological WAV</a></li>
+                                    <li><a class="dropdown-item" href="#" @click.prevent="triggerBulkExtract"><i class="bi bi-cpu me-2 text-light"></i>Pre-Cache All Audio on Server</a></li>
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Empty State for Selected Year (e.g. 2026 before cloud sync) -->
+                    <div v-if="!filteredTracks.length" class="text-center p-5 rounded-3 bg-black bg-opacity-30 border border-secondary border-opacity-25">
+                        <i class="bi bi-calendar-x text-info fs-1 d-block mb-2"></i>
+                        <h5 class="text-white fw-bold mb-1">
+                            No local audio files matched [[ selectedYear !== 'ALL' ? 'Year ' + selectedYear : 'current filters' ]]
+                        </h5>
+                        <p class="text-secondary small mb-3">
+                            Pull recordings directly from your RedVox Cloud Server account for [[ selectedYear !== 'ALL' ? selectedYear : 'any year up to 2026+' ]], upload local packets, or load the 2026 4-Corner Room Array demo.
+                        </p>
+                        <div class="d-flex justify-content-center gap-2 flex-wrap">
+                            <button @click="openCloudModalForYear(selectedYear)" class="btn btn-info btn-sm text-dark fw-semibold px-3">
+                                <i class="bi bi-cloud-arrow-down-fill me-1"></i> Sync [[ selectedYear !== 'ALL' ? selectedYear : '2026' ]] from RedVox Server
+                            </button>
+                            <button @click="triggerUploadPicker" class="btn btn-outline-light btn-sm px-3">
+                                <i class="bi bi-upload me-1"></i> Upload Local RedVox Files
+                            </button>
+                            <button @click="loadDemoRoomArray(selectedYear !== 'ALL' ? Number(selectedYear) : 2026)" :disabled="demoLoading" class="btn btn-danger btn-sm px-3">
+                                <i class="bi bi-layers-half me-1"></i> Load 4-Corner [[ selectedYear !== 'ALL' ? selectedYear : '2026' ]] Demo Array
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- VIEW MODE 1: CHRONOLOGICAL TREE (Year -> Month -> Day -> Files) -->
+                    <div v-else-if="viewMode === 'tree'" class="tree-container d-flex flex-column gap-3">
+                        <div v-for="yNode in filteredHierarchy" :key="yNode.year" class="year-card rounded-3 border border-secondary border-opacity-25 overflow-hidden">
+                            <div @click="toggleNode('y_' + yNode.year)" class="tree-node-header p-3 d-flex align-items-center justify-content-between bg-dark bg-opacity-75 cursor-pointer">
+                                <div class="d-flex align-items-center gap-3">
+                                    <i class="bi" :class="isNodeOpen('y_' + yNode.year) ? 'bi-chevron-down text-info' : 'bi-chevron-right text-secondary'"></i>
+                                    <h5 class="text-white fw-bold mb-0 font-mono">[[ yNode.year ]]</h5>
+                                    <span class="badge rounded-pill bg-secondary bg-opacity-50 text-light small">[[ yNode.count ]] Files</span>
+                                </div>
+                                <div class="d-flex align-items-center gap-3">
+                                    <span class="text-secondary font-mono small">Total: [[ yNode.duration_formatted ]]</span>
+                                    <button @click.stop="downloadYearZip(yNode.year)" class="btn btn-outline-info btn-sm py-0 px-2" style="font-size: 0.72rem;" title="Download all WAVs for this year">
+                                        <i class="bi bi-download me-1"></i>ZIP
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div v-show="isNodeOpen('y_' + yNode.year)" class="months-container">
+                                <div v-for="mNode in yNode.months" :key="mNode.month" class="border-top border-secondary border-opacity-25">
+                                    <div @click="toggleNode('m_' + yNode.year + '_' + mNode.month)" class="p-2 ps-4 d-flex align-items-center justify-content-between bg-dark bg-opacity-50 cursor-pointer">
+                                        <div class="d-flex align-items-center gap-2">
+                                            <i class="bi" :class="isNodeOpen('m_' + yNode.year + '_' + mNode.month) ? 'bi-chevron-down text-info' : 'bi-chevron-right text-secondary'"></i>
+                                            <span class="text-white fw-semibold small">[[ mNode.month_name ]]</span>
+                                            <span class="badge rounded-pill bg-dark border border-secondary text-secondary" style="font-size: 0.65rem;">[[ mNode.count ]] Files</span>
+                                        </div>
+                                        <span class="text-secondary font-mono" style="font-size: 0.75rem;">[[ mNode.duration_formatted ]]</span>
+                                    </div>
+
+                                    <div v-show="isNodeOpen('m_' + yNode.year + '_' + mNode.month)">
+                                        <div v-for="dNode in mNode.days" :key="dNode.day" class="border-top border-secondary border-opacity-10">
+                                            <div @click="toggleNode('d_' + yNode.year + '_' + mNode.month + '_' + dNode.day)" class="p-2 ps-5 d-flex align-items-center justify-content-between bg-dark bg-opacity-25 cursor-pointer">
+                                                <div class="d-flex align-items-center gap-2">
+                                                    <i class="bi" :class="isNodeOpen('d_' + yNode.year + '_' + mNode.month + '_' + dNode.day) ? 'bi-chevron-down text-info' : 'bi-chevron-right text-secondary'"></i>
+                                                    <span class="text-info fw-semibold" style="font-size: 0.8rem;">[[ dNode.display_date ]]</span>
+                                                    <span class="badge rounded-pill bg-info-subtle text-info small" style="font-size: 0.65rem;">[[ dNode.tracks.length ]] Files</span>
+                                                </div>
+                                                <span class="text-secondary font-mono" style="font-size: 0.75rem;">[[ dNode.duration_formatted ]]</span>
+                                            </div>
+
+                                            <div v-show="isNodeOpen('d_' + yNode.year + '_' + mNode.month + '_' + dNode.day)" class="p-2 ps-5 d-flex flex-column gap-2 bg-black bg-opacity-25">
+                                                <div v-for="track in dNode.tracks" :key="track.id"
+                                                     @click="playTrack(track)"
+                                                     class="track-row p-2 rounded-2 d-flex align-items-center justify-content-between cursor-pointer border border-secondary border-opacity-10 transition-all"
+                                                     :class="{ 'bg-danger bg-opacity-15 border-danger': currentTrack && currentTrack.id === track.id }">
+                                                    <div class="d-flex align-items-center gap-2 min-w-0">
+                                                        <input type="checkbox" class="form-check-input m-0" :checked="selectedTrackIds.includes(track.id)" @click.stop="toggleTrackSelection(track.id)" />
+                                                        <div class="track-play-badge rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
+                                                             :class="{ 'bg-danger text-white': currentTrack && currentTrack.id === track.id, 'bg-dark text-secondary border border-secondary': !currentTrack || currentTrack.id !== track.id }"
+                                                             style="width: 30px; height: 30px;">
+                                                            <i class="bi" :class="currentTrack && currentTrack.id === track.id && isPlaying ? 'bi-pause-fill' : 'bi-play-fill'"></i>
+                                                        </div>
+                                                        <div class="min-w-0">
+                                                            <div class="d-flex align-items-center gap-2 flex-wrap">
+                                                                <span class="text-info font-mono fw-semibold" style="font-size: 0.78rem;">[[ track.formatted_time ]]</span>
+                                                                <span class="text-light font-mono" style="font-size: 0.75rem;">St: [[ track.station_id ]]</span>
+                                                                <span v-if="track.device" class="text-secondary small" style="font-size: 0.72rem;">([[ track.device ]])</span>
+                                                                <span class="badge" :class="track.api_version === 'API 1000' ? 'bg-danger-subtle text-danger' : 'bg-success-subtle text-success'" style="font-size: 0.62rem;">[[ track.api_version ]]</span>
+                                                                <span v-if="track.source === 'cloud'" class="badge bg-info text-dark" style="font-size: 0.6rem;">CLOUD</span>
+                                                            </div>
+                                                            <span class="text-white d-block text-truncate small">[[ track.filename ]]</span>
+                                                        </div>
+                                                    </div>
+
+                                                    <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                                                        <span class="text-secondary font-mono small d-none d-md-inline">[[ track.sample_rate_hz ]] Hz</span>
+                                                        <span class="text-white font-mono fw-semibold small">[[ track.duration_formatted ]]</span>
+                                                        <a :href="track.download_url" @click.stop class="btn btn-outline-info btn-sm py-0 px-2" style="font-size: 0.72rem;" title="Download WAV"><i class="bi bi-download"></i></a>
+                                                        <button @click.stop="inspectedTrack = track" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.72rem;">Inspect</button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- VIEW MODE 2: FLAT CHRONOLOGICAL PLAYLIST QUEUE -->
+                    <div v-else class="playlist-container d-flex flex-column gap-2">
+                        <div v-for="(track, idx) in filteredTracks" :key="track.id"
+                             @click="playTrack(track)"
+                             class="track-row p-2 px-3 rounded-2 d-flex align-items-center justify-content-between cursor-pointer border border-secondary border-opacity-15 bg-dark bg-opacity-25"
+                             :class="{ 'bg-danger bg-opacity-15 border-danger': currentTrack && currentTrack.id === track.id }">
+                            <div class="d-flex align-items-center gap-2 min-w-0">
+                                <input type="checkbox" class="form-check-input m-0" :checked="selectedTrackIds.includes(track.id)" @click.stop="toggleTrackSelection(track.id)" />
+                                <span class="font-mono text-secondary small" style="width: 24px;">[[ idx + 1 ]]</span>
+                                <div class="track-play-badge rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
+                                     :class="{ 'bg-danger text-white': currentTrack && currentTrack.id === track.id, 'bg-dark text-secondary border border-secondary': !currentTrack || currentTrack.id !== track.id }"
+                                     style="width: 30px; height: 30px;">
+                                    <i class="bi" :class="currentTrack && currentTrack.id === track.id && isPlaying ? 'bi-pause-fill' : 'bi-play-fill'"></i>
+                                </div>
+                                <div class="min-w-0">
+                                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                                        <span class="text-info font-mono fw-semibold" style="font-size: 0.78rem;">[[ track.display_datetime ]]</span>
+                                        <span class="text-light font-mono" style="font-size: 0.75rem;">Station: [[ track.station_id ]]</span>
+                                        <span v-if="track.device" class="text-secondary small">([[ track.device ]])</span>
+                                        <span class="badge" :class="track.api_version === 'API 1000' ? 'bg-danger-subtle text-danger' : 'bg-success-subtle text-success'" style="font-size: 0.62rem;">[[ track.api_version ]]</span>
+                                    </div>
+                                    <span class="text-white d-block text-truncate small">[[ track.filename ]]</span>
+                                </div>
+                            </div>
+                            <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                                <span class="text-white font-mono fw-semibold small">[[ track.duration_formatted ]]</span>
+                                <a :href="track.download_url" @click.stop class="btn btn-outline-info btn-sm py-0 px-2" style="font-size: 0.72rem;"><i class="bi bi-download"></i></a>
+                                <button @click.stop="inspectedTrack = track" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.72rem;">Inspect</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ====================================================================== -->
+            <!-- TAB 2: DUAL & MULTI-DEVICE ARRAY SYNCHRONIZATION & MIXER STUDIO        -->
+            <!-- ====================================================================== -->
+            <div v-show="activeTab === 'multidevice'" class="mb-5 pb-5">
+                <!-- Station Selector & Overlap Discovery Panel -->
+                <div class="glass-panel p-4 mb-4">
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-3">
+                        <div>
+                            <h4 class="text-white fw-bold mb-1">
+                                <i class="bi bi-layers-half text-info me-2"></i>Dual &amp; Multi-Device Sensor Array Studio
+                            </h4>
+                            <p class="text-secondary small mb-0">
+                                Align 2+ RedVox devices (e.g. 2 phones or 4 room-corner sensors) side-by-side on a shared UTC clock, hear all streams simultaneously with per-channel muting/solo/pan, and export overlapping timestamps as a single merged holistic audio file.
+                            </p>
+                        </div>
+                        <div class="d-flex gap-2 flex-wrap">
+                            <button @click="loadDemoRoomArray(2026)" :disabled="demoLoading" class="btn btn-outline-info btn-sm fw-semibold rounded-pill px-3">
+                                <i class="bi bi-stars me-1"></i>
+                                <span v-if="demoLoading">Generating 4-Corner Array...</span>
+                                <span v-else>Load 4-Corner 2026 Room Array Demo</span>
+                            </button>
+                            <button @click="refreshOverlaps" class="btn btn-outline-light btn-sm rounded-pill px-3">
+                                <i class="bi bi-arrow-clockwise me-1"></i> Scan Overlaps
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Multi-Device Station Selector -->
+                    <div class="p-3 rounded-3 bg-black bg-opacity-40 border border-secondary border-opacity-25 mb-3">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                            <span class="text-info small fw-semibold text-uppercase font-mono">Select Devices / RedVox Stations to Align Side-by-Side</span>
+                            <div class="d-flex gap-2">
+                                <button @click="loadAlignedMultiDevice(false)" :disabled="mdSelectedStations.length < 1 || mdLoading" class="btn btn-danger btn-sm fw-semibold">
+                                    <i class="bi bi-diagram-2 me-1"></i> Align Selected ([[ mdSelectedStations.length ]])
+                                </button>
+                                <button @click="loadAlignedMultiDevice(true)" :disabled="mdSelectedStations.length < 2 || mdLoading" class="btn btn-success btn-sm fw-semibold" title="Crop view strictly to overlapping timestamps">
+                                    <i class="bi bi-intersect me-1"></i> Snap to Exact Overlap
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="row g-2">
+                            <div v-for="st in catalog.station_details" :key="'mdst-' + st.station_id" class="col-12 col-md-6 col-xl-3">
+                                <label class="d-flex align-items-start gap-2 p-2 rounded-2 border cursor-pointer h-100"
+                                       :class="mdSelectedStations.includes(st.station_id) ? 'bg-danger bg-opacity-15 border-danger' : 'bg-dark bg-opacity-50 border-secondary border-opacity-25'">
+                                    <input type="checkbox" class="form-check-input mt-1" :value="st.station_id" v-model="mdSelectedStations" />
+                                    <div class="min-w-0 small">
+                                        <div class="fw-bold text-white font-mono">Station [[ st.station_id ]]</div>
+                                        <div class="text-info text-truncate" style="font-size: 0.72rem;">[[ st.device ]]</div>
+                                        <div class="text-secondary font-mono" style="font-size: 0.68rem;">
+                                            [[ st.count ]] pkts &bull; [[ st.duration_formatted ]] &bull; [[ st.years.join(', ') ]]
+                                        </div>
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Auto-Detected Overlapping Timestamp Windows -->
+                    <div>
+                        <div class="text-secondary small fw-semibold text-uppercase font-mono mb-2">
+                            Detected Simultaneous Multi-Device Overlap Windows ([[ overlapWindows.length ]])
+                        </div>
+                        <div v-if="!overlapWindows.length" class="p-3 rounded-3 bg-dark bg-opacity-50 border border-secondary border-opacity-25 text-secondary small">
+                            No simultaneous overlapping timestamps detected across 2+ stations yet. Upload or Cloud-sync recordings captured concurrently on multiple devices, or click <strong>"Load 4-Corner 2026 Room Array Demo"</strong> above to test immediately!
+                        </div>
+                        <div v-else class="row g-2">
+                            <div v-for="w in overlapWindows" :key="w.window_id" class="col-12 col-lg-6">
+                                <div class="p-3 rounded-3 border d-flex align-items-center justify-content-between gap-2 transition-all cursor-pointer"
+                                     :class="mdActiveWindowId === w.window_id ? 'bg-info bg-opacity-15 border-info' : 'bg-dark bg-opacity-60 border-secondary border-opacity-25'"
+                                     @click="openOverlapWindow(w)">
+                                    <div class="min-w-0">
+                                        <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+                                            <span class="badge bg-success font-mono">[[ w.device_count ]] DEVICES ALIGNED</span>
+                                            <span class="badge bg-dark border border-info text-info font-mono">[[ w.year ]]</span>
+                                            <span class="text-white fw-bold font-mono small">Overlap: [[ w.duration_formatted ]]</span>
+                                        </div>
+                                        <div class="text-light font-mono" style="font-size: 0.74rem;">
+                                            [[ w.display_start ]] &rarr; [[ w.display_end ]]
+                                        </div>
+                                        <div class="text-secondary font-mono" style="font-size: 0.7rem;">
+                                            Stations: [[ w.station_ids.join(' • ') ]]
+                                        </div>
+                                    </div>
+                                    <button class="btn btn-sm btn-info text-dark fw-semibold flex-shrink-0">
+                                        Open &rarr;
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ACTIVE MULTI-DEVICE SYNCHRONIZED WORKSPACE -->
+                <div v-if="mdLoading" class="glass-panel p-5 text-center mb-4">
+                    <div class="spinner-border text-info mb-2"></div>
+                    <div class="text-white fw-semibold">Aligning timestamps, extracting side-by-side sensor telemetry, and decoding multi-channel streams...</div>
+                </div>
+
+                <div v-else-if="mdData">
+                    <!-- Synchronized Simultaneous Multi-Stream Transport Bar -->
+                    <div class="glass-panel p-4 mb-4 border-info border-opacity-50">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-3">
+                            <div>
+                                <div class="d-flex align-items-center gap-2 flex-wrap">
+                                    <span class="live-indicator-dot" :class="{ 'live-pulse': mdIsPlaying }"></span>
+                                    <h5 class="text-white fw-bold mb-0">Simultaneous Multi-Stream Audio Playback Engine</h5>
+                                    <span class="badge bg-info text-dark font-mono">[[ mdData.station_count ]] Synced Streams @ [[ mdData.sample_rate_hz ]] Hz</span>
+                                    <span v-if="mdStreamsReady" class="badge bg-success font-mono">SAMPLE-LOCKED READY</span>
+                                    <span v-else class="badge bg-warning text-dark font-mono">DECODING STREAMS...</span>
+                                </div>
+                                <div class="text-secondary font-mono small mt-1">
+                                    Window UTC: <span class="text-light">[[ mdData.display_start ]]</span> &rarr; <span class="text-light">[[ mdData.display_end ]]</span>
+                                    <span v-if="mdData.strict_overlap" class="ms-2 text-success">
+                                        &bull; Strict Overlap: <strong>[[ mdData.strict_overlap.duration_formatted ]]</strong>
+                                        ([[ mdData.strict_overlap.start_rel_s ]]s – [[ mdData.strict_overlap.end_rel_s ]]s)
+                                    </span>
+                                </div>
+                            </div>
+
+                            <!-- Transport Controls -->
+                            <div class="d-flex align-items-center gap-2 flex-wrap">
+                                <button @click="mdSeekRelative(-5)" class="btn btn-outline-light btn-sm rounded-circle" style="width: 36px; height: 36px;" title="Rewind 5s"><i class="bi bi-arrow-counterclockwise"></i></button>
+                                <button @click="mdTogglePlay" :disabled="!mdStreamsReady" class="btn btn-danger rounded-circle shadow d-flex align-items-center justify-content-center" style="width: 46px; height: 46px;" :title="mdIsPlaying ? 'Pause All Streams' : 'Play All Streams Simultaneously'">
+                                    <i class="bi fs-4" :class="mdIsPlaying ? 'bi-pause-fill' : 'bi-play-fill'"></i>
+                                </button>
+                                <button @click="mdStop" class="btn btn-outline-light btn-sm rounded-circle" style="width: 36px; height: 36px;" title="Stop & Reset"><i class="bi bi-stop-fill"></i></button>
+                                <button @click="mdSeekRelative(5)" class="btn btn-outline-light btn-sm rounded-circle" style="width: 36px; height: 36px;" title="Skip +5s"><i class="bi bi-arrow-clockwise"></i></button>
+
+                                <button @click="mdLoop = !mdLoop" class="btn btn-sm rounded-pill px-2" :class="mdLoop ? 'btn-info text-dark fw-bold' : 'btn-outline-secondary text-light'" title="Loop window">
+                                    <i class="bi bi-repeat"></i> Loop
+                                </button>
+                                <button v-if="mdData.strict_overlap" @click="mdJumpToOverlapStart" class="btn btn-outline-success btn-sm rounded-pill px-2" title="Seek playhead to start of strict overlap">
+                                    <i class="bi bi-intersect"></i> Overlap Start
+                                </button>
+                                <select v-model.number="mdSpeed" @change="mdApplyPlaybackRate" class="form-select form-select-sm bg-dark text-white border-secondary font-mono" style="width: auto;">
+                                    <option v-for="s in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]" :key="'mds-' + s" :value="s">[[ s ]]x</option>
+                                </select>
+                                <button @click="mdToggleMasterMute" class="btn btn-sm btn-outline-secondary text-white">
+                                    <i class="bi" :class="mdMasterMuted ? 'bi-volume-mute-fill text-danger' : 'bi-volume-up-fill'"></i>
+                                </button>
+                                <input type="range" class="form-range" style="width: 80px;" min="0" max="1.5" step="0.05" v-model.number="mdMasterVolume" @input="mdUpdateGains" />
+                            </div>
+                        </div>
+
+                        <!-- Shared Master Timeline Scrubber with Overlap Band -->
+                        <div class="position-relative rounded-2 overflow-hidden cursor-pointer border border-secondary border-opacity-50 mb-2"
+                             style="height: 28px; background: #070a12;"
+                             @click="mdSeekFromBar($event)" ref="mdScrubberEl">
+                            <!-- Strict Overlap Highlight Region -->
+                            <div v-if="mdData.strict_overlap && mdData.duration_s > 0"
+                                 class="position-absolute top-0 h-100 bg-success bg-opacity-25 border-start border-end border-success"
+                                 :style="{
+                                     left: ((mdData.strict_overlap.start_rel_s / mdData.duration_s) * 100) + '%',
+                                     width: ((mdData.strict_overlap.duration_s / mdData.duration_s) * 100) + '%'
+                                 }"
+                                 title="Exact Overlapping Timestamp Region across all devices">
+                            </div>
+                            <!-- Playhead Progress -->
+                            <div class="position-absolute top-0 start-0 h-100" style="background: rgba(0,242,254,0.18);" :style="{ width: mdProgressPct + '%' }"></div>
+                            <div class="position-absolute top-0 h-100 bg-danger" style="width: 2px;" :style="{ left: mdProgressPct + '%' }"></div>
+                            <div class="position-relative h-100 d-flex align-items-center justify-content-between px-2 font-mono small text-light" style="pointer-events: none; font-size: 0.74rem;">
+                                <span>[[ formatTimePrecise(mdCurrentTime) ]] / [[ formatTimePrecise(mdData.duration_s) ]]</span>
+                                <span class="text-info">Live UTC: [[ mdCurrentUtcLabel ]]</span>
+                                <span v-if="mdData.strict_overlap" class="text-success d-none d-md-inline">Green band = Overlapping Timestamps</span>
+                            </div>
+                        </div>
+
+                        <!-- Quick Per-Channel Mute/Unmute All -->
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 small">
+                            <div class="text-secondary">
+                                Active audible channels: <strong class="text-white">[[ mdActiveUnmutedStations.length ]] / [[ mdData.channels.length ]]</strong>
+                                <span v-if="mdSoloSet.size" class="text-warning ms-2">(Solo active)</span>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <button @click="mdUnmuteAll" class="btn btn-outline-info btn-sm py-0 px-2">Unmute All</button>
+                                <button @click="mdClearSolo" v-if="mdSoloSet.size" class="btn btn-outline-warning btn-sm py-0 px-2">Clear Solo</button>
+                                <button @click="mdSpreadPans" class="btn btn-outline-secondary btn-sm py-0 px-2 text-light">Auto-Spread L/R Stereo Field</button>
+                                <button @click="mdCenterPans" class="btn btn-outline-secondary btn-sm py-0 px-2 text-light">Center All Pans</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- SIDE-BY-SIDE ALIGNED MULTI-DEVICE CARDS (Timestamp-Aligned Waveforms, Per-Channel Mixer & Sensor Telemetry) -->
+                    <div class="row g-3 mb-4">
+                        <div v-for="(ch, idx) in mdData.channels" :key="'ch-' + ch.station_id"
+                             :class="mdData.channels.length === 2 ? 'col-12 col-lg-6' : 'col-12 col-md-6'">
+                            <div class="glass-panel p-3 h-100 border transition-all"
+                                 :class="mdIsChannelAudible(ch.station_id) ? 'border-info border-opacity-50' : 'border-secondary border-opacity-25 opacity-75'">
+                                <!-- Device Header + Editable Location/Corner Label -->
+                                <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                                    <div class="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
+                                        <span class="badge rounded-pill font-mono" :style="{ background: channelColor(idx), color: '#070a12' }">CH [[ idx + 1 ]]</span>
+                                        <input v-model="mdChannelState[ch.station_id].label"
+                                               type="text"
+                                               class="form-control form-control-sm bg-dark text-white border-secondary fw-semibold"
+                                               placeholder="e.g. Corner 1 (NW Floor)" />
+                                    </div>
+                                    <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                                        <button @click="mdToggleMuteChannel(ch.station_id)"
+                                                class="btn btn-sm fw-bold font-mono px-2"
+                                                :class="mdChannelState[ch.station_id].muted ? 'btn-danger text-white' : 'btn-outline-secondary text-light'"
+                                                title="Mute / Unmute this device channel">
+                                            M
+                                        </button>
+                                        <button @click="mdToggleSoloChannel(ch.station_id)"
+                                                class="btn btn-sm fw-bold font-mono px-2"
+                                                :class="mdSoloSet.has(ch.station_id) ? 'btn-warning text-dark' : 'btn-outline-secondary text-light'"
+                                                title="Solo this device channel">
+                                            S
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Device Metadata Row -->
+                                <div class="d-flex align-items-center justify-content-between flex-wrap gap-1 mb-2 font-mono" style="font-size: 0.72rem;">
+                                    <span class="text-info">St: <strong>[[ ch.station_id ]]</strong> &bull; [[ ch.device ]]</span>
+                                    <span class="text-secondary">[[ ch.api_version ]] &bull; [[ ch.native_sample_rates.join('/') ]] Hz &bull; Cov: <strong class="text-white">[[ ch.coverage_pct ]]%</strong></span>
+                                </div>
+
+                                <!-- Timestamp-Aligned Waveform Strip with Shared Playhead + Overlap Shading -->
+                                <div class="position-relative rounded-2 overflow-hidden cursor-pointer border border-secondary border-opacity-25 mb-2"
+                                     style="height: 82px; background: #070a12;"
+                                     @click="mdSeekFromChannelWave($event)">
+                                    <!-- Strict overlap highlight band -->
+                                    <div v-if="mdData.strict_overlap && mdData.duration_s > 0"
+                                         class="position-absolute top-0 h-100 bg-success bg-opacity-15 border-start border-end border-success border-opacity-50"
+                                         :style="{
+                                             left: ((mdData.strict_overlap.start_rel_s / mdData.duration_s) * 100) + '%',
+                                             width: ((mdData.strict_overlap.duration_s / mdData.duration_s) * 100) + '%'
+                                         }"></div>
+                                    <!-- Waveform bars -->
+                                    <svg class="w-100 h-100 d-block" viewBox="0 0 240 80" preserveAspectRatio="none">
+                                        <line x1="0" y1="40" x2="240" y2="40" stroke="rgba(255,255,255,0.12)" stroke-width="0.6" />
+                                        <rect v-for="(pk, bi) in ch.waveform_peaks" :key="bi"
+                                              :x="bi * (240 / ch.waveform_peaks.length)"
+                                              :y="40 - Math.max(1, pk * 36)"
+                                              :width="Math.max(0.7, (240 / ch.waveform_peaks.length) - 0.25)"
+                                              :height="Math.max(2, pk * 72)"
+                                              :fill="mdIsChannelAudible(ch.station_id) ? channelColor(idx) : '#475569'"
+                                              opacity="0.9" />
+                                    </svg>
+                                    <!-- Synchronized Playhead Cursor -->
+                                    <div class="position-absolute top-0 h-100 bg-danger" style="width: 2px; pointer-events: none;" :style="{ left: mdProgressPct + '%' }"></div>
+                                </div>
+
+                                <!-- Live Per-Channel VU Meter -->
+                                <div class="d-flex align-items-center gap-2 mb-2">
+                                    <span class="text-secondary font-mono" style="font-size: 0.68rem; width: 24px;">VU</span>
+                                    <div class="flex-grow-1 rounded-pill overflow-hidden bg-black" style="height: 7px;">
+                                        <div class="h-100 transition-all"
+                                             :style="{
+                                                 width: (mdChannelState[ch.station_id].vu * 100) + '%',
+                                                 background: mdIsChannelAudible(ch.station_id) ? 'linear-gradient(90deg, #10b981, #00f2fe, #ff3b53)' : '#475569'
+                                             }"></div>
+                                    </div>
+                                    <span class="text-secondary font-mono" style="font-size: 0.68rem;">[[ ch.rms_db ]] dB</span>
+                                </div>
+
+                                <!-- Per-Channel Gain & Spatial Pan Sliders -->
+                                <div class="row g-2 mb-2 small">
+                                    <div class="col-6">
+                                        <div class="d-flex justify-content-between text-secondary font-mono" style="font-size: 0.7rem;">
+                                            <span>Gain</span>
+                                            <span class="text-white">[[ Math.round(mdChannelState[ch.station_id].gain * 100) ]]%</span>
+                                        </div>
+                                        <input type="range" class="form-range" min="0" max="2" step="0.05"
+                                               v-model.number="mdChannelState[ch.station_id].gain" @input="mdUpdateGains" />
+                                    </div>
+                                    <div class="col-6">
+                                        <div class="d-flex justify-content-between text-secondary font-mono" style="font-size: 0.7rem;">
+                                            <span>Pan (L/R)</span>
+                                            <span class="text-info">[[ formatPan(mdChannelState[ch.station_id].pan) ]]</span>
+                                        </div>
+                                        <input type="range" class="form-range" min="-1" max="1" step="0.05"
+                                               v-model.number="mdChannelState[ch.station_id].pan" @input="mdUpdateGains" />
+                                    </div>
+                                </div>
+
+                                <!-- Side-by-Side Acoustic & Auxiliary Sensor Telemetry -->
+                                <div class="p-2 rounded-2 bg-black bg-opacity-40 border border-secondary border-opacity-20 font-mono" style="font-size: 0.71rem;">
+                                    <div class="d-flex flex-wrap gap-2 text-light mb-1">
+                                        <span>Peak: <strong class="text-white">[[ ch.peak ]]</strong></span>
+                                        <span>&bull; Dom Freq: <strong class="text-info">[[ ch.dominant_freq_hz ]] Hz</strong></span>
+                                        <span v-if="ch.lag_vs_ref_ms !== undefined">&bull; Lag: <strong class="text-warning">[[ ch.lag_vs_ref_ms ]] ms</strong> (r=[[ ch.corr_vs_ref ]])</span>
+                                    </div>
+                                    <div class="d-flex flex-wrap gap-2 text-secondary" v-if="Object.keys(ch.telemetry || {}).length">
+                                        <span v-if="ch.telemetry.pressure_kpa" class="badge bg-dark border border-secondary text-light">
+                                            Baro: [[ ch.telemetry.pressure_kpa.mean ]] kPa
+                                        </span>
+                                        <span v-if="ch.telemetry.accelerometer_m_s2" class="badge bg-dark border border-secondary text-light">
+                                            Accel: [[ ch.telemetry.accelerometer_m_s2.mean ]] m/s&sup2;
+                                        </span>
+                                        <span v-if="ch.telemetry.gyroscope_rad_s" class="badge bg-dark border border-secondary text-light">
+                                            Gyro: [[ ch.telemetry.gyroscope_rad_s.mean ]] rad/s
+                                        </span>
+                                        <span v-if="ch.telemetry.light_lux" class="badge bg-dark border border-secondary text-light">
+                                            Light: [[ ch.telemetry.light_lux.mean ]] lx
+                                        </span>
+                                        <span v-if="ch.telemetry.location" class="badge bg-dark border border-secondary text-info">
+                                            GPS: [[ ch.telemetry.location.lat ]], [[ ch.telemetry.location.lon ]]
+                                            <span v-if="ch.telemetry.location.alt_m !== null"> ([[ ch.telemetry.location.alt_m ]]m)</span>
+                                        </span>
+                                    </div>
+                                    <div v-else class="text-secondary">Audio-only packets in this window</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- HOLISTIC OVERLAPPING MERGED AUDIO EXPORT STUDIO -->
+                    <div class="glass-panel p-4 border-success border-opacity-50">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+                            <div>
+                                <h5 class="text-white fw-bold mb-1">
+                                    <i class="bi bi-soundwave text-success me-2"></i>Export Overlapping Multi-Device Audio as Single Merged Holistic File
+                                </h5>
+                                <p class="text-secondary small mb-0">
+                                    Extracts <strong>strictly the overlapping timestamps</strong> recorded simultaneously across all active (unmuted) devices/channels and merges them into one unified sound-profile audio file (e.g. combining 4 room corners or different heights into a holistic acoustic capture).
+                                </p>
+                            </div>
+                            <span v-if="mdData.strict_overlap" class="badge bg-success-subtle text-success border border-success font-mono p-2">
+                                Overlap: [[ mdData.strict_overlap.duration_formatted ]] ([[ mdActiveUnmutedStations.length ]] Active Channels)
+                            </span>
+                            <span v-else class="badge bg-warning-subtle text-warning border border-warning font-mono p-2">
+                                No strict overlap across all selected devices
+                            </span>
+                        </div>
+
+                        <div class="row g-3 align-items-end">
+                            <div class="col-12 col-md-4">
+                                <label class="form-label text-secondary small mb-1">Merged Audio Output Mode</label>
+                                <select v-model="mergeOpts.mix_mode" class="form-select form-select-sm bg-dark text-white border-secondary">
+                                    <option value="mono_mix">Holistic Mono Mix (Full Room Blend — 1 ch WAV)</option>
+                                    <option value="stereo_mix">Spatial Stereo Mix (Honors L/R Pans — 2 ch WAV)</option>
+                                    <option value="multichannel">Synchronized Multi-Channel WAV ([[ mdActiveUnmutedStations.length ]] discrete ch)</option>
+                                </select>
+                            </div>
+                            <div class="col-12 col-md-3">
+                                <label class="form-label text-secondary small mb-1">Channel Level Balancing</label>
+                                <select v-model="mergeOpts.norm" class="form-select form-select-sm bg-dark text-white border-secondary">
+                                    <option value="peak">Peak Normalized (No Clipping)</option>
+                                    <option value="rms_match">RMS-Matched Array Balance (Near/Far Mics)</option>
+                                    <option value="none">Raw Unnormalized Levels</option>
+                                </select>
+                            </div>
+                            <div class="col-12 col-md-5">
+                                <div class="d-flex flex-wrap gap-3 text-light small mb-1">
+                                    <label class="form-check-label d-flex align-items-center gap-1 cursor-pointer">
+                                        <input type="checkbox" class="form-check-input mt-0" v-model="mergeOpts.overlap_only" />
+                                        Strict Overlapping Timestamps Only
+                                    </label>
+                                    <label class="form-check-label d-flex align-items-center gap-1 cursor-pointer">
+                                        <input type="checkbox" class="form-check-input mt-0" v-model="mergeOpts.align_delay" />
+                                        Delay-and-Sum Lag Alignment
+                                    </label>
+                                    <label class="form-check-label d-flex align-items-center gap-1 cursor-pointer">
+                                        <input type="checkbox" class="form-check-input mt-0" v-model="mergeOpts.bundle_zip" />
+                                        ZIP with Sound Profile JSON
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mt-3 pt-3 border-top border-secondary border-opacity-25">
+                            <div class="small text-secondary font-mono">
+                                Included: <strong class="text-success">[[ mdActiveUnmutedStations.join(', ') || 'None' ]]</strong>
+                                <span v-if="mdMutedStations.length" class="ms-2 text-danger">Muted (Excluded): [[ mdMutedStations.join(', ') ]]</span>
+                            </div>
+                            <button @click="exportMergedOverlapAudio"
+                                    :disabled="mergeExporting || !mdActiveUnmutedStations.length || (mergeOpts.overlap_only && !mdData.strict_overlap)"
+                                    class="btn btn-success fw-bold px-4 rounded-pill shadow">
+                                <i class="bi bi-download me-2"></i>
+                                <span v-if="mergeExporting">Rendering Merged Sound Profile...</span>
+                                <span v-else>Export Single Merged Overlapping Audio File</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ====================================================================== -->
+        <!-- FIXED BOTTOM MASTER CONTINUOUS AUDIO PLAYER BAR (Chronological Tab)    -->
+        <!-- ====================================================================== -->
+        <div v-show="activeTab === 'chronological'" class="fixed-player-bar shadow-lg">
+            <div class="scrubber-container position-absolute top-0 start-0 w-100 cursor-pointer"
+                 style="height: 6px; background: rgba(255,255,255,0.1);"
+                 @click="seekFromScrubber" @mousemove="handleScrubberHover" @mouseleave="hoverTime = null" ref="scrubberEl">
+                <div class="position-absolute top-0 start-0 h-100 bg-secondary bg-opacity-25" :style="{ width: bufferedPercent + '%' }"></div>
+                <div class="position-absolute top-0 start-0 h-100" style="background: linear-gradient(90deg, #ff3b53, #00f2fe);" :style="{ width: progressPercent + '%' }"></div>
+                <div v-if="hoverTime !== null" class="position-absolute bg-dark text-white border border-secondary px-2 py-1 rounded small font-mono"
+                     style="bottom: 12px; transform: translateX(-50%); font-size: 0.7rem;" :style="{ left: hoverX + 'px' }">
+                    [[ formatTime(hoverTime) ]]
+                </div>
+            </div>
+
+            <div class="container-fluid h-100 d-flex align-items-center justify-content-between px-4 pt-2">
+                <!-- Left: Track Info -->
+                <div style="width: 280px;" class="min-w-0">
+                    <div v-if="continuousStreamMode">
+                        <span class="badge bg-info text-dark" style="font-size: 0.62rem;">CONTINUOUS STREAM</span>
+                        <strong class="text-white d-block text-truncate small">[[ continuousStreamLabel ]]</strong>
+                    </div>
+                    <div v-else-if="currentTrack">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge" :class="currentTrack.api_version === 'API 1000' ? 'bg-danger' : 'bg-success'" style="font-size: 0.62rem;">[[ currentTrack.api_version ]]</span>
+                            <strong class="text-white d-block text-truncate small" :title="currentTrack.filename">[[ currentTrack.filename ]]</strong>
+                        </div>
+                        <div class="d-flex align-items-center gap-2 font-mono text-secondary" style="font-size: 0.72rem;">
+                            <span class="text-info">St: [[ currentTrack.station_id ]]</span>
+                            <span>&bull;</span>
+                            <span>[[ currentTrack.formatted_date ]]</span>
+                            <span>&bull;</span>
+                            <span>[[ currentTrack.sample_rate_hz ]] Hz</span>
+                        </div>
+                    </div>
+                    <div v-else class="text-secondary small">No track selected</div>
+                </div>
+
+                <!-- Center: Controls -->
+                <div class="d-flex flex-column align-items-center gap-1">
+                    <div class="d-flex align-items-center gap-2">
+                        <button @click="isContinuousPlay = !isContinuousPlay"
+                                class="btn btn-sm rounded-circle d-flex align-items-center justify-content-center"
+                                :class="isContinuousPlay ? 'btn-info' : 'btn-outline-secondary text-secondary'"
+                                style="width: 34px; height: 34px;"
+                                :title="'Continuous Play: ' + (isContinuousPlay ? 'ON' : 'OFF')">
+                            <i class="bi bi-arrow-right-circle"></i>
+                        </button>
+                        <button @click="cycleRepeatMode"
+                                class="btn btn-sm rounded-circle d-flex align-items-center justify-content-center"
+                                :class="repeatMode !== 'off' ? 'btn-danger' : 'btn-outline-secondary text-secondary'"
+                                style="width: 34px; height: 34px;"
+                                :title="'Repeat: ' + repeatMode.toUpperCase()">
+                            <i class="bi" :class="repeatMode === 'one' ? 'bi-repeat-1' : 'bi-repeat'"></i>
+                        </button>
+                        <button @click="playPrevTrack" class="btn btn-outline-light btn-sm rounded-circle d-flex align-items-center justify-content-center" style="width: 34px; height: 34px;" title="Previous File">
+                            <i class="bi bi-skip-backward-fill"></i>
+                        </button>
+                        <button @click="rewindAudio(10)" class="btn btn-outline-light btn-sm rounded-circle d-flex align-items-center justify-content-center" style="width: 34px; height: 34px;" title="Rewind 10s">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </button>
+                        <button @click="togglePlay" class="btn btn-danger rounded-circle d-flex align-items-center justify-content-center shadow" style="width: 46px; height: 46px;" :title="isPlaying ? 'Pause (Space)' : 'Play (Space)'">
+                            <i class="bi fs-4" :class="isPlaying ? 'bi-pause-fill' : 'bi-play-fill'"></i>
+                        </button>
+                        <button @click="skipAudio(10)" class="btn btn-outline-light btn-sm rounded-circle d-flex align-items-center justify-content-center" style="width: 34px; height: 34px;" title="Skip +10s">
+                            <i class="bi bi-arrow-clockwise"></i>
+                        </button>
+                        <button @click="playNextTrack" class="btn btn-outline-light btn-sm rounded-circle d-flex align-items-center justify-content-center" style="width: 34px; height: 34px;" title="Next File">
+                            <i class="bi bi-skip-forward-fill"></i>
+                        </button>
+                        <div class="dropdown dropup">
+                            <button class="btn btn-outline-secondary btn-sm rounded-pill text-white font-mono px-2" type="button" data-bs-toggle="dropdown">[[ playbackSpeed ]]x</button>
+                            <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end shadow">
+                                <li v-for="s in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]" :key="s">
+                                    <a class="dropdown-item font-mono" :class="{ active: playbackSpeed === s }" href="#" @click.prevent="setSpeed(s)">[[ s ]]x</a>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                    <div class="font-mono text-secondary" style="font-size: 0.75rem;">
+                        <span class="text-white fw-bold">[[ formatTime(currentTime) ]]</span>
+                        <span class="mx-1">/</span>
+                        <span>[[ formatTime(duration) ]]</span>
+                    </div>
+                </div>
+
+                <!-- Right: Volume -->
+                <div style="width: 220px;" class="d-none d-md-flex justify-content-end align-items-center gap-2">
+                    <button @click="toggleMute" class="btn btn-sm btn-outline-secondary text-white rounded-circle d-flex align-items-center justify-content-center" style="width: 32px; height: 32px;">
+                        <i class="bi" :class="isMuted || volume === 0 ? 'bi-volume-mute-fill' : 'bi-volume-up-fill'"></i>
+                    </button>
+                    <input type="range" class="form-range" style="width: 90px; accent-color: #00f2fe;" min="0" max="1" step="0.01" v-model.number="volume" @input="updateVolume" />
+                </div>
+            </div>
+        </div>
+
+        <!-- Hidden Native Audio Element for Chronological Single/Continuous Playback -->
+        <audio ref="audioEl" crossorigin="anonymous"
+               @timeupdate="onTimeUpdate" @durationchange="onDurationChange" @progress="onProgress"
+               @ended="onTrackEnded" @play="isPlaying = true" @pause="isPlaying = false"></audio>
+
+        <!-- Track Inspection Modal -->
+        <div v-if="inspectedTrack" class="modal-backdrop-custom d-flex align-items-center justify-content-center" @click.self="inspectedTrack = null">
+            <div class="glass-panel p-4 rounded-4 shadow-lg" style="max-width: 620px; width: 100%; background: #0f172a; border: 1px solid rgba(255,255,255,0.15);">
+                <div class="d-flex align-items-center justify-content-between mb-3 border-bottom border-secondary border-opacity-25 pb-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="badge" :class="inspectedTrack.api_version === 'API 1000' ? 'bg-danger' : 'bg-success'">[[ inspectedTrack.api_version ]]</span>
+                        <h5 class="text-white fw-bold mb-0">[[ inspectedTrack.filename ]]</h5>
+                    </div>
+                    <button @click="inspectedTrack = null" class="btn-close btn-close-white" type="button"></button>
+                </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-6"><div class="p-2 bg-dark rounded border border-secondary border-opacity-25"><span class="text-secondary small d-block">Station ID</span><strong class="text-white font-mono">[[ inspectedTrack.station_id ]]</strong></div></div>
+                    <div class="col-6"><div class="p-2 bg-dark rounded border border-secondary border-opacity-25"><span class="text-secondary small d-block">Device</span><strong class="text-white small">[[ inspectedTrack.device || 'RedVox Sensor' ]]</strong></div></div>
+                    <div class="col-6"><div class="p-2 bg-dark rounded border border-secondary border-opacity-25"><span class="text-secondary small d-block">Sample Rate</span><strong class="text-white font-mono">[[ inspectedTrack.sample_rate_hz ]] Hz</strong></div></div>
+                    <div class="col-6"><div class="p-2 bg-dark rounded border border-secondary border-opacity-25"><span class="text-secondary small d-block">Duration</span><strong class="text-white font-mono">[[ inspectedTrack.duration_formatted ]] ([[ inspectedTrack.duration_s ]]s)</strong></div></div>
+                    <div class="col-12"><div class="p-2 bg-dark rounded border border-secondary border-opacity-25"><span class="text-secondary small d-block">Timestamp (UTC)</span><span class="text-info font-mono small">[[ inspectedTrack.display_datetime ]]</span></div></div>
+                    <div class="col-12"><div class="p-2 bg-dark rounded border border-secondary border-opacity-25"><span class="text-secondary small d-block">Sensor Description</span><span class="text-white small">[[ inspectedTrack.sensor_description ]]</span></div></div>
+                </div>
+                <div class="d-flex justify-content-end gap-2 pt-2 border-top border-secondary border-opacity-25">
+                    <a :href="inspectedTrack.download_url" class="btn btn-outline-light btn-sm rounded-pill px-3"><i class="bi bi-download me-1"></i> Download WAV</a>
+                    <button @click="playTrack(inspectedTrack); inspectedTrack = null" class="btn btn-danger btn-sm rounded-pill px-3"><i class="bi bi-play-fill me-1"></i> Play Track</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- RedVox Cloud Server Sync & Multi-Station Ingest Modal -->
+        <div v-if="showCloudModal" class="modal-backdrop-custom d-flex align-items-center justify-content-center" @click.self="showCloudModal = false">
+            <div class="glass-panel p-4 rounded-4 shadow-lg" style="max-width: 720px; width: 100%; max-height: 90vh; overflow-y: auto; background: #0f172a; border: 1px solid rgba(255,255,255,0.18);">
+                <div class="d-flex align-items-center justify-content-between mb-3 border-bottom border-secondary border-opacity-25 pb-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <i class="bi bi-cloud-arrow-down-fill text-info fs-4"></i>
+                        <h5 class="text-white fw-bold mb-0">RedVox Server Audio Sync &amp; Remote Sessions (2015–2026+)</h5>
+                    </div>
+                    <button @click="showCloudModal = false" class="btn-close btn-close-white" type="button"></button>
+                </div>
+
+                <div v-if="cloudStatus.message || cloudStatus.status" class="p-3 rounded mb-3"
+                     :class="cloudStatus.status === 'connected' || cloudStatus.status === 'synced' ? 'bg-success bg-opacity-10 border border-success' : 'bg-warning bg-opacity-10 border border-warning'">
+                    <span class="fw-bold d-block small" :class="cloudStatus.status === 'connected' || cloudStatus.status === 'synced' ? 'text-success' : 'text-warning'">
+                        Status: [[ (cloudStatus.status || 'INFO').toUpperCase() ]]
+                    </span>
+                    <span class="text-light small">[[ cloudStatus.message ]]</span>
+                </div>
+
+                <div class="row g-2 mb-3">
+                    <div class="col-md-5">
+                        <label class="form-label text-secondary small mb-1">RedVox Email / Username</label>
+                        <input v-model="cloudForm.username" type="text" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="you@email.com (optional if token set)" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label text-secondary small mb-1">Password</label>
+                        <input v-model="cloudForm.password" type="password" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="Password" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label text-secondary small mb-1">Host:Port</label>
+                        <input v-model="cloudForm.host" type="text" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="redvox.io" />
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label text-secondary small mb-1">Or RedVox Bearer Auth Token</label>
+                        <input v-model="cloudForm.auth_token" type="password" class="form-control form-control-sm bg-dark text-white border-secondary font-mono" placeholder="Leave blank if already logged in via /cloud/ or using email/password" />
+                    </div>
+                </div>
+
+                <div class="p-3 rounded-3 bg-black bg-opacity-40 border border-secondary border-opacity-25 mb-3">
+                    <div class="text-info fw-semibold small mb-2 font-mono">Station &amp; Time Range Filter (Supports Multi-Device &amp; 2026+)</div>
+                    <div class="row g-2">
+                        <div class="col-md-6">
+                            <label class="form-label text-secondary small mb-1">Station IDs (comma-separated, e.g. Phone 1, Phone 2)</label>
+                            <input v-model="cloudForm.station_ids" type="text" class="form-control form-control-sm bg-dark text-white border-secondary font-mono" placeholder="e.g. 1637681016, 1637681017" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label text-secondary small mb-1">Year</label>
+                            <select v-model="cloudForm.year" class="form-select form-select-sm bg-dark text-white border-secondary font-mono">
+                                <option value="">Custom Range</option>
+                                <option v-for="yr in selectableYearsDesc" :key="'cyr-' + yr" :value="String(yr)">[[ yr ]]</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label text-secondary small mb-1">API Type</label>
+                            <select v-model="cloudForm.api_type" class="form-select form-select-sm bg-dark text-white border-secondary">
+                                <option value="API_900_1000">API 900 + 1000</option>
+                                <option value="API_1000">API 1000 (.rdvxm)</option>
+                                <option value="API_900">API 900 (.rdvxz)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-secondary small mb-1">Start UTC (optional override)</label>
+                            <input v-model="cloudForm.start" type="datetime-local" class="form-control form-control-sm bg-dark text-white border-secondary" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-secondary small mb-1">End UTC (optional override)</label>
+                            <input v-model="cloudForm.end" type="datetime-local" class="form-control form-control-sm bg-dark text-white border-secondary" />
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Remote Sessions List -->
+                <div v-if="cloudStatus.sessions && cloudStatus.sessions.length" class="mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="text-white fw-semibold small">Remote Sessions Found ([[ cloudStatus.sessions.length ]])</span>
+                        <span class="badge bg-info text-dark font-mono">[[ cloudStatus.total_remote_packets ]] packets</span>
+                    </div>
+                    <div class="d-flex flex-column gap-2" style="max-height: 200px; overflow-y: auto;">
+                        <div v-for="s in cloudStatus.sessions" :key="s.session_key || s.id"
+                             class="p-2 rounded bg-dark border border-secondary border-opacity-25 d-flex justify-content-between align-items-center gap-2 small">
+                            <div>
+                                <span class="text-info font-mono fw-bold">St [[ s.id ]]</span>
+                                <span class="text-light ms-2">[[ s.device ]]</span>
+                                <span class="badge bg-secondary ms-1">[[ s.n_pkts ]] pkts</span>
+                                <div class="text-secondary font-mono" style="font-size: 0.7rem;">[[ s.start_dt || 'N/A' ]] &rarr; [[ s.end_dt || 'N/A' ]]</div>
+                            </div>
+                            <button @click="syncSingleCloudSession(s)" :disabled="cloudSyncing" class="btn btn-outline-info btn-sm py-0 px-2 flex-shrink-0">
+                                Sync
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="d-flex justify-content-between flex-wrap gap-2 pt-2 border-top border-secondary border-opacity-25">
+                    <button @click="queryCloud" :disabled="cloudLoading" class="btn btn-outline-info btn-sm rounded-pill px-3">
+                        <span v-if="cloudLoading">Querying Server...</span>
+                        <span v-else><i class="bi bi-search me-1"></i> Query Remote Sessions</span>
+                    </button>
+                    <div class="d-flex gap-2">
+                        <button @click="syncFromCloud" :disabled="cloudSyncing" class="btn btn-danger btn-sm rounded-pill px-4 fw-semibold">
+                            <span v-if="cloudSyncing">Downloading from RedVox Server...</span>
+                            <span v-else><i class="bi bi-cloud-download me-1"></i> Sync &amp; Download Audio to Player</span>
+                        </button>
+                        <button @click="showCloudModal = false" class="btn btn-secondary btn-sm rounded-pill px-3">Close</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+:root {
+    --rv-accent: #ff3b53;
+    --rv-cyan: #00f2fe;
+}
+.glass-panel {
+    background: rgba(15, 23, 42, 0.92) !important;
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 12px;
+}
+.cursor-pointer { cursor: pointer; }
+.transition-all { transition: all 0.15s ease-in-out; }
+.track-row:hover { background: rgba(255, 255, 255, 0.08) !important; }
+.live-indicator-dot { width: 10px; height: 10px; border-radius: 50%; background: #64748b; display: inline-block; }
+.live-pulse { background: #ff3b53; box-shadow: 0 0 10px #ff3b53; animation: pulseDot 1.4s infinite; }
+@keyframes pulseDot { 0%, 100% { opacity: 0.75; transform: scale(1); } 50% { opacity: 1; transform: scale(1.15); } }
+.fixed-player-bar {
+    position: fixed; bottom: 0; left: 220px; right: 0; height: 82px;
+    background: rgba(9, 14, 26, 0.96); backdrop-filter: blur(20px);
+    border-top: 1px solid rgba(255, 255, 255, 0.14); z-index: 1050;
+}
+@media (max-width: 768px) { .fixed-player-bar { left: 0; } }
+.modal-backdrop-custom {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0, 0, 0, 0.78); backdrop-filter: blur(8px); z-index: 2000; padding: 20px;
+}
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+
+<script>
+const { createApp, ref, reactive, computed, onMounted, onUnmounted } = Vue;
+
+const CHANNEL_PALETTE = ['#00f2fe', '#ff3b53', '#10b981', '#f59e0b', '#a855f7', '#38bdf8', '#fb7185', '#34d399'];
+
+const app = createApp({
+    delimiters: ['[[', ']]'],
+    setup() {
+        const activeTab = ref('chronological');
+        const loading = ref(true);
+        const uploading = ref(false);
+        const demoLoading = ref(false);
+        const notice = reactive({ message: '', type: 'info' });
+
+        function showNotice(message, type = 'info') {
+            notice.message = message;
+            notice.type = type;
+        }
+
+        const catalog = ref({
+            total_files: 0,
+            total_duration_seconds: 0,
+            total_duration_formatted: '00:00',
+            total_stations: 0,
+            stations: [],
+            station_details: [],
+            available_years: [],
+            selectable_years: [2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027],
+            overlap_windows_count: 0,
+            hierarchy: [],
+            tracks: []
+        });
+
+        // Chronological Player State
+        const uploadInput = ref(null);
+        const audioEl = ref(null);
+        const canvasEl = ref(null);
+        const currentTrack = ref(null);
+        const continuousStreamMode = ref(false);
+        const continuousStreamLabel = ref('');
+        const continuousGapMode = ref('skip');
+        const isPlaying = ref(false);
+        const currentTime = ref(0);
+        const duration = ref(0);
+        const buffered = ref(0);
+        const playbackSpeed = ref(1.0);
+        const isContinuousPlay = ref(true);
+        const repeatMode = ref('all');
+        const volume = ref(1.0);
+        const isMuted = ref(false);
+
+        const viewMode = ref('tree');
+        const visMode = ref('split');
+        const selectedYear = ref('ALL');
+        const stationFilter = ref('ALL');
+        const searchQuery = ref('');
+        const apiFilter = ref('ALL');
+        const dateStart = ref('');
+        const dateEnd = ref('');
+        const selectedTrackIds = ref([]);
+
+        const openNodes = ref(new Set());
+        const inspectedTrack = ref(null);
+        const showCloudModal = ref(false);
+        const cloudLoading = ref(false);
+        const cloudSyncing = ref(false);
+        const cloudStatus = ref({});
+        const cloudForm = ref({
+            host: 'redvox.io', port: 8080, protocol: 'https',
+            username: '', password: '', auth_token: '',
+            station_ids: '', year: '2026', start: '', end: '', api_type: 'API_900_1000'
+        });
+        const bulkExtracting = ref(false);
+        const scrubberEl = ref(null);
+        const hoverTime = ref(null);
+        const hoverX = ref(0);
+
+        let audioCtx = null;
+        let analyser = null;
+        let sourceNode = null;
+        let animId = null;
+
+        // Multi-Device Array Studio State
+        const overlapWindows = ref([]);
+        const mdSelectedStations = ref([]);
+        const mdActiveWindowId = ref(null);
+        const mdLoading = ref(false);
+        const mdData = ref(null);
+        const mdChannelState = reactive({});
+        const mdSoloSet = ref(new Set());
+        const mdStreamsReady = ref(false);
+        const mdIsPlaying = ref(false);
+        const mdCurrentTime = ref(0);
+        const mdSpeed = ref(1.0);
+        const mdLoop = ref(false);
+        const mdMasterVolume = ref(1.0);
+        const mdMasterMuted = ref(false);
+        const mdScrubberEl = ref(null);
+        const mergeExporting = ref(false);
+        const mergeOpts = reactive({
+            mix_mode: 'mono_mix',
+            norm: 'peak',
+            overlap_only: true,
+            align_delay: false,
+            bundle_zip: false
+        });
+
+        // Multi-Device Web Audio Engine internals
+        let mdAudioCtx = null;
+        let mdMasterGain = null;
+        let mdBuffers = {};
+        let mdActiveSources = {};
+        let mdGainNodes = {};
+        let mdPanNodes = {};
+        let mdAnalyserNodes = {};
+        let mdStartedCtxTime = 0;
+        let mdOffsetAtStart = 0;
+        let mdRafId = null;
+
+        // Computed properties
+        const selectableYearsDesc = computed(() => {
+            const yrs = catalog.value.selectable_years || [];
+            return [...yrs].sort((a, b) => b - a);
+        });
+
+        const yearRangeLabel = computed(() => {
+            const yrs = catalog.value.selectable_years || [];
+            if (!yrs.length) return '2015–2026+';
+            return `${yrs[0]}–${yrs[yrs.length - 1]}+`;
+        });
+
+        function yearFileCount(yr) {
+            return (catalog.value.tracks || []).filter(t => t.year === yr).length;
+        }
+
+        const filteredTracks = computed(() => {
+            const startMs = dateStart.value ? new Date(dateStart.value + 'Z').getTime() / 1000 : null;
+            const endMs = dateEnd.value ? new Date(dateEnd.value + 'Z').getTime() / 1000 : null;
+            return (catalog.value.tracks || []).filter(t => {
+                if (selectedYear.value !== 'ALL' && String(t.year) !== selectedYear.value) return false;
+                if (stationFilter.value !== 'ALL' && t.station_id !== stationFilter.value) return false;
+                if (apiFilter.value !== 'ALL' && t.api_version !== apiFilter.value) return false;
+                if (startMs !== null && !isNaN(startMs) && t.end_epoch_s <= startMs) return false;
+                if (endMs !== null && !isNaN(endMs) && t.epoch_s >= endMs) return false;
+                if (searchQuery.value) {
+                    const q = searchQuery.value.toLowerCase();
+                    return t.filename.toLowerCase().includes(q)
+                        || t.station_id.toLowerCase().includes(q)
+                        || (t.device || '').toLowerCase().includes(q)
+                        || t.formatted_date.includes(q);
+                }
+                return true;
+            });
+        });
+
+        const filteredHierarchy = computed(() => {
+            const ids = new Set(filteredTracks.value.map(t => t.id));
+            const out = [];
+            for (const yNode of (catalog.value.hierarchy || [])) {
+                const months = [];
+                for (const mNode of yNode.months) {
+                    const days = [];
+                    for (const dNode of mNode.days) {
+                        const tracks = dNode.tracks.filter(t => ids.has(t.id));
+                        if (tracks.length) {
+                            days.push({ ...dNode, tracks });
+                        }
+                    }
+                    if (days.length) months.push({ ...mNode, count: days.reduce((a, d) => a + d.tracks.length, 0), days });
+                }
+                if (months.length) out.push({ ...yNode, count: months.reduce((a, m) => a + m.count, 0), months });
+            }
+            return out;
+        });
+
+        const activeTargetTracks = computed(() => {
+            if (selectedTrackIds.value.length) {
+                const sel = new Set(selectedTrackIds.value);
+                return filteredTracks.value.filter(t => sel.has(t.id));
+            }
+            return filteredTracks.value;
+        });
+
+        const allFilteredSelected = computed(() => {
+            return filteredTracks.value.length > 0 && filteredTracks.value.every(t => selectedTrackIds.value.includes(t.id));
+        });
+
+        const progressPercent = computed(() => (!duration.value ? 0 : Math.min(100, Math.max(0, (currentTime.value / duration.value) * 100))));
+        const bufferedPercent = computed(() => (!duration.value ? 0 : Math.min(100, Math.max(0, (buffered.value / duration.value) * 100))));
+
+        const mdProgressPct = computed(() => {
+            if (!mdData.value || !mdData.value.duration_s) return 0;
+            return Math.min(100, Math.max(0, (mdCurrentTime.value / mdData.value.duration_s) * 100));
+        });
+
+        const mdCurrentUtcLabel = computed(() => {
+            if (!mdData.value) return '';
+            const epochMs = (mdData.value.start_epoch_s + mdCurrentTime.value) * 1000;
+            return new Date(epochMs).toISOString().replace('T', ' ').slice(0, 21) + ' UTC';
+        });
+
+        function mdIsChannelAudible(sid) {
+            const st = mdChannelState[sid];
+            if (!st || st.muted || st.gain <= 0) return false;
+            if (mdSoloSet.value.size > 0) return mdSoloSet.value.has(sid);
+            return true;
+        }
+
+        const mdActiveUnmutedStations = computed(() => {
+            if (!mdData.value) return [];
+            return mdData.value.channels.map(c => c.station_id).filter(sid => mdIsChannelAudible(sid));
+        });
+
+        const mdMutedStations = computed(() => {
+            if (!mdData.value) return [];
+            return mdData.value.channels.map(c => c.station_id).filter(sid => !mdIsChannelAudible(sid));
+        });
+
+        function channelColor(idx) {
+            return CHANNEL_PALETTE[idx % CHANNEL_PALETTE.length];
+        }
+
+        function formatPan(p) {
+            if (Math.abs(p) < 0.04) return 'Center';
+            return p < 0 ? `${Math.round(Math.abs(p) * 100)}% L` : `${Math.round(p * 100)}% R`;
+        }
+
+        function toggleNode(key) {
+            if (openNodes.value.has(key)) openNodes.value.delete(key);
+            else openNodes.value.add(key);
+        }
+        function isNodeOpen(key) { return openNodes.value.has(key); }
+
+        function autoExpandRecentNodes(hierarchy) {
+            for (const y of (hierarchy || [])) {
+                openNodes.value.add('y_' + y.year);
+                for (const m of y.months) {
+                    openNodes.value.add(`m_${y.year}_${m.month}`);
+                    for (const d of m.days.slice(0, 3)) {
+                        openNodes.value.add(`d_${y.year}_${m.month}_${d.day}`);
+                    }
+                }
+            }
+        }
+
+        function resetFilters() {
+            selectedYear.value = 'ALL';
+            stationFilter.value = 'ALL';
+            apiFilter.value = 'ALL';
+            searchQuery.value = '';
+            dateStart.value = '';
+            dateEnd.value = '';
+            selectedTrackIds.value = [];
+        }
+
+        function toggleTrackSelection(id) {
+            const idx = selectedTrackIds.value.indexOf(id);
+            if (idx >= 0) selectedTrackIds.value.splice(idx, 1);
+            else selectedTrackIds.value.push(id);
+        }
+
+        function toggleSelectAllFiltered() {
+            if (allFilteredSelected.value) {
+                selectedTrackIds.value = [];
+            } else {
+                selectedTrackIds.value = filteredTracks.value.map(t => t.id);
+            }
+        }
+
+        // Catalog & Overlap Loading
+        async function loadCatalog(force = false) {
+            loading.value = true;
+            try {
+                const res = await fetch(`/api/audio/catalog/?refresh=${force ? '1' : '0'}`);
+                if (res.ok) {
+                    catalog.value = await res.json();
+                    autoExpandRecentNodes(catalog.value.hierarchy);
+                    if (!currentTrack.value && catalog.value.tracks && catalog.value.tracks.length > 0) {
+                        currentTrack.value = catalog.value.tracks[0];
+                    }
+                    if (!mdSelectedStations.value.length && catalog.value.stations.length) {
+                        mdSelectedStations.value = catalog.value.stations.slice(0, Math.min(4, catalog.value.stations.length));
+                    }
+                }
+                await refreshOverlaps();
+            } catch (e) {
+                showNotice('Error loading audio catalog: ' + e.message, 'error');
+            } finally {
+                loading.value = false;
+            }
+        }
+
+        async function refreshOverlaps() {
+            try {
+                const res = await fetch('/api/audio/multidevice/overlaps/');
+                if (res.ok) {
+                    const data = await res.json();
+                    overlapWindows.value = data.windows || [];
+                }
+            } catch (e) {
+                console.debug('Overlap scan error:', e);
+            }
+        }
+
+        // File Upload
+        function triggerUploadPicker() { uploadInput.value?.click(); }
+
+        async function handleFileUpload(e) {
+            const files = e.target.files;
+            if (!files || !files.length) return;
+            uploading.value = true;
+            try {
+                const fd = new FormData();
+                for (const f of files) fd.append('files', f);
+                const res = await fetch('/api/audio/upload/', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (data.success) {
+                    showNotice(`Uploaded ${data.uploaded.length} RedVox file(s). Catalog updated (${data.total_files} files, ${data.total_stations} stations).`);
+                    await loadCatalog(true);
+                } else {
+                    showNotice(data.error || 'Upload failed', 'error');
+                }
+            } catch (err) {
+                showNotice('Upload error: ' + err.message, 'error');
+            } finally {
+                uploading.value = false;
+                e.target.value = '';
+            }
+        }
+
+        // Chronological Single & Continuous Playback
+        function playTrack(track) {
+            if (!audioEl.value) return;
+            mdStop();
+            continuousStreamMode.value = false;
+            if (currentTrack.value && currentTrack.value.id === track.id && audioEl.value.src) {
+                togglePlay();
+                return;
+            }
+            currentTrack.value = track;
+            audioEl.value.src = track.stream_url;
+            audioEl.value.playbackRate = playbackSpeed.value;
+            audioEl.value.load();
+            audioEl.value.play().then(() => {
+                isPlaying.value = true;
+                initAudioVisualizer();
+            }).catch(e => console.debug('Play note:', e.message));
+        }
+
+        function playStitchedContinuous() {
+            if (!audioEl.value || !activeTargetTracks.value.length) return;
+            mdStop();
+            const ids = activeTargetTracks.value.map(t => t.id).join(',');
+            const url = `/api/audio/continuous/?track_ids=${encodeURIComponent(ids)}&gap_mode=${continuousGapMode.value}`;
+            continuousStreamMode.value = true;
+            continuousStreamLabel.value = `${activeTargetTracks.value.length} chronological files (${continuousGapMode.value} gaps)`;
+            audioEl.value.src = url;
+            audioEl.value.playbackRate = playbackSpeed.value;
+            audioEl.value.load();
+            audioEl.value.play().then(() => {
+                isPlaying.value = true;
+                initAudioVisualizer();
+            }).catch(e => showNotice('Playback error: ' + e.message, 'error'));
+        }
+
+        function togglePlay() {
+            if (!audioEl.value) return;
+            if (!audioEl.value.src && currentTrack.value) {
+                playTrack(currentTrack.value);
+                return;
+            }
+            if (audioEl.value.paused) audioEl.value.play().then(() => initAudioVisualizer());
+            else audioEl.value.pause();
+        }
+
+        function seekFromScrubber(e) {
+            if (!scrubberEl.value || !audioEl.value) return;
+            const rect = scrubberEl.value.getBoundingClientRect();
+            const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            audioEl.value.currentTime = pos * (duration.value || 0);
+        }
+
+        function handleScrubberHover(e) {
+            if (!scrubberEl.value) return;
+            const rect = scrubberEl.value.getBoundingClientRect();
+            const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            hoverTime.value = pos * (duration.value || 0);
+            hoverX.value = e.clientX - rect.left;
+        }
+
+        function skipAudio(seconds = 10) {
+            if (!audioEl.value) return;
+            audioEl.value.currentTime = Math.min(audioEl.value.duration || Infinity, audioEl.value.currentTime + seconds);
+        }
+        function rewindAudio(seconds = 10) {
+            if (!audioEl.value) return;
+            audioEl.value.currentTime = Math.max(0, audioEl.value.currentTime - seconds);
+        }
+
+        function playNextTrack() {
+            const tracks = filteredTracks.value.length ? filteredTracks.value : (catalog.value.tracks || []);
+            if (!tracks.length) return;
+            const idx = tracks.findIndex(t => t.id === currentTrack.value?.id);
+            if (idx >= 0 && idx < tracks.length - 1) playTrack(tracks[idx + 1]);
+            else if (repeatMode.value === 'all') playTrack(tracks[0]);
+        }
+
+        function playPrevTrack() {
+            const tracks = filteredTracks.value.length ? filteredTracks.value : (catalog.value.tracks || []);
+            if (!tracks.length) return;
+            if (currentTime.value > 3 && audioEl.value) { audioEl.value.currentTime = 0; return; }
+            const idx = tracks.findIndex(t => t.id === currentTrack.value?.id);
+            if (idx > 0) playTrack(tracks[idx - 1]);
+            else if (repeatMode.value === 'all') playTrack(tracks[tracks.length - 1]);
+        }
+
+        function onTrackEnded() {
+            if (repeatMode.value === 'one') {
+                audioEl.value.currentTime = 0;
+                audioEl.value.play();
+                return;
+            }
+            if (!continuousStreamMode.value && isContinuousPlay.value) playNextTrack();
+            else isPlaying.value = false;
+        }
+
+        function onTimeUpdate() { if (audioEl.value) currentTime.value = audioEl.value.currentTime; }
+        function onDurationChange() { if (audioEl.value) duration.value = audioEl.value.duration || currentTrack.value?.duration_s || 0; }
+        function onProgress() {
+            if (audioEl.value && audioEl.value.buffered.length) {
+                buffered.value = audioEl.value.buffered.end(audioEl.value.buffered.length - 1);
+            }
+        }
+        function setSpeed(s) { playbackSpeed.value = s; if (audioEl.value) audioEl.value.playbackRate = s; }
+        function updateVolume() { if (audioEl.value) { audioEl.value.volume = volume.value; isMuted.value = volume.value === 0; } }
+        function toggleMute() { isMuted.value = !isMuted.value; if (audioEl.value) audioEl.value.muted = isMuted.value; }
+        function cycleRepeatMode() {
+            const modes = ['off', 'one', 'all'];
+            repeatMode.value = modes[(modes.indexOf(repeatMode.value) + 1) % modes.length];
+        }
+
+        function formatTime(seconds) {
+            if (isNaN(seconds) || seconds < 0) return '00:00';
+            const s = Math.floor(seconds);
+            const h = Math.floor(s / 3600);
+            const m = Math.floor((s % 3600) / 60);
+            const rem = s % 60;
+            if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+            return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+        }
+
+        function formatTimePrecise(seconds) {
+            if (isNaN(seconds) || seconds < 0) return '00:00.0';
+            const m = Math.floor(seconds / 60);
+            const rem = (seconds % 60).toFixed(1).padStart(4, '0');
+            return `${String(m).padStart(2, '0')}:${rem}`;
+        }
+
+        // Bulk Extraction & Bulk Download
+        async function triggerBulkExtract() {
+            bulkExtracting.value = true;
+            try {
+                const res = await fetch('/api/audio/bulk_extract/', { method: 'POST' });
+                const data = await res.json();
+                showNotice(data.message || 'Bulk audio pre-caching complete!');
+                loadCatalog(true);
+            } catch (err) {
+                showNotice('Bulk extraction failed: ' + err.message, 'error');
+            } finally {
+                bulkExtracting.value = false;
+            }
+        }
+
+        function downloadBulk(mode = 'zip_wav', includeContinuous = false) {
+            const tracks = activeTargetTracks.value;
+            if (!tracks.length) return;
+            const params = new URLSearchParams();
+            params.set('mode', mode);
+            params.set('gap_mode', continuousGapMode.value);
+            if (includeContinuous) params.set('include_continuous', '1');
+            if (selectedTrackIds.value.length) {
+                params.set('track_ids', tracks.map(t => t.id).join(','));
+            } else {
+                if (selectedYear.value !== 'ALL') params.set('year', selectedYear.value);
+                if (stationFilter.value !== 'ALL') params.set('stations', stationFilter.value);
+                if (apiFilter.value !== 'ALL') params.set('api', apiFilter.value);
+                if (dateStart.value) params.set('start', dateStart.value + 'Z');
+                if (dateEnd.value) params.set('end', dateEnd.value + 'Z');
+            }
+            window.location.href = `/api/audio/bulk_download/?${params.toString()}`;
+        }
+
+        function downloadYearZip(yr) {
+            window.location.href = `/api/audio/bulk_download/?mode=zip_wav&year=${yr}`;
+        }
+
+        // Cloud Server Sync
+        function openCloudModal() { showCloudModal.value = true; }
+        function openCloudModalForYear(yr) {
+            cloudForm.value.year = yr && yr !== 'ALL' ? String(yr) : '2026';
+            showCloudModal.value = true;
+        }
+
+        async function queryCloud() {
+            cloudLoading.value = true;
+            try {
+                const res = await fetch('/api/audio/cloud/catalog/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(cloudForm.value)
+                });
+                cloudStatus.value = await res.json();
+            } catch (err) {
+                cloudStatus.value = { status: 'error', message: err.message };
+            } finally {
+                cloudLoading.value = false;
+            }
+        }
+
+        async function syncFromCloud() {
+            cloudSyncing.value = true;
+            try {
+                const res = await fetch('/api/audio/cloud/sync/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(cloudForm.value)
+                });
+                const data = await res.json();
+                if (data.success) {
+                    cloudStatus.value = {
+                        status: 'synced',
+                        message: `Downloaded ${data.downloaded_files} new + ${data.skipped_existing} cached packets across stations [${data.station_ids.join(', ')}].`
+                    };
+                    showNotice(cloudStatus.value.message);
+                    await loadCatalog(true);
+                } else {
+                    cloudStatus.value = { status: 'error', message: data.error || 'Sync failed' };
+                }
+            } catch (err) {
+                cloudStatus.value = { status: 'error', message: err.message };
+            } finally {
+                cloudSyncing.value = false;
+            }
+        }
+
+        async function syncSingleCloudSession(s) {
+            cloudForm.value.station_ids = s.id;
+            if (s.start_dt) cloudForm.value.start = s.start_dt.slice(0, 19);
+            if (s.end_dt) cloudForm.value.end = s.end_dt.slice(0, 19);
+            cloudForm.value.year = '';
+            await syncFromCloud();
+        }
+
+        // =====================================================================
+        // DUAL / MULTI-DEVICE ARRAY SYNCHRONIZATION & SIMULTANEOUS AUDIO ENGINE
+        // =====================================================================
+        async function switchToMultiDevice() {
+            activeTab.value = 'multidevice';
+            if (audioEl.value && !audioEl.value.paused) audioEl.value.pause();
+            await refreshOverlaps();
+            if (!mdData.value && overlapWindows.value.length) {
+                await openOverlapWindow(overlapWindows.value[overlapWindows.value.length - 1]);
+            }
+        }
+
+        async function loadDemoRoomArray(year = 2026) {
+            demoLoading.value = true;
+            try {
+                const res = await fetch('/api/audio/multidevice/demo_array/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ year })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    showNotice(data.message);
+                    await loadCatalog(true);
+                    mdSelectedStations.value = data.station_ids;
+                    activeTab.value = 'multidevice';
+                    if (data.overlap_windows && data.overlap_windows.length) {
+                        await openOverlapWindow(data.overlap_windows[0]);
+                    } else {
+                        await loadAlignedMultiDevice(false);
+                    }
+                }
+            } catch (err) {
+                showNotice('Demo array error: ' + err.message, 'error');
+            } finally {
+                demoLoading.value = false;
+            }
+        }
+
+        async function openOverlapWindow(w) {
+            mdActiveWindowId.value = w.window_id;
+            mdSelectedStations.value = [...w.station_ids];
+            await fetchAlignedWindow(w.station_ids, w.union_start_epoch_s, w.union_end_epoch_s, false);
+        }
+
+        async function loadAlignedMultiDevice(strictOnly = false) {
+            if (!mdSelectedStations.value.length) return;
+            mdActiveWindowId.value = null;
+            await fetchAlignedWindow(mdSelectedStations.value, null, null, strictOnly);
+        }
+
+        async function fetchAlignedWindow(stations, startEpoch = null, endEpoch = null, strictOnly = false) {
+            mdStop();
+            mdLoading.value = true;
+            mdStreamsReady.value = false;
+            try {
+                const params = new URLSearchParams();
+                params.set('stations', stations.join(','));
+                if (startEpoch !== null) params.set('start', String(startEpoch));
+                if (endEpoch !== null) params.set('end', String(endEpoch));
+                if (strictOnly) params.set('strict_only', '1');
+
+                const res = await fetch(`/api/audio/multidevice/aligned/?${params.toString()}`);
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    showNotice(data.error || 'Could not align selected devices.', 'warning');
+                    mdData.value = null;
+                    return;
+                }
+                mdData.value = data;
+                mdCurrentTime.value = 0;
+                mdSoloSet.value = new Set();
+
+                // Initialize per-channel mixer state
+                for (const ch of data.channels) {
+                    const existing = mdChannelState[ch.station_id];
+                    mdChannelState[ch.station_id] = {
+                        label: existing?.label || ch.default_label,
+                        muted: false,
+                        gain: 1.0,
+                        pan: ch.default_pan ?? 0.0,
+                        vu: 0
+                    };
+                }
+                mdLoading.value = false;
+                await mdDecodeAllChannels(data.channels);
+            } catch (err) {
+                showNotice('Multi-device alignment error: ' + err.message, 'error');
+                mdLoading.value = false;
+            }
+        }
+
+        function ensureMdAudioCtx() {
+            if (!mdAudioCtx) {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                mdAudioCtx = new AC();
+                mdMasterGain = mdAudioCtx.createGain();
+                mdMasterGain.connect(mdAudioCtx.destination);
+            }
+            return mdAudioCtx;
+        }
+
+        async function mdDecodeAllChannels(channels) {
+            mdBuffers = {};
+            mdStreamsReady.value = false;
+            const ctx = ensureMdAudioCtx();
+            try {
+                await Promise.all(channels.map(async (ch) => {
+                    const resp = await fetch(ch.stream_url);
+                    const arrBuf = await resp.arrayBuffer();
+                    mdBuffers[ch.station_id] = await ctx.decodeAudioData(arrBuf);
+                }));
+                mdStreamsReady.value = true;
+            } catch (err) {
+                showNotice('Stream decode warning: ' + err.message, 'warning');
+            }
+        }
+
+        function mdClearSources() {
+            for (const sid of Object.keys(mdActiveSources)) {
+                try { mdActiveSources[sid].onended = null; mdActiveSources[sid].stop(); } catch (e) {}
+            }
+            mdActiveSources = {};
+            mdGainNodes = {};
+            mdPanNodes = {};
+            mdAnalyserNodes = {};
+            if (mdRafId) { cancelAnimationFrame(mdRafId); mdRafId = null; }
+        }
+
+        function mdStartFromOffset(offsetSec) {
+            if (!mdData.value || !mdStreamsReady.value) return;
+            const ctx = ensureMdAudioCtx();
+            if (ctx.state === 'suspended') ctx.resume();
+            mdClearSources();
+
+            const dur = mdData.value.duration_s || 0;
+            const clampedOffset = Math.max(0, Math.min(dur - 0.01, offsetSec));
+            const startAt = ctx.currentTime + 0.04; // Sample-locked simultaneous start across all devices!
+
+            mdStartedCtxTime = startAt;
+            mdOffsetAtStart = clampedOffset;
+            mdMasterGain.gain.setValueAtTime(mdMasterMuted.value ? 0 : mdMasterVolume.value, ctx.currentTime);
+
+            let firstSrc = null;
+            for (const ch of mdData.value.channels) {
+                const sid = ch.station_id;
+                const buf = mdBuffers[sid];
+                if (!buf) continue;
+
+                const src = ctx.createBufferSource();
+                src.buffer = buf;
+                src.playbackRate.value = mdSpeed.value;
+
+                const gainNode = ctx.createGain();
+                const panNode = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+                const analyserNode = ctx.createAnalyser();
+                analyserNode.fftSize = 128;
+
+                src.connect(gainNode);
+                if (panNode) {
+                    gainNode.connect(panNode);
+                    panNode.connect(analyserNode);
+                } else {
+                    gainNode.connect(analyserNode);
+                }
+                analyserNode.connect(mdMasterGain);
+
+                mdActiveSources[sid] = src;
+                mdGainNodes[sid] = gainNode;
+                if (panNode) mdPanNodes[sid] = panNode;
+                mdAnalyserNodes[sid] = analyserNode;
+
+                if (!firstSrc) firstSrc = src;
+                src.start(startAt, clampedOffset);
+            }
+
+            mdUpdateGains();
+            mdIsPlaying.value = true;
+
+            if (firstSrc) {
+                firstSrc.onended = () => {
+                    if (!mdIsPlaying.value) return;
+                    if (mdLoop.value) {
+                        mdStartFromOffset(0);
+                    } else {
+                        mdIsPlaying.value = false;
+                        mdCurrentTime.value = dur;
+                        mdClearSources();
+                    }
+                };
+            }
+
+            // Animation loop for shared UTC playhead & live per-channel VU meters
+            const vuBuf = new Uint8Array(64);
+            function tick() {
+                if (!mdIsPlaying.value) return;
+                const elapsed = Math.max(0, (ctx.currentTime - mdStartedCtxTime) * mdSpeed.value);
+                mdCurrentTime.value = Math.min(dur, mdOffsetAtStart + elapsed);
+                for (const sid of Object.keys(mdAnalyserNodes)) {
+                    mdAnalyserNodes[sid].getByteTimeDomainData(vuBuf);
+                    let peak = 0;
+                    for (let i = 0; i < vuBuf.length; i++) {
+                        const v = Math.abs(vuBuf[i] - 128) / 128.0;
+                        if (v > peak) peak = v;
+                    }
+                    if (mdChannelState[sid]) {
+                        mdChannelState[sid].vu = mdIsChannelAudible(sid) ? Math.min(1, peak * 1.6) : 0;
+                    }
+                }
+                mdRafId = requestAnimationFrame(tick);
+            }
+            mdRafId = requestAnimationFrame(tick);
+        }
+
+        function mdTogglePlay() {
+            if (!mdStreamsReady.value) return;
+            if (mdIsPlaying.value) {
+                mdIsPlaying.value = false;
+                mdClearSources();
+                for (const sid of Object.keys(mdChannelState)) mdChannelState[sid].vu = 0;
+            } else {
+                const startPos = (mdData.value && mdCurrentTime.value >= mdData.value.duration_s - 0.05) ? 0 : mdCurrentTime.value;
+                mdStartFromOffset(startPos);
+            }
+        }
+
+        function mdStop() {
+            mdIsPlaying.value = false;
+            mdClearSources();
+            mdCurrentTime.value = 0;
+            for (const sid of Object.keys(mdChannelState)) mdChannelState[sid].vu = 0;
+        }
+
+        function mdSeekTo(sec) {
+            if (!mdData.value) return;
+            const clamped = Math.max(0, Math.min(mdData.value.duration_s || 0, sec));
+            mdCurrentTime.value = clamped;
+            if (mdIsPlaying.value) mdStartFromOffset(clamped);
+        }
+
+        function mdSeekRelative(deltaSec) { mdSeekTo(mdCurrentTime.value + deltaSec); }
+
+        function mdSeekFromBar(e) {
+            if (!mdScrubberEl.value || !mdData.value) return;
+            const rect = mdScrubberEl.value.getBoundingClientRect();
+            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            mdSeekTo(ratio * mdData.value.duration_s);
+        }
+
+        function mdSeekFromChannelWave(e) {
+            if (!mdData.value) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            mdSeekTo(ratio * mdData.value.duration_s);
+        }
+
+        function mdJumpToOverlapStart() {
+            if (mdData.value?.strict_overlap) mdSeekTo(mdData.value.strict_overlap.start_rel_s);
+        }
+
+        function mdApplyPlaybackRate() {
+            if (mdIsPlaying.value) mdStartFromOffset(mdCurrentTime.value);
+        }
+
+        function mdUpdateGains() {
+            if (!mdAudioCtx) return;
+            const t = mdAudioCtx.currentTime;
+            if (mdMasterGain) mdMasterGain.gain.setTargetAtTime(mdMasterMuted.value ? 0 : mdMasterVolume.value, t, 0.015);
+            for (const sid of Object.keys(mdGainNodes)) {
+                const st = mdChannelState[sid];
+                const audible = mdIsChannelAudible(sid);
+                mdGainNodes[sid].gain.setTargetAtTime(audible ? st.gain : 0.0, t, 0.015);
+                if (mdPanNodes[sid]) mdPanNodes[sid].pan.setTargetAtTime(st.pan, t, 0.015);
+            }
+        }
+
+        function mdToggleMasterMute() { mdMasterMuted.value = !mdMasterMuted.value; mdUpdateGains(); }
+
+        function mdToggleMuteChannel(sid) {
+            if (!mdChannelState[sid]) return;
+            mdChannelState[sid].muted = !mdChannelState[sid].muted;
+            mdUpdateGains();
+        }
+
+        function mdToggleSoloChannel(sid) {
+            const next = new Set(mdSoloSet.value);
+            if (next.has(sid)) next.delete(sid);
+            else next.add(sid);
+            mdSoloSet.value = next;
+            mdUpdateGains();
+        }
+
+        function mdUnmuteAll() {
+            for (const sid of Object.keys(mdChannelState)) mdChannelState[sid].muted = false;
+            mdSoloSet.value = new Set();
+            mdUpdateGains();
+        }
+
+        function mdClearSolo() { mdSoloSet.value = new Set(); mdUpdateGains(); }
+
+        function mdSpreadPans() {
+            if (!mdData.value) return;
+            const chs = mdData.value.channels;
+            chs.forEach((ch, idx) => {
+                const pan = chs.length === 1 ? 0 : Number((-0.85 + (1.7 * idx) / (chs.length - 1)).toFixed(2));
+                if (mdChannelState[ch.station_id]) mdChannelState[ch.station_id].pan = pan;
+            });
+            mdUpdateGains();
+        }
+
+        function mdCenterPans() {
+            for (const sid of Object.keys(mdChannelState)) mdChannelState[sid].pan = 0;
+            mdUpdateGains();
+        }
+
+        // Export Single Merged Holistic Audio File from Overlapping Timestamps
+        async function exportMergedOverlapAudio() {
+            if (!mdData.value) return;
+            mergeExporting.value = true;
+            try {
+                const stations = mdData.value.channels.map(c => c.station_id);
+                const gains = {};
+                const pans = {};
+                const channel_labels = {};
+                const muted = [];
+                for (const sid of stations) {
+                    const st = mdChannelState[sid] || { gain: 1, pan: 0, label: sid, muted: false };
+                    gains[sid] = st.gain;
+                    pans[sid] = st.pan;
+                    channel_labels[sid] = st.label;
+                    if (!mdIsChannelAudible(sid)) muted.push(sid);
+                }
+
+                const payload = {
+                    stations,
+                    start: mdData.value.start_epoch_s,
+                    end: mdData.value.end_epoch_s,
+                    overlap_only: mergeOpts.overlap_only,
+                    mix_mode: mergeOpts.mix_mode,
+                    norm: mergeOpts.norm,
+                    align_delay: mergeOpts.align_delay,
+                    bundle_zip: mergeOpts.bundle_zip,
+                    gains,
+                    pans,
+                    muted,
+                    channel_labels
+                };
+
+                const res = await fetch('/api/audio/multidevice/export_merged/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (!res.ok) {
+                    const errData = await res.json().catch(() => ({ error: 'Export failed' }));
+                    showNotice(errData.error || 'Merged export failed', 'error');
+                    return;
+                }
+                const blob = await res.blob();
+                const cd = res.headers.get('Content-Disposition') || '';
+                const m = cd.match(/filename="([^"]+)"/);
+                const fname = m ? m[1] : (mergeOpts.bundle_zip ? 'redvox_merged_profile.zip' : 'redvox_merged_overlap.wav');
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = fname;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+                showNotice(`Exported merged holistic audio (${fname}) — Overlap: ${res.headers.get('X-RedVox-Duration-S') || ''}s across [${res.headers.get('X-RedVox-Stations') || ''}].`);
+            } catch (err) {
+                showNotice('Merged export error: ' + err.message, 'error');
+            } finally {
+                mergeExporting.value = false;
+            }
+        }
+
+        // Single-Player Web Audio Visualizer
+        function initAudioVisualizer() {
+            if (audioCtx || !audioEl.value) return;
+            try {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                if (!AC) return;
+                audioCtx = new AC();
+                analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 256;
+                sourceNode = audioCtx.createMediaElementSource(audioEl.value);
+                sourceNode.connect(analyser);
+                analyser.connect(audioCtx.destination);
+            } catch (e) {}
+        }
+
+        function startVisualizerLoop() {
+            const canvas = canvasEl.value;
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            let phase = 0;
+
+            function render() {
+                animId = requestAnimationFrame(render);
+                const rect = canvas.getBoundingClientRect();
+                if (rect.width === 0 || rect.height === 0) return;
+                if (canvas.width !== rect.width || canvas.height !== rect.height) {
+                    canvas.width = rect.width;
+                    canvas.height = rect.height;
+                }
+                const w = canvas.width, h = canvas.height;
+                ctx.fillStyle = '#070a12';
+                ctx.fillRect(0, 0, w, h);
+
+                const bufLen = 64;
+                const data = new Uint8Array(bufLen);
+                if (analyser && isPlaying.value) {
+                    analyser.getByteFrequencyData(data);
+                } else if (isPlaying.value) {
+                    phase += 0.05;
+                    for (let i = 0; i < bufLen; i++) data[i] = Math.sin(phase + i * 0.2) * 50 + 90;
+                } else {
+                    phase += 0.02;
+                    for (let i = 0; i < bufLen; i++) data[i] = Math.sin(phase + i * 0.15) * 8 + 14;
+                }
+
+                if (visMode.value === 'bars' || visMode.value === 'split') {
+                    const barHFactor = visMode.value === 'split' ? 0.65 : 0.85;
+                    const barW = (w / bufLen) * 0.85;
+                    const gap = (w / bufLen) * 0.15;
+                    for (let i = 0; i < bufLen; i++) {
+                        const barH = (data[i] / 255) * h * barHFactor;
+                        const x = i * (barW + gap);
+                        const y = h - barH;
+                        const grad = ctx.createLinearGradient(0, h, 0, y);
+                        grad.addColorStop(0, '#00f2fe');
+                        grad.addColorStop(0.5, '#6366f1');
+                        grad.addColorStop(1, '#ff3b53');
+                        ctx.fillStyle = grad;
+                        ctx.fillRect(x, y, barW, barH);
+                    }
+                }
+                if (visMode.value === 'wave' || visMode.value === 'split') {
+                    ctx.beginPath();
+                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = '#00f2fe';
+                    const sliceW = w / bufLen;
+                    let x = 0;
+                    for (let i = 0; i < bufLen; i++) {
+                        const v = data[i] / 255.0;
+                        const cy = visMode.value === 'split' ? h * 0.35 : h * 0.5;
+                        const y = cy + (v - 0.5) * (h * 0.4);
+                        if (i === 0) ctx.moveTo(x, y);
+                        else ctx.lineTo(x, y);
+                        x += sliceW;
+                    }
+                    ctx.stroke();
+                }
+            }
+            render();
+        }
+
+        function handleKeydown(e) {
+            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+            if (activeTab.value === 'multidevice') {
+                if (e.code === 'Space') { e.preventDefault(); mdTogglePlay(); }
+                if (e.code === 'ArrowRight') { e.preventDefault(); mdSeekRelative(5); }
+                if (e.code === 'ArrowLeft') { e.preventDefault(); mdSeekRelative(-5); }
+            } else {
+                if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+                if (e.code === 'ArrowRight') { e.preventDefault(); skipAudio(10); }
+                if (e.code === 'ArrowLeft') { e.preventDefault(); rewindAudio(10); }
+            }
+        }
+
+        onMounted(() => {
+            loadCatalog();
+            startVisualizerLoop();
+            window.addEventListener('keydown', handleKeydown);
+        });
+
+        onUnmounted(() => {
+            window.removeEventListener('keydown', handleKeydown);
+            if (animId) cancelAnimationFrame(animId);
+            mdStop();
+            if (audioCtx) audioCtx.close().catch(() => {});
+            if (mdAudioCtx) mdAudioCtx.close().catch(() => {});
+        });
+
+        return {
+            activeTab, loading, uploading, demoLoading, notice, catalog,
+            uploadInput, audioEl, canvasEl, currentTrack, continuousStreamMode,
+            continuousStreamLabel, continuousGapMode, isPlaying, currentTime, duration,
+            buffered, playbackSpeed, isContinuousPlay, repeatMode, volume, isMuted,
+            viewMode, visMode, selectedYear, stationFilter, searchQuery, apiFilter,
+            dateStart, dateEnd, selectedTrackIds, inspectedTrack, showCloudModal,
+            cloudLoading, cloudSyncing, cloudStatus, cloudForm, bulkExtracting,
+            scrubberEl, hoverTime, hoverX,
+            selectableYearsDesc, yearRangeLabel, yearFileCount, filteredTracks,
+            filteredHierarchy, activeTargetTracks, allFilteredSelected,
+            progressPercent, bufferedPercent,
+            toggleNode, isNodeOpen, resetFilters, toggleTrackSelection,
+            toggleSelectAllFiltered, loadCatalog, triggerUploadPicker, handleFileUpload,
+            playTrack, playStitchedContinuous, togglePlay, seekFromScrubber,
+            handleScrubberHover, skipAudio, rewindAudio, playNextTrack, playPrevTrack,
+            onTrackEnded, onTimeUpdate, onDurationChange, onProgress, setSpeed,
+            updateVolume, toggleMute, cycleRepeatMode, formatTime, formatTimePrecise,
+            triggerBulkExtract, downloadBulk, downloadYearZip,
+            openCloudModal, openCloudModalForYear, queryCloud, syncFromCloud, syncSingleCloudSession,
+            // Multi-device
+            overlapWindows, mdSelectedStations, mdActiveWindowId, mdLoading, mdData,
+            mdChannelState, mdSoloSet, mdStreamsReady, mdIsPlaying, mdCurrentTime,
+            mdSpeed, mdLoop, mdMasterVolume, mdMasterMuted, mdScrubberEl,
+            mdProgressPct, mdCurrentUtcLabel, mdActiveUnmutedStations, mdMutedStations,
+            mergeOpts, mergeExporting, channelColor, formatPan, mdIsChannelAudible,
+            switchToMultiDevice, refreshOverlaps, loadDemoRoomArray, openOverlapWindow,
+            loadAlignedMultiDevice, mdTogglePlay, mdStop, mdSeekRelative, mdSeekFromBar,
+            mdSeekFromChannelWave, mdJumpToOverlapStart, mdApplyPlaybackRate,
+            mdUpdateGains, mdToggleMasterMute, mdToggleMuteChannel, mdToggleSoloChannel,
+            mdUnmuteAll, mdClearSolo, mdSpreadPans, mdCenterPans, exportMergedOverlapAudio
+        };
+    }
+});
+
+app.mount('#vue-app');
+</script>
+{% endblock %}

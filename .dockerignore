@@ -1,0 +1,22 @@
+# Git & CI/CD
+.git
+.github
+.gitignore
+
+# Python Environments & Bytecode
+.venv
+.venv312
+__pycache__
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache
+
+# Node & Frontend dependencies
+node_modules
+redvox_gui/frontend/node_modules
+
+# Local media cache and database files (created dynamically in containers)
+redvox_gui/db.sqlite3
+redvox_gui/media/audio_cache/*
+!redvox_gui/media/audio_cache/.gitkeep

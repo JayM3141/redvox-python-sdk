@@ -1,0 +1,21 @@
+{% extends "viewer/base.html" %}
+{% block title %}Aggregate & Continuous Audio Player — RedVox SDK GUI{% endblock %}
+{% block nav_nextgen %}active{% endblock %}
+{% block content %}
+<div class="container py-4">
+    <div class="card shadow-sm">
+        <div class="card-body p-4">
+            <h3 class="fw-bold mb-2">Aggregate Continuous &amp; Multi-Device Audio Suite</h3>
+            <p class="text-muted">
+                This route now maps directly to the full <strong>RedVox Next-Gen Continuous Audio &amp; Multi-Device Array Suite</strong>,
+                supporting chronological multi-file playback, bulk ZIP/WAV extraction, all years (including 2026+),
+                RedVox Cloud server sync, side-by-side aligned multi-device playback with per-channel muting, and
+                holistic overlapping merged audio export.
+            </p>
+            <a href="{% url 'nextgen_player' %}" class="btn btn-primary">
+                <i class="bi bi-play-circle me-1"></i> Launch Next-Gen Audio &amp; Multi-Device Suite
+            </a>
+        </div>
+    </div>
+</div>
+{% endblock %}

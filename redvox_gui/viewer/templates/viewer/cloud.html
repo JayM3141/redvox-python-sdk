@@ -121,6 +121,41 @@
                             <i class="bi bi-broadcast me-1"></i>Get Station Stats
                         </button>
                     </form>
+                    <form method="post" class="d-inline border-top pt-2 mt-1">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="sync_audio">
+                        <div class="fw-bold small text-danger mb-1"><i class="bi bi-cloud-download me-1"></i>Sync Server Audio to Player</div>
+                        <div class="mb-2">
+                            <label class="form-label fw-semibold small mb-1">Station IDs (1 or multiple devices)</label>
+                            <input type="text" name="station_ids" class="form-control form-control-sm"
+                                   placeholder="e.g. 1637681016, 1637681017" required>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label fw-semibold small mb-1">Year (All Years incl. 2026+)</label>
+                            <select name="year" class="form-select form-select-sm">
+                                <option value="">Custom Start / End Range</option>
+                                {% for yr in selectable_years reversed %}
+                                <option value="{{ yr }}" {% if yr == 2026 %}selected{% endif %}>{{ yr }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="form-label fw-semibold small mb-1">Start UTC (opt)</label>
+                                <input type="datetime-local" name="start_datetime" class="form-control form-control-sm">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label fw-semibold small mb-1">End UTC (opt)</label>
+                                <input type="datetime-local" name="end_datetime" class="form-control form-control-sm">
+                            </div>
+                        </div>
+                        <button class="btn btn-sm btn-danger w-100">
+                            <i class="bi bi-cloud-arrow-down me-1"></i>Sync Audio to Next-Gen Player
+                        </button>
+                    </form>
+                    <a href="{% url 'nextgen_player' %}" class="btn btn-sm btn-outline-dark w-100">
+                        <i class="bi bi-soundwave me-1"></i>Open Next-Gen Audio &amp; Multi-Device Player
+                    </a>
                     <form method="post" class="d-inline">
                         {% csrf_token %}
                         <input type="hidden" name="action" value="logout">

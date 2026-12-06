@@ -1,187 +1,90 @@
-# RedVox Django Web Viewer - Environment Setup Documentation
+# RedVox Django Web Application — Environment Setup Documentation
 
-## Current Configuration (Streamlined)
+**Last Updated**: December 2026  
+**Repository**: [https://github.com/JayM3141/redvox-python-sdk](https://github.com/JayM3141/redvox-python-sdk)
 
-### **Python Environment**
-- **Active Virtual Environment**: `.venv` (Python 3.13.12)
-- **Removed**: `.venv312` (Python 3.12) - was broken, deleted to save disk space
-- **System Python**: Python 3.13.12 available
+---
 
-### **Installed Dependencies (in .venv)**
-All required packages for RedVox Django web viewer:
+## 1. Python & Node.js Environments
 
-**Core Dependencies:**
-- lz4 (4.4.5) - File compression/decompression
-- numpy (2.5.2) - Numerical computing
-- pandas (3.0.5) - Data analysis
-- scipy (1.18.1) - Scientific computing
-- pyarrow (25.0.1) - Data serialization
-- protobuf (7.36.0) - Data structures
-- matplotlib (3.11.1) - Signal Analysis visualization
+- **Recommended Python**: Python `3.11`, `3.12`, or `3.13` (active local venv: `.venv`, Python `3.13.12`).
+- **Web Framework**: Django `6.1`, Django REST Framework, `drf-yasg`, WhiteNoise.
+- **Core Scientific Stack**: `redvox` (`3.8.6`, editable install from `pyproject.toml`), `lz4`, `numpy`, `scipy`, `pandas`, `pyarrow`, `protobuf`, `matplotlib`, `h5py`, `netCDF4`, `shapely`, `fastkml`, `folium`, `reportlab`.
+- **Optional Production / Async Stack**: `gunicorn`, `celery`, `redis`, `django-redis`, `psycopg2-binary`, `boto3`, `google-cloud-storage`, `sentry-sdk`.
+- **Frontend SPA Toolchain (Optional — pre-built bundle is already committed in `redvox_gui/viewer/static/nextgen/`)**: Node.js `20+` / `24+`, Vue 3, Vite 5.
 
-**Web Framework:**
-- Django (6.1) - Web framework
-- asgiref (3.12.1) - ASGI support
-- sqlparse (0.6.0) - SQL parsing
-- tzdata (2026.3) - Timezone data
+---
 
-**Additional Dependencies:**
-- requests (2.34.2) - HTTP library
-- dataclasses-json (0.6.7) - JSON serialization
-- pillow (12.3.0) - Image processing
-- contourpy (1.3.3) - Contour plotting
-- fonttools (4.63.0) - Font manipulation
-- kiwisolver (1.5.0) - Expression solver
-- pyparsing (3.3.2) - Python parsing
-- python-dateutil (2.9.0) - Date utilities
-- six (1.17.0) - Python 2/3 compatibility
-- typing_extensions (4.16.0) - Type hints
-- typing_inspect (0.9.0) - Type inspection
-- marshmallow (3.26.2) - Object serialization
-- packaging (26.3) - Package utilities
-- certifi (2026.7.22) - SSL certificates
-- charset_normalizer (3.5.1) - Character encoding
-- idna (3.19) - IDNA support
-- urllib3 (2.7.0) - URL handling
+## 2. Quick Local Installation
 
-## Features Available
+```bash
+git clone https://github.com/JayM3141/redvox-python-sdk.git
+cd redvox-python-sdk
+python -m venv .venv
 
-### **Fully Functional:**
-1. **File Inspector** - Upload and inspect .rdvxz, .rdvxm, .json files
-2. **DataWindow Builder** - Create time-bounded data windows
-3. **Signal Analysis** - Audio spectrograms, waveforms, visualization
-4. **File Converter** - Convert between API formats
-5. **Validator** - Validate .rdvxm files
-6. **CLI Runner** - Execute RedVox CLI commands
-7. **Cloud Connect** - Access RedVox cloud services
-8. **ML Inference Extraction** - Extract ML data from RDVXM files
+# Windows (PowerShell / CMD)
+.venv\Scripts\activate
+# Linux / macOS
+# source .venv/bin/activate
 
-## Startup Scripts
+pip install --upgrade pip
+pip install -e .
+pip install django djangorestframework drf-yasg whitenoise matplotlib
 
-### **Main Launcher:**
-```batch
-launch_redvox_gui.bat
+cd redvox_gui
+python manage.py migrate
+python manage.py runserver 0.0.0.0:8000
 ```
-- Uses .venv (Python 3.13)
-- Checks for required dependencies
-- Creates necessary directories
-- Starts Django server on http://127.0.0.1:8000
-- Opens browser automatically
 
-### **Diagnostic Tool:**
-```batch
-diagnose_redvox_gui.bat
+On Windows, you can also run `launch_redvox_gui.bat` (auto-checks dependencies and launches `http://127.0.0.1:8000`).
+
+---
+
+## 3. Rebuilding the Vue 3 + Vite SPA (Optional)
+
+If you edit files inside `redvox_gui/frontend/src/`:
+```bash
+cd redvox_gui/frontend
+npm install
+npx vite build
 ```
-- Checks Python installation
-- Verifies all dependencies
-- Tests Django configuration
-- Reports system status
+Compiled assets are output directly to `redvox_gui/viewer/static/nextgen/` and served at `/nextgen/spa/`.
 
-### **Dependency Installation:**
-```batch
-install_dependencies.bat
+---
+
+## 4. Environment Configuration (`.env`)
+
+Copy `.env.docker.example` to `.env` for Docker or custom local settings (`.env` is ignored by Git and never committed):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DEBUG` | `True` (`0` in Docker) | Django debug mode |
+| `SECRET_KEY` | Dev fallback | Django cryptographic signing key (set securely in production) |
+| `ALLOWED_HOSTS` | `*` | Comma-separated hostnames |
+| `DATABASE_URL` | SQLite (`db.sqlite3`) | Set `postgresql://...` for PostgreSQL 16 |
+| `REDIS_URL` | LocMem fallback | Redis cache & Celery broker URL |
+| `REDVOX_CLOUD_HOST` / `PORT` / `PROTOCOL` | `redvox.io` / `8080` / `https` | Default RedVox Cloud Server endpoint |
+| `REDVOX_AUTH_TOKEN` | *(optional)* | Pre-configured RedVox Cloud bearer token |
+| `REDVOX_FIRST_YEAR` | `2015` | Earliest year in dynamic year selectors (extends automatically to `current_year + 1`, i.e., `2026`, `2027+`) |
+| `REDVOX_EXTRA_DATA_DIRS` | *(optional)* | Extra local directories (OS path-separated) to index in the audio catalog |
+| `SENTRY_DSN` & `ENABLE_SENTRY` | Disabled | Opt-in Sentry error monitoring |
+
+---
+
+## 5. Utility Scripts (Windows)
+
+- `launch_redvox_gui.bat` — Main launcher (`http://127.0.0.1:8000`)
+- `diagnose_redvox_gui.bat` — System, venv, dependency & Django check
+- `install_dependencies.bat` — Automated dependency setup
+- `docker-deploy.bat` / `docker-deploy.sh` — 5-container Docker Compose production deployment
+- `cleanup_environment.bat` — Cache & temporary file cleanup
+
+---
+
+## 6. Verification
+
+```bash
+cd redvox_gui
+python manage.py check
+python manage.py test viewer.tests viewer.tests_audio --verbosity=2
 ```
-- Installs all RedVox dependencies
-- Uses .venv if available
-- Falls back to system Python
-
-## Disk Space Optimization
-
-### **Removed:**
-- `.venv312` virtual environment (~100-200 MB saved)
-- This environment was broken with Python path issues
-
-### **Kept:**
-- `.venv` (Python 3.13) - fully functional
-- Only one virtual environment needed
-
-## Quick Start
-
-1. **Start the application:**
-   ```batch
-   cd C:\1-My-Data-Centre\2-Ingest\3-Data-Types\Audio\Redvox-Python-SDK\redvox-python-sdk
-   launch_redvox_gui.bat
-   ```
-
-2. **Access the web interface:**
-   - Browser opens automatically to http://127.0.0.1:8000
-   - All features are fully functional
-
-3. **Troubleshoot if needed:**
-   ```batch
-   diagnose_redvox_gui.bat
-   ```
-
-## Configuration Files
-
-### **Django Settings:**
-- `redvox_gui/settings.py` - Django configuration
-- `redvox_gui/urls.py` - URL routing
-- `redvox_gui/viewer/urls.py` - Viewer routes
-- `redvox_gui/viewer/views.py` - View functions
-
-### **Key Settings:**
-- Debug mode: True
-- Allowed hosts: '*' (for local development)
-- Database: None (file-based sessions)
-- Media root: `redvox_gui/media/`
-- Session engine: File-based
-- CSRF trusted origins: localhost, 127.0.0.1
-
-## Storage Requirements
-
-### **Current Setup:**
-- `.venv` environment: ~200-300 MB
-- RedVox SDK: ~50 MB
-- Total Python environment: ~250-350 MB
-
-### **Optimized:**
-- Single virtual environment instead of multiple
-- Only required dependencies installed
-- No duplicate packages
-
-## Compatibility
-
-### **Python Version:**
-- Python 3.13.12 (system and .venv)
-- Django 6.1 (compatible with Python 3.13)
-- All packages use latest compatible versions
-
-### **Operating System:**
-- Windows 10/11
-- PowerShell compatible
-- Command prompt compatible
-
-## Maintenance
-
-### **Regular Tasks:**
-1. **Update dependencies:**
-   ```batch
-   cd C:\1-My-Data-Centre\2-Ingest\3-Data-Types\Audio\Redvox-Python-SDK\redvox-python-sdk
-   .venv\Scripts\python.exe -m pip install --upgrade pip
-   .venv\Scripts\python.exe -m pip install --upgrade redvox
-   ```
-
-2. **Clean up if needed:**
-   ```batch
-   cleanup_environment.bat
-   ```
-
-3. **Reinstall if broken:**
-   ```batch
-   Remove-Item -Recurse -Force .venv
-   python -m venv .venv
-   .venv\Scripts\activate
-   pip install -e .
-   ```
-
-## Historical Context
-
-Based on the codebase analysis, this setup addresses:
-
-1. **LZ4/RDVXZ Format Support**: The original discussion about LZ4 and RDVXZ formats is resolved with proper lz4 installation
-2. **ML Inference Extraction**: ML extraction capabilities are available through the RedVox SDK
-3. **DataWindow Processing**: Full DataWindow functionality for time-bounded data analysis
-4. **Django Web Interface**: Complete web viewer for all RedVox operations
-
-The environment is now streamlined to use a single, functional Python 3.13 virtual environment with all required dependencies for the RedVox Django web viewer.

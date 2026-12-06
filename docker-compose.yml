@@ -1,0 +1,141 @@
+services:
+  # ============================================================================
+  # Nginx Reverse Proxy (HTTP 206 Partial Content / Audio Streaming Optimized)
+  # ============================================================================
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: redvox_nginx
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - static_data:/app/staticfiles:ro
+      - media_data:/app/media:ro
+    depends_on:
+      - web
+    networks:
+      - redvox_net
+
+  # ============================================================================
+  # RedVox Next-Gen Web Application (Gunicorn + Django)
+  # ============================================================================
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: redvox_web
+    restart: unless-stopped
+    command: gunicorn --bind 0.0.0.0:8000 --workers 3 --threads 2 --timeout 120 redvox_gui.wsgi:application
+    environment:
+      - DEBUG=${DEBUG:-0}
+      - SECRET_KEY=${SECRET_KEY:-django-insecure-nextgen-redvox-key-change-in-prod}
+      - ALLOWED_HOSTS=*
+      - DB_HOST=db
+      - DB_PORT=5432
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-redvox}:${POSTGRES_PASSWORD:-redvox_secure_pass}@db:5432/${POSTGRES_DB:-redvox_db}
+      - REDIS_URL=redis://redis:6379/1
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - SENTRY_DSN=${SENTRY_DSN:-}
+    volumes:
+      - media_data:/app/redvox_gui/media
+      - static_data:/app/redvox_gui/staticfiles
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - redvox_net
+
+  # ============================================================================
+  # Celery Asynchronous Worker (Audio Resampling & Spectral Processing)
+  # ============================================================================
+  celery:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: redvox_celery
+    restart: unless-stopped
+    command: celery -A redvox_gui worker --loglevel=info --concurrency=4
+    environment:
+      - DEBUG=${DEBUG:-0}
+      - SECRET_KEY=${SECRET_KEY:-django-insecure-nextgen-redvox-key-change-in-prod}
+      - DB_HOST=db
+      - REDIS_HOST=redis
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-redvox}:${POSTGRES_PASSWORD:-redvox_secure_pass}@db:5432/${POSTGRES_DB:-redvox_db}
+      - REDIS_URL=redis://redis:6379/1
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    volumes:
+      - media_data:/app/redvox_gui/media
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - redvox_net
+
+  # ============================================================================
+  # Redis 7 (In-Memory Cache & Celery Task Queue Broker)
+  # ============================================================================
+  redis:
+    image: redis:7-alpine
+    container_name: redvox_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redisdata:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - redvox_net
+
+  # ============================================================================
+  # PostgreSQL 16 (Primary Relational Database)
+  # ============================================================================
+  db:
+    image: postgres:16-alpine
+    container_name: redvox_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-redvox_db}
+      POSTGRES_USER: ${POSTGRES_USER:-redvox}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-redvox_secure_pass}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-redvox} -d ${POSTGRES_DB:-redvox_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - redvox_net
+
+# ==============================================================================
+# Persistent Named Volumes & Network Definition
+# ==============================================================================
+volumes:
+  pgdata:
+    driver: local
+  redisdata:
+    driver: local
+  media_data:
+    driver: local
+  static_data:
+    driver: local
+
+networks:
+  redvox_net:
+    driver: bridge

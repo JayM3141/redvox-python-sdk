@@ -25,9 +25,15 @@ htmlcov/
 # Media and session data
 redvox_gui/media/
 redvox_gui/sessions/
+redvox_gui/staticfiles/
+redvox_gui/matplotlib_smoke.png
+
+# Node dependencies & secrets
+node_modules/
+redvox_gui/frontend/node_modules/
+.env
 
 # Docs / configs
-*.toml
 *.ini
 
 # Images / temporary files
@@ -38,3 +44,4 @@ redvox_gui/sessions/
 *.orig
 .replit
 db.sqlite3
+*.sqlite3

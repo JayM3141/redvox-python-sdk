@@ -9,11 +9,11 @@ REPO_ROOT = BASE_DIR.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-SECRET_KEY = 'django-insecure-j!4o^k=8soabd0wgid(fnw_3x^n9^307t8rexarueb82#ttoc2'
+SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-j!4o^k=8soabd0wgid(fnw_3x^n9^307t8rexarueb82#ttoc2')
 
-DEBUG = True
+DEBUG = os.getenv('DEBUG', 'True').lower() in ('true', '1', 'yes')
 
-ALLOWED_HOSTS = ['*']
+ALLOWED_HOSTS = [h.strip() for h in os.getenv('ALLOWED_HOSTS', '*').split(',') if h.strip()]
 
 INSTALLED_APPS = [
     'django.contrib.auth',
@@ -59,12 +59,34 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'redvox_gui.wsgi.application'
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+# Database configuration (PostgreSQL via DATABASE_URL or SQLite fallback)
+database_url = os.getenv('DATABASE_URL')
+if database_url:
+    from urllib.parse import urlparse
+    parsed_db = urlparse(database_url)
+    db_engine = 'django.db.backends.postgresql'
+    if 'sqlite' in parsed_db.scheme:
+        db_engine = 'django.db.backends.sqlite3'
+    elif 'mysql' in parsed_db.scheme:
+        db_engine = 'django.db.backends.mysql'
+
+    DATABASES = {
+        'default': {
+            'ENGINE': db_engine,
+            'NAME': parsed_db.path[1:] if parsed_db.path and not parsed_db.scheme.startswith('sqlite') else (parsed_db.path or str(BASE_DIR / 'db.sqlite3')),
+            'USER': parsed_db.username or '',
+            'PASSWORD': parsed_db.password or '',
+            'HOST': parsed_db.hostname or '',
+            'PORT': str(parsed_db.port or '5432') if parsed_db.port else '',
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 SESSION_ENGINE = 'django.contrib.sessions.backends.file'
 SESSION_FILE_PATH = BASE_DIR / 'sessions'
@@ -77,6 +99,9 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+STATICFILES_DIRS = [
+    BASE_DIR / 'viewer' / 'static',
+]
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
@@ -94,30 +119,58 @@ CSRF_TRUSTED_ORIGINS = [
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# Cache settings
-CACHES = {
-    "default": {
-        "BACKEND": "django_redis.cache.RedisCache",
-        "LOCATION": "redis://127.0.0.1:6379/1",
-        "OPTIONS": {
-            "CLIENT_CLASS": "django_redis.client.DefaultClient",
-            "IGNORE_EXCEPTIONS": True,
+# Cache settings (Redis cache or memory cache fallback)
+redis_url = os.getenv('REDIS_URL')
+if redis_url and importlib.util.find_spec('django_redis') is not None:
+    CACHES = {
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": redis_url,
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "IGNORE_EXCEPTIONS": True,
+            }
         }
     }
-}
+elif importlib.util.find_spec('django_redis') is not None:
+    CACHES = {
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": "redis://127.0.0.1:6379/1",
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "IGNORE_EXCEPTIONS": True,
+            }
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "redvox-nextgen-cache",
+        }
+    }
 
-import sentry_sdk
-from sentry_sdk.integrations.django import DjangoIntegration
+# Celery Configuration
+CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', os.getenv('REDIS_URL', 'redis://127.0.0.1:6379/0'))
+CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', os.getenv('REDIS_URL', 'redis://127.0.0.1:6379/0'))
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+CELERY_TIMEZONE = TIME_ZONE
 
-sentry_dsn = os.getenv("SENTRY_DSN")
-if sentry_dsn:
-    sentry_sdk.init(
-        dsn=sentry_dsn,
-        integrations=[DjangoIntegration()],
-        # Set traces_sample_rate to 1.0 to capture 100%
-        # of transactions for performance monitoring.
-        traces_sample_rate=1.0,
-        # Set profiles_sample_rate to 1.0 to profile 100%
-        # of sampled transactions.
-        profiles_sample_rate=1.0,
-    )
+# Optional Sentry Monitoring (opt-in via SENTRY_DSN + ENABLE_SENTRY=true)
+sentry_dsn = os.getenv('SENTRY_DSN', '').strip()
+if sentry_dsn and os.getenv('ENABLE_SENTRY', 'False').lower() in ('true', '1', 'yes'):
+    try:
+        import sentry_sdk
+        from sentry_sdk.integrations.django import DjangoIntegration
+        sentry_sdk.init(
+            dsn=sentry_dsn,
+            integrations=[DjangoIntegration()],
+            send_default_pii=False,
+            traces_sample_rate=float(os.getenv('SENTRY_TRACES_SAMPLE_RATE', '0.2')),
+        )
+    except Exception:
+        pass
+

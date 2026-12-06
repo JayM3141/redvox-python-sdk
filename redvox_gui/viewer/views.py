@@ -1742,11 +1742,14 @@ def data_window(request):
 # ─── RedVox Cloud ─────────────────────────────────────────────────────────────
 
 def cloud(request):
+    from .audio_engine import audio_catalog, selectable_years
+    audio_catalog.ensure_scanned()
     context = {
         'auth_token': request.session.get('rv_auth_token'),
         'username': request.session.get('rv_username'),
         'host': request.session.get('rv_host', 'redvox.io'),
         'station_stats_text': None,
+        'selectable_years': selectable_years([m.year for m in audio_catalog.all_items()]),
     }
 
     if request.method == 'POST':
@@ -1762,7 +1765,40 @@ def cloud(request):
             return _cloud_station_stats(request, context)
         elif action == 'validate_token':
             return _cloud_validate(request, context)
+        elif action == 'sync_audio':
+            return _cloud_sync_audio(request, context)
 
+    return render(request, 'viewer/cloud.html', context)
+
+
+def _cloud_sync_audio(request, context):
+    auth_token = request.session.get('rv_auth_token')
+    if not auth_token:
+        context['error'] = 'Not logged in.'
+        return render(request, 'viewer/cloud.html', context)
+    try:
+        from redvox.cloud.config import RedVoxConfig
+        from .cloud_audio_sync import sync_cloud_audio
+
+        host = request.session.get('rv_host', 'redvox.io')
+        port = request.session.get('rv_port', 8080)
+        protocol = request.session.get('rv_protocol', 'https')
+        station_ids_raw = request.POST.get('station_ids', '').strip()
+        station_ids = [s for s in station_ids_raw.replace(',', ' ').split() if s]
+        year = request.POST.get('year', '').strip() or None
+        start = request.POST.get('start_datetime', '').strip() or None
+        end = request.POST.get('end_datetime', '').strip() or None
+        api_type = request.POST.get('api_type', 'API_900_1000')
+
+        cfg = RedVoxConfig.from_auth_token(auth_token, protocol=protocol, host=host, port=port)
+        res = sync_cloud_audio(cfg, station_ids=station_ids, start=start, end=end, year=year, api_type=api_type)
+        context['sync_result'] = res
+        context['success'] = (
+            f"Synced {res['downloaded_files']} new + {res['skipped_existing']} cached packets "
+            f"across {len(station_ids)} station(s). Ready in Next-Gen Continuous & Multi-Device Player!"
+        )
+    except Exception as e:
+        context['error'] = f'Cloud audio sync error: {e}'
     return render(request, 'viewer/cloud.html', context)
 
 
@@ -2321,3 +2357,7 @@ def api_ml_analyze_audio(request):
         
     return JsonResponse({'error': 'Invalid request'}, status=400)
 
+
+
+def aggregate_player(request):
+    return render(request, 'aggregate_player.html')

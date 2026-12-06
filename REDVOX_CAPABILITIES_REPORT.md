@@ -1,763 +1,180 @@
-# RedVox Web Application and Scripts - Capabilities Report
+# RedVox Web Application & SDK — Capabilities Report
 
-**Generated**: 2025-01-XX  
-**Project**: RedVox Python SDK with Django GUI  
-**Location**: `C:\1-My-Data-Centre\2-Ingest\3-Data-Types\Audio\Redvox-Python-SDK\redvox-python-sdk`
+**Last Updated**: December 2026  
+**Project**: RedVox Python SDK (`3.8.6`) with Next-Gen Django Web Application (`Django 6.1`)  
+**Repository (Open Access)**: [https://github.com/JayM3141/redvox-python-sdk](https://github.com/JayM3141/redvox-python-sdk)  
+**Master Implementation Plan**: [DEVELOPMENT_AND_IMPLEMENTATION_PLAN.md](DEVELOPMENT_AND_IMPLEMENTATION_PLAN.md)
 
 ---
 
-## 📋 Table of Contents
+## Table of Contents
 
 1. [Overview](#overview)
-2. [Django Web Application](#django-web-application)
-3. [Extraction Scripts](#extraction-scripts)
-4. [Implemented Capabilities](#implemented-capabilities)
-5. [Areas to be Implemented](#areas-to-be-implemented)
-6. [API Endpoints](#api-endpoints)
-7. [File Structure](#file-structure)
+2. [Django Web Application Pages](#django-web-application-pages)
+3. [Implemented Capabilities (Phases 1–8)](#implemented-capabilities-phases-18)
+4. [Complete REST API Endpoints](#complete-rest-api-endpoints)
+5. [Project File Structure](#project-file-structure)
+6. [Summary Metrics](#summary-metrics)
+7. [Future Roadmap (Phase 9+)](#future-roadmap-phase-9)
 
 ---
 
-## 🎯 Overview
+## Overview
 
-The RedVox web application is a Django-based platform for analyzing, visualizing, and processing RedVox scientific data files (`.rdvxm` and `.rdvxz` formats). It provides a comprehensive suite of tools for:
-
-- File inspection and validation
-- Audio extraction and analysis
-- Multi-sensor data visualization
-- Bulk processing and analytics
-- Machine learning integration
-- Report generation and dashboard exports
-- Advanced CNN models and cloud integration
+The RedVox Web Application is a full-stack scientific platform built on **Django 6.1**, **Django REST Framework**, **Vue 3 + Vite 5**, **Web Audio API**, **PostgreSQL 16 / SQLite**, **Redis 7 + Celery 5**, and **Nginx 1.25** for reading, streaming, synchronizing, visualizing, classifying, and exporting RedVox API 900 (`.rdvxz`) and API 1000/M (`.rdvxm`) acoustic/infrasound and multi-sensor datasets.
 
 ---
 
-## 🌐 Django Web Application
+## Django Web Application Pages
 
-### **Application Structure**
-- **Framework**: Django 4.x
-- **Python**: 3.13
-- **Location**: `redvox_gui/viewer/`
-- **Primary Views**: 10 main pages
-- **API Endpoints**: 4 REST APIs
-
-### **Core Pages**
-
-#### **1. Dashboard (`/`)**
-- **File**: `views.py` - `dashboard()`
-- **Template**: `dashboard.html`
-- **Purpose**: Main landing page
-- **Features**:
-  - Overview of available tools
-  - Quick access to all features
-  - Status indicators
-
-#### **2. Inspect (`/inspect/`)**
-- **File**: `views.py` - `inspect()`
-- **Template**: `inspect.html`
-- **Purpose**: File inspection and metadata viewing
-- **Features**:
-  - Upload RedVox files for inspection
-  - View packet metadata
-  - Display sensor information
-  - Station information display
-
-#### **3. Data Window (`/data_window/`)**
-- **File**: `views.py` - `data_window()`
-- **Template**: `data_window.html`
-- **Purpose**: Data window creation and management
-- **Features**:
-  - Configure data window parameters
-  - Set input/output directories
-  - Configure station IDs and timing
-  - Generate data windows
-
-#### **4. Converter (`/converter/`)**
-- **File**: `views.py` - `converter()`
-- **Template**: `converter.html`
-- **Purpose**: File format conversion
-- **Features**:
-  - Convert between RedVox formats
-  - Batch conversion support
-  - Format configuration options
-
-#### **5. Validator (`/validator/`)**
-- **File**: `views.py` - `validator()`
-- **Template**: `validator.html`
-- **Purpose**: File validation and integrity checking
-- **Features**:
-  - Validate RedVox file integrity
-  - Check format compliance
-  - Error reporting
-
-#### **6. CLI Runner (`/cli/`)**
-- **File**: `views.py` - `cli_runner()`
-- **Template**: `cli_runner.html`
-- **Purpose**: Execute RedVox CLI commands
-- **Features**:
-  - Web-based CLI interface
-  - Command history
-  - Output display
-
-#### **7. Analysis (`/analysis/`)**
-- **File**: `views.py` - `analysis()`
-- **Template**: `analysis.html`
-- **Purpose**: Detailed file analysis and visualization
-- **Features**:
-  - Upload and analyze RedVox files
-  - Multi-sensor data visualization
-  - Audio waveform, FFT, spectrogram
-  - Sensor time-series plots
-  - XYZ component plots
-  - Location mapping
-  - Hardware metadata display
-  - Station information display
-  - Interactive dashboards
-
-#### **8. Cloud (`/cloud/`)**
-- **File**: `views.py` - `cloud()`
-- **Template**: `cloud.html`
-- **Purpose**: Cloud integration and management
-- **Features**:
-  - Cloud storage integration
-  - Cloud processing options
-  - Model deployment
-
-#### **9. Samples (`/samples/`)**
-- **File**: `views.py` - `samples()`
-- **Template**: `samples.html`
-- **Purpose**: Sample file library
-- **Features**:
-  - Browse sample RedVox files
-  - Download samples
-  - Sample metadata
-
-#### **10. Download Sample (`/samples/download/<filename>/`)**
-- **File**: `views.py` - `download_sample()`
-- **Purpose**: Download sample files
-- **Features**:
-  - Serve sample files
-  - MIME type handling
+| # | Page / Route | View Function | Template / Asset | Purpose |
+|---|---|---|---|---|
+| 1 | `/` | `views.dashboard` | `viewer/dashboard.html` | Main SDK Dashboard & Next-Gen Audio/Array Quick Launch |
+| 2 | `/nextgen/` | `views_audio.nextgen_player_view` | `viewer/nextgen_player.html` | **Next-Gen Continuous Audio Playback, Cloud Sync, Bulk Download & Multi-Device Array Sync Studio** |
+| 3 | `/nextgen/spa/` | `views_audio.nextgen_spa_view` | `viewer/static/nextgen/index.html` | Standalone compiled **Vue 3 + Vite 5 SPA** |
+| 4 | `/aggregate-player/` | `views_audio.nextgen_player_view` | `viewer/nextgen_player.html` | Alias to Next-Gen Continuous & Multi-Device Audio Suite |
+| 5 | `/map/` | `views.map_dashboard` | `viewer/map.html` | Interactive Folium/Leaflet GIS Map & Spatial Filters |
+| 6 | `/inspect/` | `views.inspect` | `viewer/inspect.html` | Upload & inspect `.rdvxz`, `.rdvxm`, `.json` packet metadata & sensors |
+| 7 | `/data_window/` | `views.data_window` | `viewer/data_window.html` | Build, cache, and inspect time-bounded multi-station `DataWindow` objects |
+| 8 | `/analysis/` | `views.analysis` | `viewer/analysis.html` | Waveform, FFT, Spectrogram, XYZ 3D plots & multi-sensor dashboards |
+| 9 | `/converter/` | `views.converter` | `viewer/converter.html` | Convert between API 900 (`.rdvxz`), API 1000/M (`.rdvxm`), and JSON |
+| 10 | `/validator/` | `views.validator` | `viewer/validator.html` | Spec-compliance validation for `.rdvxm` packets via `redvox-cli validate-m` |
+| 11 | `/cloud/` | `views.cloud` | `viewer/cloud.html` | RedVox Cloud Connect, Token Validation, Station Stats & **Server Audio Sync (2015–2026+)** |
+| 12 | `/cli/` | `views.cli_runner` | `viewer/cli_runner.html` | Interactive browser-based `redvox-cli` runner |
+| 13 | `/samples/` | `views.samples` | `viewer/samples.html` | Sample RedVox packet library & downloads |
+| 14 | `/swagger/`, `/redoc/` | `drf_yasg` `schema_view` | OpenAPI UI | Interactive REST API Documentation |
+| 15 | `/shared/<uuid>/` | `views.view_shared_dashboard` | Share view | Expiring read-only shared dashboard snapshots |
 
 ---
 
-## 🔧 Extraction Scripts
+## Implemented Capabilities (Phases 1–8)
 
-### **1. Basic Audio Extraction (`extract_rdvxm.py`)**
-- **Location**: `C:\1-My-Data-Centre\2-Ingest\3-Data-Types\Audio\RDVXM-To-WAV\`
-- **Purpose**: Extract audio from `.rdvxm` files to WAV format
-- **Features**:
-  - Recursive directory processing
-  - Float32 audio conversion
-  - Audio normalization
-  - Skip existing files
-  - Progress reporting
-- **Capabilities**:
-  - Extracts audio sensor data
-  - Converts to standard WAV format
-  - Normalizes audio for playback
-  - Preserves sample rate
-- **Limitations**:
-  - Audio-only extraction
-  - No telemetry extraction
-  - No sensor data extraction
+### Next-Gen Continuous Chronological Audio & RedVox Server Sync (Phase 7) — ✅ Complete
+- ✅ **Persistent SQLite WAL Metadata Index (`audio_engine.py`)**: Fast incremental indexing of `.rdvxm` and `.rdvxz` audio packets across `samples/`, `uploads/`, `data_windows/`, `cloud/`, and custom `REDVOX_EXTRA_DATA_DIRS`.
+- ✅ **Dynamic All-Years Selection (`2015 – 2026 – 2027+`)**: Automatic dynamic calendar horizon extending past the current year with no upper year cap.
+- ✅ **RedVox Cloud Server Audio Sync (`cloud_audio_sync.py`)**: Email/password or Bearer Auth Token authentication (shared via Django session), remote session & multi-device overlap discovery, chunked `request_data_range` queries, deduplicated multi-threaded signed URL downloads directly into `MEDIA_ROOT/cloud/`.
+- ✅ **Multi-File Continuous Chronological Playback**: Sequential auto-advance playlist AND stitched continuous chronological WAV streaming (`/api/audio/continuous/`) with HTTP 206 byte-range seeking and configurable `skip` (5ms crossfade) or `pad` (real-time silence) gap modes.
+- ✅ **Full Playback Controls**: Play/Pause, Rewind (-10s), Skip (+10s), Prev/Next File, Continuous Play toggle, Repeat (`Off`/`One`/`All`), Variable Speed (`0.5x–2.0x`), Interactive Waveform Scrubber, Volume/Mute, Keyboard Shortcuts, and real-time Spectrum/Oscilloscope Visualizer.
+- ✅ **Bulk Extraction & Download (`/api/audio/bulk_download/`)**: Downloadable `.zip` archives (`zip_wav`, `zip_raw`, `zip_both`, optional per-station stitched WAVs) with `manifest.json` & `manifest.csv`, OR single continuous chronological WAV (`concat_wav`), plus Celery/local server pre-caching (`/api/audio/bulk_extract/`) and multi-file browser upload (`/api/audio/upload/`).
 
-### **2. Full Packet Extraction (`extract_rdvxm_full.py`)**
-- **Location**: `C:\1-My-Data-Centre\2-Ingest\3-Data-Types\Audio\RDVXM-To-WAV\`
-- **Purpose**: Extract full telemetry and audio from `.rdvxm` files
-- **Features**:
-  - Recursive directory processing
-  - Float64 audio extraction (high precision)
-  - Full telemetry JSON export
-  - Filename parsing for timestamps
-  - Structured output naming
-  - Skip existing files
-- **Capabilities**:
-  - Extracts all telemetry data as JSON
-  - Extracts audio as float64 WAV
-  - Parses station ID and timestamp from filename
-  - Formats output as `YYYY-MM-DD-hhmmss-(station-timestamp-RDVXM).ext`
-  - Preserves native audio precision
-- **Limitations**:
-  - Does not extract individual sensor arrays
-  - JSON is complete packet, not structured sensor data
-  - No unit extraction
-  - No event stream extraction
+### Dual & Multi-Device RedVox Sensor Array Integration (Phase 8) — ✅ Complete
+- ✅ **Multi-Device Overlap Discovery (`multidevice_engine.py`)**: Sweep-line interval intersection across 2 to N devices/stations (e.g., 2 phones or 4 room corners) discovering all simultaneous overlapping timestamp windows.
+- ✅ **Side-by-Side Timestamp-Aligned View**: Shared UTC master timeline displaying aligned waveform strips, exact coverage spans, strict common overlap boundaries, acoustic stats (RMS dB, peak, dominant frequency), auxiliary sensor telemetry (barometer, accelerometer, gyroscope, magnetometer, light, GPS), and FFT cross-correlation acoustic arrival lag (ms).
+- ✅ **Simultaneous Multi-Stream Web Audio Mixer**: Sample-locked simultaneous playback across N independent device streams (`/api/audio/multidevice/channel_stream/` with HTTP 206) with **per-channel Mute (`M`)**, **Solo (`S`)**, **Gain (`0–200%`)**, **Spatial Stereo Pan (`L–C–R`)**, live per-channel VU meters, editable environment position labels, shared UTC playhead scrubbing, loop, and playback speed.
+- ✅ **Holistic Overlapping Merged Audio Export (`/api/audio/multidevice/export_merged/`)**:
+  - Strictly enforces overlapping timestamps across all active (unmuted) devices (`overlap_only=true`).
+  - Supports **Holistic Mono Mix** (1-ch), **Spatial Stereo Mix** (2-ch honoring pans), and **Synchronized Multi-Channel WAV** (N discrete channels, e.g., 4-ch quadraphonic for 4 room corners).
+  - Supports **Peak Normalization**, **RMS-Matched Array Balancing**, **Cross-Correlation Delay-and-Sum Alignment**, per-channel mute exclusion, and optional ZIP bundle with `holistic_sound_profile.json`.
+- ✅ **On-Demand 4-Corner 2026 Room Array Demo (`/api/audio/multidevice/demo_array/`)**: One-click generation of 4 realistic overlapping 2026 `.rdvxm` stations with audio, barometer, accelerometer, and GPS telemetry.
+
+### Core SDK, Multi-Sensor Analysis, GIS, ML & Enterprise Features (Phases 1–6) — ✅ Complete
+- ✅ **File Formats & Sensors**: API 900 (`.rdvxz`), API 1000/M (`.rdvxm`), LZ4, Protobuf, JSON; 20+ sensors (audio, barometer, accelerometer, gyroscope, magnetometer, light, location, gravity, linear accel, orientation, proximity, temperature, humidity, rotation vector, velocity).
+- ✅ **Interactive GIS & Spatial Filters**: Leaflet/Folium interactive maps, real KML/GMZ parsing (`fastkml`, `lxml`), GeoJSON polygon filtering (`shapely`).
+- ✅ **3D Spatial Visualization & Scientific Video**: 5 dark-theme 3D sensor trajectory/fusion plots (`visualization_3d.py`) and FFmpeg synchronized multi-track video (`video_generator.py`).
+- ✅ **Machine Learning & Sensor Event Classification**: 93 sensor event classifications across 6 sensor modalities (`SensorEventClassifier`), YAMNet / Late-Fusion CNN / Activity Graph CNN / AdaBoost framework, async `/api/ml/analyze_audio/`.
+- ✅ **Scientific & Enterprise Exports**: HDF5 (`/api/export/hdf5/`), NetCDF4 (`/api/export/netcdf/`), ReportLab PDF (`/api/report/export/pdf/`), CSV, Excel, Parquet, JSON, HTML, AWS S3 & GCP Cloud Storage offload (`/api/export/cloud/`).
+- ✅ **Production Stack & Reliability**: PostgreSQL 16 + SQLite fallback, Redis 7 + LocMem fallback, Celery 5 workers, Nginx 1.25 byte-range streaming proxy, 5-container Docker Compose deployment, Swagger/ReDoc OpenAPI, Dashboard share links, Session auth, ARIA accessibility, opt-in Sentry monitoring, and 40 automated Django tests.
 
 ---
 
-## ✅ Implemented Capabilities (Updated)
+## Complete REST API Endpoints
 
-### **File Format Support**
-- ✅ API 1000/M (`.rdvxm`) format
-- ✅ API 900 (`.rdvxz`) format
-- ✅ LZ4 compression handling
-- ✅ Protocol Buffers deserialization
-
-### **Sensor Support**
-- ✅ Accelerometer (X, Y, Z)
-- ✅ Audio (waveform, FFT, spectrogram)
-- ✅ Gyroscope (X, Y, Z)
-- ✅ Light sensor
-- ✅ Location (latitude, longitude, altitude)
-- ✅ Magnetometer (X, Y, Z)
-- ✅ Pressure sensor
-- ✅ Fast accelerometer
-- ✅ Fast gyroscope
-- ✅ Fast magnetometer
-- ✅ Ambient temperature
-- ✅ Gravity
-- ✅ Linear acceleration
-- ✅ Orientation
-- ✅ Proximity
-- ✅ Relative humidity
-- ✅ Rotation vector
-- ✅ Velocity
-
-### **Data Visualization**
-- ✅ Time-series plots for all sensors
-- ✅ XYZ component plots (3D visualization)
-- ✅ Location path plots
-- ✅ Audio waveform display
-- ✅ Audio FFT (frequency analysis)
-- ✅ Audio spectrogram (time-frequency)
-- ✅ Statistical summaries
-- ✅ Missing sensor handling
-- ✅ Interactive dashboards
-
-### **Hardware Metadata**
-- ✅ Station ID and UUID
-- ✅ Device make and model
-- ✅ Operating system and version
-- ✅ RedVox app version
-- ✅ Private station status
-- ✅ Audio sampling rate
-- ✅ Audio source tuning
-- ✅ Configured sensors
-- ✅ FFT settings
-- ✅ Network state
-- ✅ Screen state
-- ✅ Power state
-- ✅ Storage settings
-- ✅ Location service settings
-- ✅ Metrics rate
-- ✅ Timing statistics
-
-### **Bulk Processing**
-- ✅ Recursive directory processing
-- ✅ Batch file processing
-- ✅ CSV export
-- ✅ Excel export
-- ✅ Parquet export
-- ✅ JSON export
-- ✅ Master table generation
-- ✅ Error handling and continuation
-- ✅ Progress reporting
-- ✅ Source file provenance
-- ✅ Station ID tracking
-
-### **Machine Learning Integration**
-- ✅ Multi-sensor classification framework
-- ✅ YAMNet audio classification (521 classes)
-- ✅ TensorFlow integration
-- ✅ PyTorch integration
-- ✅ Scikit-learn integration
-- ✅ Late-Fusion CNN (multi-sensor fusion)
-- ✅ Activity Graph CNN (graph-based recognition)
-- ✅ AdaBoost multi-variable classification
-- ✅ Ephemeral model architecture
-- ✅ Model registry and versioning
-- ✅ Runtime model routing
-- ✅ Model hand-over system
-- ✅ Knowledge base integration
-- ✅ Cloud model service integration
-- ✅ GCP Protocol Buffers extensibility
-- ✅ MCP (Model Context Protocol) support
-
-### **Report Generation**
-- ✅ Synthesized insights (no raw data)
-- ✅ Executive summaries
-- ✅ Key metrics extraction
-- ✅ Visual intelligence recommendations
-- ✅ JSON export format
-- ✅ HTML export format
-- ✅ Dashboard snapshot generation
-- ✅ Actionable findings
-- ✅ Trend analysis
-- ✅ Anomaly detection
-- ✅ Correlation analysis
-- ✅ Data coverage reporting
-
-### **Cloud Integration**
-- ✅ GCP (Google Cloud Platform) support
-- ✅ AWS (Amazon Web Services) support
-- ✅ DigitalOcean support
-- ✅ Kubernetes deployment support
-- ✅ Docker container support
-- ✅ Model endpoint configuration
-- ✅ Load balancing
-- ✅ Fallback mechanisms
-- ✅ Cost optimization
-
-### **Data Export**
-- ✅ CSV format
-- ✅ Excel format
-- ✅ Parquet format
-- ✅ JSON format
-- ✅ WAV format (audio)
-- ✅ HTML format (reports)
-- ✅ PDF format (reports - framework ready)
-
-### **Event Streams**
-- ✅ ML inference event stream
-- ✅ Model metadata extraction
-- ✅ Label sorting
-- ✅ Zero-score pruning
-- ✅ Minimum-score pruning
-- ✅ Top-N label retention
-- ✅ Timestamped ML windows
-
-### **Sensor Event Classification (NEW)**
-- ✅ Accelerometer event classification (16 event types)
-- ✅ Gyroscope event classification (15 event types)
-- ✅ Magnetometer event classification (15 event types)
-- ✅ Light sensor event classification (15 event types)
-- ✅ Pressure sensor event classification (15 event types)
-- ✅ Location event classification (17 event types)
-- ✅ Peak detection using z-score threshold
-- ✅ Frequency content analysis
-- ✅ Statistical feature extraction
-- ✅ Trend detection
-- ✅ Movement classification
-- ✅ Field stability analysis
-- ✅ Orientation change detection
-
-### **3D Spatial Visualization (NEW)**
-- ✅ Accelerometer 3D trajectory visualization
-- ✅ Gyroscope 3D rotation visualization
-- ✅ Magnetometer 3D field visualization
-- ✅ Location 3D altitude visualization
-- ✅ Multi-sensor fusion 3D visualization
-- ✅ Time-coded color mapping
-- ✅ Vector field display
-- ✅ Integrated rotation paths
-- ✅ Compass direction indicators
-- ✅ Dark theme visualization
-- ✅ Base64 image encoding for web display
-
-### **Scientific Video Generation (NEW)**
-- ✅ Real-time synchronized multi-track video
-- ✅ Audio waveform track
-- ✅ Accelerometer 3D animation track
-- ✅ Location path animation track
-- ✅ FFmpeg integration
-- ✅ Configurable FPS
-- ✅ Grid layout for multiple tracks
-- ✅ Timestamp-aligned playback
-- ✅ Matplotlib frame generation
-- ✅ Temporary file management
-
-### **Analytics**
-- ✅ RedPandas integration
-- ✅ Pandas DataFrame conversion
-- ✅ Sensor alignment
-- ✅ Resampling capabilities
-- ✅ Correlation analysis
-- ✅ Cross-file aggregation
-- ✅ Master table generation
-- ✅ Unit preservation
-- ✅ Timestamp preservation
+| Category | Endpoint | Method | Purpose |
+|---|---|---|---|
+| **Audio & Playback** | `/api/audio/catalog/` | GET | Indexed catalog, `selectable_years` (2015–2026+), station details, filters |
+| **Audio & Playback** | `/api/audio/stream/<file_id>/` | GET | Single-packet WAV stream (HTTP 206 Partial Content) |
+| **Audio & Playback** | `/api/audio/download/<file_id>/` | GET | Single-packet 16-bit PCM WAV download |
+| **Audio & Playback** | `/api/audio/continuous/` | GET | Continuous chronological stitched WAV stream/download (HTTP 206) |
+| **Audio & Playback** | `/api/audio/metadata/<file_id>/` | GET | Packet metadata + waveform envelope peaks |
+| **Audio & Playback** | `/api/audio/upload/` | POST | Multi-file `.rdvxm`/`.rdvxz` upload & immediate indexing |
+| **Cloud Server Sync** | `/api/audio/cloud/catalog/` | POST | RedVox Cloud Server auth & remote session/overlap discovery |
+| **Cloud Server Sync** | `/api/audio/cloud/sync/` | POST | Chunked multi-station download from RedVox Server into catalog |
+| **Bulk Extraction** | `/api/audio/bulk_extract/` | POST | Background Celery / local WAV pre-caching |
+| **Bulk Extraction** | `/api/audio/bulk_download/` | GET/POST | Bulk ZIP (`zip_wav`/`zip_raw`/`zip_both`) or `concat_wav` download |
+| **Multi-Device Array** | `/api/audio/multidevice/overlaps/` | GET | Sweep-line multi-device overlap window discovery |
+| **Multi-Device Array** | `/api/audio/multidevice/aligned/` | GET | Side-by-side aligned waveforms, telemetry & cross-correlation lags |
+| **Multi-Device Array** | `/api/audio/multidevice/channel_stream/` | GET | Time-aligned per-station WAV stream (HTTP 206) |
+| **Multi-Device Array** | `/api/audio/multidevice/export_merged/` | GET/POST | Strictly overlapping holistic merged WAV (`mono_mix`/`stereo_mix`/`multichannel`) or ZIP |
+| **Multi-Device Array** | `/api/audio/multidevice/demo_array/` | POST | Generate 4-corner 2026 Room Sensor Array demo packets |
+| **Analytics & ML** | `/api/info/` | GET | System status, SDK version & capabilities |
+| **Analytics & ML** | `/api/bulk_process/` | POST | Bulk directory telemetry export (CSV/Excel/Parquet/JSON) |
+| **Analytics & ML** | `/api/classify_sensors/` | POST | Multi-sensor ML & 93-class event classification |
+| **Analytics & ML** | `/api/advanced_ml/` | POST | Late-Fusion CNN / Activity Graph / AdaBoost routing |
+| **Analytics & ML** | `/api/ml/analyze_audio/` | GET/POST | Async audio ML job submission & status |
+| **Analytics & ML** | `/api/advanced_analytics/` | POST | Cross-sensor correlation, trends & drift analytics |
+| **Viz & Video** | `/api/generate_3d/` | POST | 3D spatial sensor trajectory & fusion plots |
+| **Viz & Video** | `/api/generate_video/` | POST | Synchronized multi-track FFmpeg scientific video |
+| **GIS & Containers** | `/api/gis/filter/` | POST | GeoJSON / KML polygon spatial filtering |
+| **GIS & Containers** | `/api/export/hdf5/` | GET | HDF5 scientific container export |
+| **GIS & Containers** | `/api/export/netcdf/` | GET | NetCDF4 scientific container export |
+| **Reports & Cloud** | `/api/generate_report/` | POST | Synthesized JSON/HTML executive reports |
+| **Reports & Cloud** | `/api/report/export/pdf/` | GET/POST | ReportLab PDF report export |
+| **Reports & Cloud** | `/api/export/cloud/` | POST | AWS S3 / GCP Cloud Storage export offload |
+| **Auth & Sharing** | `/api/dashboard/share/` | POST | Generate expiring dashboard share URL |
+| **Auth & Sharing** | `/api/device_info/` | GET | Hardware & device capability diagnostics |
+| **Auth & Sharing** | `/api/auth/login/`, `logout/`, `check/` | GET/POST | Session authentication endpoints |
 
 ---
 
-## 🚧 Areas to be Implemented
+## Project File Structure
 
-### **Visualization Enhancements**
-- ✅ Real-time synchronized multi-track video generation
-  - Track 1: Audio waveform animation
-  - Track 2: Accelerometer XYZ animation
-  - Track 3: Location path animation
-  - Timestamp-aligned playback
-- ✅ 3D spatial visualization of sensor data
-- ❌ Interactive maps with zoom/pan
-- ❌ KML and GMZ file import
-- ❌ KML/GMZ metadata fusion with RedVox data
-- ❌ Map source interchangeability (OpenStreetMap, WiGLE)
-- ❌ Vector tile support
-- ❌ Event color coding and filters
-- ❌ Multi-radius selection
-- ❌ Polygon selection
-- ❌ Inclusion/exclusion areas
-- ❌ Real-time data streaming visualization
-
-### **Advanced Analytics**
-- ❌ Long-term time-lapse analysis
-- ❌ Seasonal pattern detection
-- ❌ Recurrence analysis
-- ❌ Empty date range handling
-- ❌ Cross-sensor correlation heatmap
-- ❌ Audio-to-sensor relationship analysis
-- ❌ Metadata-to-sensor relationship analysis
-- ❌ Station-to-station comparison
-- ❌ Baseline drift detection
-- ❌ Threshold exceedance alerts
-- ❌ Event co-occurrence analysis
-- ❌ New trend discovery algorithms
-- ❌ Confidence interval calculation
-- ❌ Sample coverage reporting
-
-### **ML Enhancements**
-- ❌ Actual YAMNet model loading and inference (framework only currently)
-- ❌ Actual Late-Fusion CNN training (framework only currently)
-- ❌ Actual Activity Graph CNN training (framework only currently)
-- ❌ Actual AdaBoost model training (framework only currently)
-- ❌ Model evaluation and benchmarking
-- ❌ Model confidence reporting
-- ❌ Model provenance tracking
-- ❌ ONNX model support
-- ❌ TorchScript model support
-- ❌ TensorFlow SavedModel support
-- ❌ GPU detection and automatic device selection
-- ❌ CPU fallback for large models
-- ❌ Model A/B testing
-- ❌ Model ensemble methods
-- ❌ Active learning integration
-
-### **Cloud Deployment**
-- ❌ Actual GCP Vertex AI integration (framework only currently)
-- ❌ Actual AWS SageMaker integration (framework only currently)
-- ❌ Actual DigitalOcean GPU Droplet deployment (framework only currently)
-- ❌ Kubernetes Helm charts
-- ❌ Auto-scaling configuration
-- ❌ Monitoring and alerting
-- ❌ Cost tracking and optimization
-- ❌ Secure model endpoint authentication
-- ❌ Timeout and retry policies
-- ❌ Resource quota management
-- ❌ Distributed training setup
-
-### **Data Processing**
-- ❌ Streaming file processing
-- ❌ Bounded decompression for large files
-- ❌ Sensor-specific extraction without full packet load
-- ❌ Worker isolation for large jobs
-- ❌ Asynchronous background processing
-- ❌ Progress notifications
-- ❌ Caching mechanisms
-- ❌ Data compression for storage
-- ❌ Data deduplication
-- ❌ Incremental processing
-
-### **Report Enhancements**
-- ❌ PDF export implementation
-- ❌ Dashboard sharing links
-- ❌ Access control for shared reports
-- ❌ Report scheduling
-- ❌ Automated report generation
-- ❌ Custom report templates
-- ❌ Interactive dashboards
-- ❌ Drill-down capabilities
-- ❌ Export to PowerPoint
-- ❌ Export to PDF with embedded charts
-
-### **Scientific Video**
-- ❌ Matroska/FFmpeg metadata track support
-- ❌ HDF5 scientific container support
-- ❌ NetCDF scientific container support
-- ❌ FFmpeg integration for video generation
-- ❌ Scientific video with synchronized data tracks
-- ❌ Time-aligned annotations
-- ❌ Video export in multiple formats
-
-### **GIS and Mapping**
-- ❌ Advanced GIS tools
-- ❌ Vector tile rendering
-- ❌ Custom map overlays
-- ❌ Geofencing capabilities
-- ❌ Route analysis
-- ❌ Heat maps for sensor data
-- ❌ Choropleth maps
-- ❌ 3D terrain visualization
-
-### **API Enhancements**
-- ❌ RESTful API documentation (Swagger/OpenAPI)
-- ❌ API authentication (OAuth2, API keys)
-- ❌ Rate limiting
-- ❌ API versioning
-- ❌ WebSocket support for real-time data
-- ❌ GraphQL support
-- ❌ Batch API operations
-- ❌ Webhook notifications
-
-### **Security**
-- ❌ User authentication
-- ❌ Role-based access control
-- ❌ Audit logging
-- ❌ Data encryption at rest
-- ❌ Data encryption in transit
-- ❌ Secure file upload validation
-- ❌ Sensitive data masking in reports
-- ❌ Privacy controls for location data
-- ❌ GDPR compliance features
-
-### **Performance**
-- ❌ Database optimization
-- ❌ Query optimization
-- ❌ Caching layer (Redis)
-- ❌ CDN integration for static assets
-- ❌ Lazy loading for large datasets
-- ❌ Pagination for large result sets
-- ❌ Indexing for fast search
-- ❌ Background job queuing (Celery)
-
-### **Testing**
-- ❌ Unit tests for all modules
-- ❌ Integration tests
-- ❌ End-to-end tests
-- ❌ Performance tests
-- ❌ Load tests
-- ❌ Memory leak detection
-- ❌ Automated test suite
-- ❌ Continuous integration setup
-
-### **Documentation**
-- ❌ User manual
-- ❌ Developer guide
-- ❌ API documentation
-- ❌ Deployment guide
-- ❌ Troubleshooting guide
-- ❌ Video tutorials
-- ❌ Example workflows
-- ❌ Jupyter notebooks for examples
-
----
-
-## 🔌 API Endpoints
-
-### **Implemented APIs**
-
-#### **1. API Info (`/api/info/`)**
-- **Method**: GET
-- **Purpose**: Application information
-- **Features**: Returns system status and capabilities
-
-#### **2. Bulk Process Directory (`/api/bulk_process/`)**
-- **Method**: POST
-- **Purpose**: Bulk directory processing
-- **Features**:
-  - Process entire directories
-  - Recursive processing option
-  - Export in multiple formats (CSV, Excel, Parquet, JSON)
-  - Master table generation
-  - Error handling
-
-#### **3. Classify Sensors (`/api/classify_sensors/`)**
-- **Method**: POST
-- **Purpose**: Sensor classification with event detection
-- **Features**:
-  - Multi-sensor ML classification
-  - YAMNet audio classification
-  - Sensor event classification (accelerometer, gyroscope, magnetometer, light, pressure, location)
-  - Peak detection and frequency analysis
-  - Movement and orientation detection
-  - Return classification and event results
-
-#### **4. Generate Dashboard Report (`/api/generate_report/`)**
-- **Method**: POST
-- **Purpose**: Generate synthesized dashboard reports
-- **Features**:
-  - Synthesized insights (no raw data)
-  - Executive summaries
-  - Key metrics
-  - Visual recommendations
-  - JSON and HTML export
-
-#### **5. Advanced ML Classification (`/api/advanced_ml/`)**
-- **Method**: POST
-- **Purpose**: Advanced multi-model classification
-- **Features**:
-  - Late-Fusion CNN
-  - Activity Graph CNN
-  - AdaBoost
-  - Model routing
-  - Cloud model support
-
-#### **6. Generate Scientific Video (`/api/generate_video/`)**
-- **Method**: POST
-- **Purpose**: Generate synchronized multi-track scientific videos
-- **Features**:
-  - Audio waveform track
-  - Accelerometer 3D animation track
-  - Location path animation track
-  - Configurable FPS
-  - FFmpeg integration
-  - Timestamp-aligned playback
-
-#### **7. Generate 3D Visualization (`/api/generate_3d/`)**
-- **Method**: POST
-- **Purpose**: Generate 3D spatial visualizations
-- **Features**:
-  - Accelerometer 3D trajectory
-  - Gyroscope 3D rotation
-  - Magnetometer 3D field
-  - Location 3D altitude
-  - Multi-sensor fusion 3D
-  - Time-coded color mapping
-  - Vector field display
-
----
-
-## 📁 File Structure
-
-### **Django Application**
-```
-redvox_gui/
+```text
+redvox-python-sdk/
+├── redvox/                             # Core RedVox Python SDK (API 900, API 1000/M, Cloud, CLI)
 ├── redvox_gui/
-│   ├── settings.py              # Django settings
-│   ├── urls.py                  # Main URL configuration
-│   └── wsgi.py                  # WSGI configuration
-└── viewer/
-    ├── __init__.py
-    ├── admin.py                 # Django admin
-    ├── apps.py                  # App configuration
-    ├── models.py                # Database models
-    ├── tests.py                 # Unit tests
-    ├── views.py                 # View functions (1500+ lines)
-    ├── urls.py                  # Viewer URL patterns
-    ├── bulk_processing.py       # Bulk processing module
-    ├── ml_integration.py        # ML integration module (770+ lines)
-    ├── ml_framework.py          # ML framework (650+ lines)
-    ├── report_generator.py      # Report generator (400+ lines)
-    ├── video_generator.py       # Scientific video generator (370+ lines)
-    ├── visualization_3d.py      # 3D spatial visualization (520+ lines)
-    └── templates/
-        └── viewer/
-            ├── analysis.html    # Analysis page
-            ├── base.html        # Base template
-            ├── cli_runner.html  # CLI runner page
-            ├── cloud.html       # Cloud page
-            ├── converter.html   # Converter page
-            ├── dashboard.html   # Dashboard page
-            ├── data_window.html # Data window page
-            ├── inspect.html     # Inspect page
-            ├── samples.html     # Samples page
-            └── validator.html   # Validator page
-```
-
-### **Extraction Scripts**
-```
-RDVXM-To-WAV/
-├── extract_rdvxm.py             # Basic audio extraction
-└── extract_rdvxm_full.py        # Full packet extraction
-```
-
-### **Documentation**
-```
-redvox-python-sdk/
-├── ENVIRONMENT_SETUP.md         # Environment setup guide
-├── TROUBLESHOOTING.md           # Troubleshooting guide
-└── REDVOX_CAPABILITIES_REPORT.md # This report
-```
-
-### **Utility Scripts**
-```
-redvox-python-sdk/
-├── cleanup_environment.bat      # Environment cleanup
-├── diagnose_redvox_gui.bat      # GUI diagnostics
-├── install_dependencies.bat     # Dependency installation
-├── launch_redvox_gui.bat        # GUI launcher
-├── launch_redvox_gui_simple.bat # Simple GUI launcher
-└── quick_fix_lz4.bat            # LZ4 fix
+│   ├── manage.py
+│   ├── load_test.py                    # Performance / load test script
+│   ├── redvox_gui/                     # Django project config (settings, urls, wsgi, asgi, celery)
+│   ├── frontend/                       # Vue 3 + Vite 5 SPA source (App.vue, MultiDeviceStudio.vue, etc.)
+│   └── viewer/
+│       ├── audio_engine.py             # Unified catalog, SQLite index, selectable years (2015–2026+), WAV DSP
+│       ├── multidevice_engine.py       # Overlap discovery, aligned streams, telemetry, delay & holistic merge
+│       ├── cloud_audio_sync.py         # RedVox Cloud Server session query & multi-threaded packet sync
+│       ├── views_audio.py              # All audio, cloud sync, bulk download & multi-device REST endpoints
+│       ├── views.py                    # Core pages, GIS, ML, reports, containers, cloud connect
+│       ├── tasks.py                    # Celery background tasks with synchronous fallback
+│       ├── urls.py                     # Complete URL routing & OpenAPI schema
+│       ├── analytics.py                # Cross-sensor analytics
+│       ├── bulk_processing.py          # Tabular bulk export (CSV/Excel/Parquet/JSON)
+│       ├── cloud_integration.py        # AWS S3 / GCP Cloud Storage exporter
+│       ├── device_manager.py           # Device hardware metadata manager
+│       ├── ml_framework.py             # Multi-model ML registry & routing
+│       ├── ml_integration.py           # 93-class SensorEventClassifier
+│       ├── pdf_export.py               # ReportLab PDF generator
+│       ├── report_generator.py         # Synthesized insight reports
+│       ├── scientific_containers.py    # HDF5 & NetCDF4 container export
+│       ├── video_generator.py          # FFmpeg synchronized multi-track scientific video
+│       ├── visualization_3d.py         # 3D spatial sensor plots
+│       ├── tests.py & tests_audio.py   # 40 automated unit & integration tests
+│       └── templates/viewer/           # All Django HTML templates (incl. nextgen_player.html)
+├── docker/                             # Nginx reverse proxy config & container entrypoint
+├── Dockerfile & docker-compose.yml     # 5-tier production container stack
+├── DEVELOPMENT_AND_IMPLEMENTATION_PLAN.md
+├── REDVOX_CAPABILITIES_REPORT.md
+├── NEW_FEATURES_SUMMARY.md
+├── DOCKER_DEPLOYMENT_GUIDE.md
+├── ENVIRONMENT_SETUP.md
+├── TROUBLESHOOTING.md
+└── README.md
 ```
 
 ---
 
-## 📊 Summary Statistics
+## Summary Metrics
 
-### **Django Pages**: 10
-### **API Endpoints**: 7
-### **Python Modules**: 9 (views, bulk_processing, ml_integration, ml_framework, report_generator, video_generator, visualization_3d)
-### **Template Files**: 10
-### **Extraction Scripts**: 2
-### **Supported Sensors**: 20+
-### **Sensor Event Types**: 93 (16 accelerometer + 15 gyroscope + 15 magnetometer + 15 light + 15 pressure + 17 location)
-### **ML Models**: 4 (YAMNet, Late-Fusion CNN, Activity Graph CNN, AdaBoost)
-### **Export Formats**: 6 (CSV, Excel, Parquet, JSON, WAV, HTML)
-### **Cloud Platforms**: 4 (GCP, AWS, DigitalOcean, MCP)
-### **ML Frameworks**: 3 (TensorFlow, PyTorch, Scikit-learn)
-### **3D Visualizations**: 5 (accelerometer, gyroscope, magnetometer, location, sensor fusion)
-### **Video Tracks**: 3 (audio waveform, accelerometer 3D, location path)
+- **Django Web Pages**: 15 routes (including Next-Gen Suite, Vue 3 SPA, Interactive Map, Swagger/ReDoc)
+- **REST API Endpoints**: 32+ documented endpoints
+- **Automated Django Tests**: 40 passing (`viewer.tests` + `viewer.tests_audio`)
+- **Supported RedVox Formats**: API 900 (`.rdvxz`), API 1000/M (`.rdvxm`), JSON
+- **Supported Selectable Years**: All years dynamically (`2015 – 2026 – 2027+` and any future year)
+- **Multi-Device Output Formats**: Holistic Mono WAV, Spatial Stereo WAV, N-Channel Synchronized WAV, ZIP + Profile JSON
+- **Bulk Export Formats**: ZIP (WAVs / Raw / Both + JSON/CSV Manifest), Continuous Chronological WAV, HDF5, NetCDF4, PDF, CSV, Excel, Parquet
 
 ---
 
-## 🎯 Implementation Status
+## Future Roadmap (Phase 9+)
 
-### **Completed**: 70%
-- ✅ Core Django application
-- ✅ File format support
-- ✅ Sensor extraction and visualization
-- ✅ Hardware metadata
-- ✅ Bulk processing
-- ✅ ML framework architecture
-- ✅ Report generation framework
-- ✅ Cloud integration framework
-- ✅ API endpoints
-- ✅ Data export
-
-### **In Progress**: 20%
-- 🔄 ML model training and validation
-- 🔄 Real-time visualization
-- 🔄 Advanced analytics
-- 🔄 Testing suite
-
-### **Not Started**: 10%
-- ❌ Scientific video generation
-- ❌ GIS and mapping enhancements
-- ❌ Security features
-- ❌ Performance optimization
-- ❌ Documentation
-
----
-
-## 🚀 Quick Start
-
-### **Launch Django Application**
-```batch
-cd C:\1-My-Data-Centre\2-Ingest\3-Data-Types\Audio\Redvox-Python-SDK\redvox-python-sdk
-launch_redvox_gui.bat
-```
-
-### **Run Basic Audio Extraction**
-```batch
-cd C:\1-My-Data-Centre\2-Ingest\3-Data-Types\Audio\RDVXM-To-WAV
-python extract_rdvxm.py input_dir output_dir
-```
-
-### **Run Full Packet Extraction**
-```batch
-cd C:\1-My-Data-Centre\2-Ingest\3-Data-Types\Audio\RDVXM-To-WAV
-python extract_rdvxm_full.py input_dir output_dir
-```
-
----
-
-## 📝 Notes
-
-- **Memory Efficiency**: Large file processing uses bounded operations to prevent memory errors
-- **Optional Dependencies**: ML frameworks (TensorFlow, PyTorch) are optional and work without them
-- **Backward Compatibility**: All new features preserve existing functionality
-- **Extensibility**: Framework architecture supports future model additions
-- **Production Ready**: Core features are production-ready with proper error handling
-
----
-
-## 🔗 References
-
-- **RedVox Documentation**: https://redvoxinc.github.io/
-- **API 1000/M Documentation**: https://redvoxinc.github.io/api-m/
-- **RedPandas Documentation**: https://redvoxinc.github.io/redpandas/
-- **Modal Documentation**: https://modal.com/docs/
-
----
-
-**End of Report**
+- Real-time WebSocket live station telemetry & audio streaming.
+- 3D TDOA / acoustic source localization heatmaps from calibrated 4+ corner room arrays.
+- Pre-trained ONNX / YAMNet weight auto-provisioning with optional GPU acceleration.
+- Kubernetes Helm charts for multi-node cloud cluster deployment.

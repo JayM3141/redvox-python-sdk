@@ -1,0 +1,191 @@
+# RedVox Django Web Application — Development & Implementation Plan
+
+**Project**: RedVox Python SDK & Next-Gen Django Web Application  
+**Repository (Open Access)**: [https://github.com/JayM3141/redvox-python-sdk](https://github.com/JayM3141/redvox-python-sdk)  
+**License**: Apache License 2.0 (Open Access)  
+**Last Updated**: December 2026  
+**Status**: Phases 1–8 Complete & Verified (40 Automated Django Tests Passing)
+
+---
+
+## 1. Executive Summary & Vision
+
+This document serves as the master development and implementation plan for the **RedVox Django Web Application** built on top of the RedVox Python SDK (`redvox` API 900 `.rdvxz` and API 1000/M `.rdvxm`).
+
+The platform transforms raw smartphone and station infrasound/acoustic sensor captures into an interactive, browser-accessible scientific workstation capable of:
+1. **Single-Packet & Bulk Inspection, Conversion, Validation, and DataWindow Creation**.
+2. **Interactive GIS Mapping, KML/GMZ Spatial Filtering, 3D Sensor Visualization, and Synchronized Scientific Video Generation**.
+3. **Machine Learning Classification (YAMNet, Late-Fusion CNN, Activity Graph CNN, AdaBoost, 93-Class Multi-Sensor Event Detection)** and **Scientific Container Exports (HDF5, NetCDF, PDF, CSV, Excel, Parquet, Cloud S3/GCS)**.
+4. **RedVox Server Cloud Synchronization & Continuous Chronological Audio Playback** across **all selectable years (2015 through 2026+ and future years)** with **Bulk ZIP/WAV Extraction & Download**.
+5. **Dual & Multi-Device RedVox Sensor Array Integration** — allowing a user running multiple RedVox stations/mobile phones concurrently (e.g., 2 phones or 4 room corners / multiple heights) to inspect timestamp-aligned data side-by-side, play all device audio streams simultaneously with per-channel muting/solo/gain/spatial pan, and export **strictly overlapping timestamps across devices as a single merged holistic audio file**.
+
+---
+
+## 2. System Architecture
+
+```mermaid
+flowchart TD
+    User["Web Browser (Django UI + Vue 3 / Web Audio Multi-Stream Mixer)"]
+    Nginx["Nginx 1.25 Reverse Proxy (HTTP 206 Range Streaming, Buffering Off)"]
+    Django["Django 6.1 / Gunicorn Backend (redvox_gui)"]
+    AudioEng["Audio & Multi-Device DSP Engine (audio_engine.py + multidevice_engine.py)"]
+    CloudSync["RedVox Cloud Server Sync (cloud_audio_sync.py -> redvox.io:8080)"]
+    Analytics["Analytics, ML, 3D Viz, Video, GIS & Export Modules"]
+    PG["PostgreSQL 16 / SQLite + Persistent Packet Index"]
+    Redis["Redis 7 + Celery 5 Async Workers"]
+    Storage["Media & Audio Cache Storage (samples / uploads / cloud / audio_cache)"]
+
+    User --> Nginx --> Django
+    Django --> AudioEng
+    Django --> CloudSync
+    Django --> Analytics
+    Django --> PG
+    Django --> Redis
+    AudioEng --> Storage
+    CloudSync --> Storage
+    Redis --> Storage
+```
+
+### Core Technology Stack
+- **Backend**: Python 3.11–3.13, Django 6.1, Django REST Framework, `drf-yasg` (Swagger/ReDoc), WhiteNoise, Gunicorn.
+- **Audio & Scientific DSP**: RedVox Python SDK (`3.8.6`), NumPy, SciPy (polyphase resampling, FFT cross-correlation, spectral analysis), Pandas, PyArrow, LZ4, Protocol Buffers, h5py, netCDF4, ReportLab, Folium, Shapely, FastKML, Matplotlib.
+- **Frontend**: Bootstrap 5.3 + Vue 3 (both Django-integrated reactive Next-Gen Console at `/nextgen/` and compiled Vue 3 + Vite 5 SPA at `/nextgen/spa/`), Web Audio API (`AudioContext`, sample-locked `AudioBufferSourceNode`, `GainNode`, `StereoPannerNode`, `AnalyserNode`).
+- **Async & Persistence**: PostgreSQL 16 (with automatic SQLite fallback), SQLite WAL persistent packet catalog index, Redis 7 cache & Celery 5 task queue (with synchronous fallback), optional opt-in Sentry APM.
+- **Deployment**: Multi-stage `Dockerfile` (Node 20 SPA builder + Python runtime with FFmpeg & libsndfile), 5-container `docker-compose.yml` (Nginx, Web, Celery, Redis, PostgreSQL), Windows/Linux launch & deployment scripts.
+
+---
+
+## 3. Phased Development & Implementation Roadmap
+
+### Phase 1: Core Django Web GUI & SDK Tooling — ✅ Completed
+- Dashboard overview, File Inspector (`.rdvxz`, `.rdvxm`, `.json`), API 900 ↔ API 1000/M / JSON File Converter, `.rdvxm` Validator (`validate-m`), Interactive Browser CLI Runner, DataWindow Builder with caching, Signal Analysis (waveform, FFT, spectrogram, multi-sensor plots), Sample File Browser, and RedVox Cloud Connect.
+
+### Phase 2: Mapping, Analytics, Reporting, Auth & OpenAPI — ✅ Completed
+- Interactive Leaflet/Folium Map Dashboard (`/map/`).
+- Synthesized Report Generator (`/api/generate_report/`) and ReportLab PDF Exporter (`/api/report/export/pdf/`).
+- Expiring Dashboard Sharing Links (`DashboardShareToken`, `/api/dashboard/share/`, `/shared/<uuid>/`).
+- Session Authentication API (`/api/auth/login/`, `/api/auth/logout/`, `/api/auth/check/`).
+- Interactive Swagger UI (`/swagger/`) and ReDoc (`/redoc/`) OpenAPI documentation.
+- Advanced Multi-Sensor Analytics (`/api/advanced_analytics/`), 3D Spatial Visualization (`/api/generate_3d/`), and FFmpeg Synchronized Scientific Video Generation (`/api/generate_video/`).
+
+### Phase 3: GIS Spatial Filtering & Scientific Containers — ✅ Completed
+- Real KML/GMZ parsing (`fastkml`, `lxml`) and GeoJSON polygon spatial filtering via Shapely (`/api/gis/filter/`).
+- Scientific Container Exports: HDF5 (`/api/export/hdf5/`) and NetCDF4 (`/api/export/netcdf/`).
+- Expanded integration tests covering GIS filtering, scientific container MIME/content validation, and DataWindow flows.
+
+### Phase 4: Machine Learning, Cloud Export & Caching — ✅ Completed
+- Multi-sensor ML Framework (`ml_framework.py`) & 93-class Sensor Event Classification (`ml_integration.py` — accelerometer, gyroscope, magnetometer, light, pressure, location).
+- Async Audio ML analysis endpoint (`/api/ml/analyze_audio/`) backed by cache.
+- Cloud Storage Offload (`cloud_integration.py` -> AWS S3 & GCP Cloud Storage via `/api/export/cloud/`).
+- Redis caching layer with automatic `LocMemCache` fallback when Redis is absent.
+
+### Phase 5: Performance, Database Optimization & Accessibility — ✅ Completed
+- PostgreSQL 16 via `DATABASE_URL` with SQLite fallback.
+- ARIA roles, semantic landmarks, keyboard navigation, and live regions across templates.
+- Load testing harness (`redvox_gui/load_test.py`) and OWASP ZAP security scan profile (`zap.yaml`).
+
+### Phase 6: Full Audit, SEO, Stability & Error Tracking — ✅ Completed
+- OpenGraph & SEO meta tags in `base.html`, comprehensive smoke tests across all UI and API routes, and opt-in Sentry SDK integration (`SENTRY_DSN` + `ENABLE_SENTRY=true`).
+
+### Phase 7: Next-Gen Continuous Chronological Audio Engine, RedVox Server Sync, Bulk Extraction & All-Years (2015–2026+) — ✅ Completed
+- **Persistent SQLite Metadata Index (`audio_engine.py`)**: Fast incremental cataloguing of API 900 (`.rdvxz`) and API 1000/M (`.rdvxm`) files across `samples/`, `uploads/`, `data_windows/`, `cloud/`, and optional `REDVOX_EXTRA_DATA_DIRS`.
+- **Dynamic All-Years Selector (`2015 – 2026 – 2027+`)**: `selectable_years()` dynamically covers the complete RedVox history through `current_year + 1` (guaranteed `>= 2027` in 2026) plus any later or earlier data year, with zero hardcoded year ceilings.
+- **RedVox Server Cloud Audio Sync (`cloud_audio_sync.py`)**:
+  - Proper `cloud_client(...)` context management with Email/Password or Auth Token authentication shared across `/cloud/` and `/nextgen/`.
+  - Remote session discovery across all years (2015–2026+) and automatic detection of multi-device remote overlaps (`/api/audio/cloud/catalog/`).
+  - Chunked `request_data_range` queries with deduplicated multi-threaded signed URL downloads directly into `MEDIA_ROOT/cloud/` (`/api/audio/cloud/sync/`), immediately playable and exportable.
+- **Continuous Chronological Multi-File Playback**:
+  - Track-by-track chronological auto-advance playlist with all 9+ controls (Play/Pause, Rewind -10s, Skip +10s, Prev/Next File, Continuous Play, Repeat Off/One/All, Speed 0.5x–2.0x, Interactive Scrubber, Volume/Mute, Keyboard Shortcuts).
+  - Seamless stitched chronological continuous stream endpoint (`/api/audio/continuous/`) with HTTP 206 Partial Content byte-range support and configurable gap handling (`skip` crossfaded join or `pad` real-time silence).
+- **Bulk Extraction & Download**:
+  - Server-side Celery/local WAV pre-caching (`/api/audio/bulk_extract/`).
+  - Downloadable Bulk Extraction (`/api/audio/bulk_download/`): `zip_wav` (chronologically named 16-bit WAVs + `manifest.json` & `manifest.csv`), `zip_raw`, `zip_both`, optional per-station stitched WAVs, or `concat_wav` single chronological WAV.
+  - Direct multi-file `.rdvxm`/`.rdvxz` upload endpoint (`/api/audio/upload/`) and single-track WAV download (`/api/audio/download/<file_id>/`).
+
+### Phase 8: Dual & Multi-Device Sensor Array Integration, Simultaneous Multi-Stream Playback & Holistic Overlapping Merged Audio Export — ✅ Completed
+- **Multi-Device Overlap Discovery (`multidevice_engine.py` -> `/api/audio/multidevice/overlaps/`)**:
+  - Sweep-line interval intersection across 2 to N RedVox stations/devices (e.g., 2 mobile phones or 4 room-corner sensors operated by the same user) discovering all exact overlapping timestamp windows.
+- **Side-by-Side Aligned Data & Telemetry (`/api/audio/multidevice/aligned/`)**:
+  - Aligns all selected devices onto a single shared UTC master clock.
+  - Produces side-by-side aligned waveform envelopes, exact coverage spans, strict common overlap boundaries, acoustic metrics (RMS dB, Peak, Dominant Hz), auxiliary sensor telemetry (barometer, accelerometer, gyroscope, magnetometer, light, GPS), and FFT cross-correlation acoustic arrival lag (in milliseconds) vs. reference station.
+- **Simultaneous Multi-Stream Web Audio Mixer (`/api/audio/multidevice/channel_stream/`)**:
+  - Renders sample-accurate UTC-aligned per-station WAV streams with HTTP 206 byte-range support and disk caching.
+  - Browser Web Audio API engine launches sample-locked simultaneous `AudioBufferSourceNode`s with live per-channel VU meters, **per-channel Mute (`M`)**, **Solo (`S`)**, **Gain (`0%–200%`)**, **Spatial Stereo Pan (`L – C – R`)**, editable room/environment position labels, shared UTC playhead scrubbing, rewind/skip, loop, and playback speed (`0.5x–2.0x`).
+- **Holistic Overlapping Merged Audio Export (`/api/audio/multidevice/export_merged/`)**:
+  - Strictly trims to **only overlapping timestamps** common to all active (unmuted) devices (`overlap_only=true`, returning a clear diagnostic `400` if selected devices do not overlap).
+  - Supports three holistic output formats:
+    1. `mono_mix` — Coherent single-channel holistic blend capturing the complete combined room/environment acoustic profile.
+    2. `stereo_mix` — 2-channel constant-power spatial stereo mix honoring per-device L/R pans.
+    3. `multichannel` — Synchronized N-channel discrete WAV (e.g., 4-channel quadraphonic WAV for 4 room corners).
+  - Includes level balancing (`peak`, `rms_match` for near/far room microphones, `none`), optional **cross-correlation delay-and-sum beamforming alignment** (`align_delay=true`), per-channel mute exclusion, and optional ZIP bundle with `holistic_sound_profile.json`.
+- **On-Demand 4-Corner 2026 Room Array Demo (`/api/audio/multidevice/demo_array/`)**:
+  - Generates 4 realistic overlapping 2026 `.rdvxm` station files (NW Floor, NE Desk, SW Ceiling, SE Wall) with acoustic propagation delays and auxiliary telemetry so anyone can immediately explore simultaneous 4-stream playback, muting, and merged export.
+
+---
+
+## 4. Complete REST API & Web Route Architecture
+
+### Web UI Pages
+| Route | View | Description |
+|---|---|---|
+| `/` | `dashboard` | Main Django SDK Dashboard & Next-Gen Quick Launch |
+| `/nextgen/` | `nextgen_player_view` | Next-Gen Continuous Audio & Multi-Device Array Sync Studio |
+| `/nextgen/spa/` | `nextgen_spa_view` | Standalone compiled Vue 3 + Vite 5 SPA |
+| `/aggregate-player/` | `nextgen_player_view` | Alias to Next-Gen Audio & Multi-Device Suite |
+| `/map/` | `map_dashboard` | Interactive GIS & Station Map |
+| `/inspect/` | `inspect` | RedVox Packet File Inspector |
+| `/data_window/` | `data_window` | DataWindow Builder & Cache Manager |
+| `/analysis/` | `analysis` | Multi-Sensor Signal Analysis (FFT, Spectrogram, Plots) |
+| `/converter/` | `converter` | API 900 ↔ API 1000/M ↔ JSON Converter |
+| `/validator/` | `validator` | API 1000/M Packet Validator |
+| `/cloud/` | `cloud` | RedVox Cloud Connect, Station Stats & Server Audio Sync |
+| `/cli/` | `cli_runner` | Browser RedVox CLI Runner |
+| `/samples/` | `samples` | Sample RedVox Files Library |
+| `/swagger/` & `/redoc/` | `schema_view` | OpenAPI / Swagger & ReDoc Interactive API Documentation |
+
+### Next-Gen Audio, Cloud Sync, Bulk Export & Multi-Device APIs
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/audio/catalog/` | GET | Indexed catalog, `selectable_years` (2015–2026+), station summaries, filters |
+| `/api/audio/stream/<file_id>/` | GET | Single-file WAV stream with HTTP 206 byte-range seeking |
+| `/api/audio/download/<file_id>/` | GET | Single-file 16-bit PCM WAV attachment download |
+| `/api/audio/continuous/` | GET | Stitched multi-file continuous chronological WAV stream/download (HTTP 206) |
+| `/api/audio/metadata/<file_id>/` | GET | Track metadata + 240-point waveform envelope |
+| `/api/audio/upload/` | POST | Multi-file `.rdvxm`/`.rdvxz` upload & live re-index |
+| `/api/audio/cloud/catalog/` | POST | RedVox Cloud Server auth & remote session/overlap discovery (2015–2026+) |
+| `/api/audio/cloud/sync/` | POST | Chunked multi-station packet download from RedVox Server into catalog |
+| `/api/audio/bulk_extract/` | POST | Async Celery / local WAV pre-caching |
+| `/api/audio/bulk_download/` | GET/POST | Bulk ZIP (`zip_wav`, `zip_raw`, `zip_both`) or single `concat_wav` download |
+| `/api/audio/multidevice/overlaps/` | GET | Sweep-line discovery of simultaneous multi-device overlap windows |
+| `/api/audio/multidevice/aligned/` | GET | Side-by-side waveforms, auxiliary telemetry, acoustic stats & lag matrix |
+| `/api/audio/multidevice/channel_stream/` | GET | Time-aligned per-station WAV stream (HTTP 206) for simultaneous playback |
+| `/api/audio/multidevice/export_merged/` | GET/POST | Strictly overlapping holistic merged WAV (`mono_mix`, `stereo_mix`, `multichannel`) or ZIP bundle |
+| `/api/audio/multidevice/demo_array/` | POST | Generates 4-corner 2026 Room Sensor Array demo packets |
+
+---
+
+## 5. Verification, Testing & Open-Access Governance
+
+### Automated Test Matrix
+Run the full suite via:
+```bash
+python redvox_gui/manage.py test viewer.tests viewer.tests_audio --verbosity=2
+```
+Covers:
+- Core Django views, DataWindow caching, CLI converter/validator integration (`viewer.tests`).
+- GIS polygon filters, HDF5/NetCDF containers, ML async endpoint, Cloud S3/GCS uploader, Dashboard sharing tokens (`viewer.tests`).
+- Catalog SQLite indexing, `2015–2026+` year selection, single & continuous HTTP 206 streaming, bulk ZIP/WAV download, multi-file upload, mocked RedVox Cloud Server session query & download sync, dual-phone & 4-corner room overlap detection, cross-correlation delay estimation, side-by-side telemetry, per-channel muting, and strictly overlapping mono/stereo/4-channel merged holistic export (`viewer.tests_audio`).
+
+### Open-Access & Security Standards
+- Published publicly under the **Apache License 2.0** at `https://github.com/JayM3141/redvox-python-sdk`.
+- Secrets and runtime artifacts (`.env`, `db.sqlite3`, `redvox_gui/media/`, `node_modules/`, `staticfiles/`) are strictly excluded via `.gitignore`.
+- Sentry telemetry is strictly opt-in via environment variables (`SENTRY_DSN` + `ENABLE_SENTRY=true`).
+
+---
+
+## 6. Future Enhancement Backlog (Phase 9+)
+- [ ] WebSocket live streaming ingestion for real-time RedVox station feeds.
+- [ ] 3D room acoustic localization / TDOA heatmap estimation using 4+ calibrated corner microphones.
+- [ ] Pre-trained YAMNet / ONNX Runtime model weights auto-download & GPU acceleration toggle.
+- [ ] Kubernetes Helm chart package complementing the production Docker Compose stack.
+- [ ] Interactive Jupyter Notebook tutorials for multi-device RedVox acoustic profiling.

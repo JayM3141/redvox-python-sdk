@@ -1,0 +1,14 @@
+{
+  "name": "redvox-web-tests",
+  "version": "1.0.0",
+  "description": "E2E testing for RedVox using WebdriverIO",
+  "scripts": {
+    "wdio": "wdio run ./wdio.conf.js"
+  },
+  "devDependencies": {
+    "@wdio/cli": "^8.0.0",
+    "@wdio/local-runner": "^8.0.0",
+    "@wdio/mocha-framework": "^8.0.0",
+    "@wdio/spec-reporter": "^8.0.0"
+  }
+}

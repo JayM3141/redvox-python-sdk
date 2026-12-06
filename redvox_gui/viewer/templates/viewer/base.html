@@ -75,6 +75,10 @@
 
         <div class="section-label mt-2">Data Tools</div>
         <nav class="nav flex-column mt-1">
+            <a href="{% url 'nextgen_player' %}" class="nav-link {% block nav_nextgen %}{% endblock %}" style="position: relative;">
+                <i class="bi bi-play-circle-fill" style="color: #00f2fe;"></i> Audio &amp; Multi-Device
+                <span class="badge rounded-pill bg-danger ms-auto" style="font-size: 0.62rem;">SYNC</span>
+            </a>
             <a href="{% url 'inspect' %}" class="nav-link {% block nav_inspect %}{% endblock %}">
                 <i class="bi bi-search"></i> File Inspector
             </a>
@@ -110,8 +114,8 @@
             <a href="{% url 'api_info' %}" target="_blank" class="nav-link">
                 <i class="bi bi-braces"></i> API Info
             </a>
-            <a href="https://github.com/RedVoxInc/redvox-python-sdk" target="_blank" class="nav-link">
-                <i class="bi bi-github"></i> GitHub
+            <a href="https://github.com/JayM3141/redvox-python-sdk" target="_blank" class="nav-link">
+                <i class="bi bi-github"></i> GitHub Repo
             </a>
         </nav>
 

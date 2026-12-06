@@ -1,0 +1,12 @@
+env:
+  contexts:
+    - name: "Redvox API Security Test"
+      urls:
+        - "http://localhost:8000"
+      includePaths:
+        - "http://localhost:8000/api.*"
+      excludePaths:
+        - "http://localhost:8000/static.*"
+jobs:
+  - type: spider
+  - type: activeScan

@@ -1,9 +1,102 @@
-### RedVox Python SDK
+# RedVox Python SDK & Next-Gen Django Web Application
 
-![Build Status](https://github.com/RedVoxInc/redvox-python-sdk/actions/workflows/testing.yml/badge.svg)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12%20%7C%203.13-3776AB.svg)](pyproject.toml)
+[![Django](https://img.shields.io/badge/Django-6.1-092E20.svg)](redvox_gui/)
+[![Vue 3](https://img.shields.io/badge/Frontend-Vue_3_%2B_Vite_5-42B883.svg)](redvox_gui/frontend/)
+[![Docker](https://img.shields.io/badge/Docker-5--Tier_Compose-2496ED.svg)](DOCKER_DEPLOYMENT_GUIDE.md)
 
-This repository contains code for reading and working with the RedVox API 900 and API 1000 (M) data formats.
+Open-access scientific platform combining the **RedVox Python SDK** (API 900 `.rdvxz` and API 1000/M `.rdvxm` acoustic/infrasound & multi-sensor formats) with a full-featured **Next-Gen Django Web Application** featuring continuous chronological audio playback, RedVox Cloud Server synchronization, bulk extraction/download, and dual/multi-device sensor array synchronization.
 
-* [User Documentation](https://github.com/RedVoxInc/redvox-python-sdk/tree/master/docs/python_sdk)
-* [API Documentation](https://redvoxinc.github.io/redvox-sdk/api_docs/redvox/index.html)
-* [Changelog](https://github.com/RedVoxInc/redvox-python-sdk/tree/master/docs/changelog.md)
+> **Open-Access Repository**: [https://github.com/JayM3141/redvox-python-sdk](https://github.com/JayM3141/redvox-python-sdk)  
+> Built on the upstream [RedVoxInc/redvox-python-sdk](https://github.com/RedVoxInc/redvox-python-sdk) under the Apache License 2.0.
+
+---
+
+## Key Capabilities
+
+### 1. Next-Gen Continuous Chronological Audio & RedVox Cloud Sync (`/nextgen/` & `/nextgen/spa/`)
+- **RedVox Server Audio Sync**: Authenticate via RedVox email/password or auth token (`/cloud/` or `/nextgen/`), query remote sessions across **all selectable years (2015 through 2026+ and future years)**, and pull packets from one or multiple stations directly into the playable catalog.
+- **Continuous Chronological Multi-File Playback**: Play across multiple API 900 & API 1000 packets sequentially (auto-advance playlist) OR as a **stitched continuous chronological WAV stream** (`/api/audio/continuous/`) with HTTP 206 byte-range seeking and configurable gap handling (seamless crossfade or real-time silence padding).
+- **All Playback Controls**: Play/Pause, Rewind (-10s), Skip (+10s), Previous/Next File, Continuous Auto-Advance, Repeat (Off/One/All), Variable Speed (`0.5x–2.0x`), Interactive Waveform Scrubber, Volume/Mute, and real-time Spectrum/Oscilloscope Visualizer.
+- **Bulk Extraction & Download**: Download selected or filtered files (by year, station, API version, or UTC date range) as a **ZIP archive of chronologically named 16-bit WAVs + JSON/CSV manifests**, **ZIP of Raw + WAVs**, or a **single continuous chronological WAV**.
+
+### 2. Dual & Multi-Device RedVox Sensor Array Sync Studio (`/nextgen/` → Multi-Device Tab)
+Designed for profiling the same acoustic environment across multiple concurrent RedVox devices (e.g., **2 mobile phones** or **4 corner / multi-height room sensors** run on separate RedVox stations by the same user):
+- **Automatic Timestamp Overlap Discovery**: Sweep-line interval intersection automatically identifies every window where 2+ devices recorded simultaneously.
+- **Side-by-Side Timestamp-Aligned View**: Displays all selected devices side-by-side along a shared UTC playhead with aligned waveform strips, strict overlap bands, acoustic metrics (RMS dB, peak, dominant frequency), inter-device acoustic arrival lags (FFT cross-correlation in ms), and auxiliary sensor telemetry (barometer, accelerometer, gyroscope, magnetometer, light, GPS).
+- **Simultaneous Multi-Stream Web Audio Mixer**: Sample-locked simultaneous playback of separate aligned device streams with **per-channel Mute (`M`)**, **Solo (`S`)**, **Gain (`0–200%`)**, **Spatial Stereo Pan (`L–C–R`)**, live per-channel VU meters, editable location labels, scrubbing, loop, and speed controls.
+- **Holistic Overlapping Merged Audio Export**: Exports **strictly the overlapping timestamps** shared across all active (unmuted) devices as a **single merged audio file**:
+  - **Holistic Mono Mix** (1-ch combined room/environment sound profile)
+  - **Spatial Stereo Mix** (2-ch constant-power panned mix)
+  - **Synchronized Multi-Channel WAV** (N discrete channels — e.g. 4-ch quadraphonic for 4 room corners)
+  - Optional RMS-matched mic balancing, cross-correlation delay-and-sum alignment, and ZIP bundle with `holistic_sound_profile.json`.
+- **One-Click 4-Corner 2026 Room Array Demo**: Instantly generate and test a realistic 4-device overlapping 2026 room sensor array right in the browser.
+
+### 3. Complete RedVox Scientific Web Workbench
+- **File Inspector, Converter, Validator & CLI Runner** (`/inspect/`, `/converter/`, `/validator/`, `/cli/`)
+- **DataWindow Builder & Signal Analysis** (`/data_window/`, `/analysis/`)
+- **Interactive GIS Map & KML/GeoJSON Spatial Filtering** (`/map/`, `/api/gis/filter/`)
+- **3D Spatial Sensor Visualization & FFmpeg Scientific Video Generation** (`/api/generate_3d/`, `/api/generate_video/`)
+- **Multi-Sensor Event Classification (93 event types) & ML Framework** (`/api/classify_sensors/`, `/api/advanced_ml/`, `/api/ml/analyze_audio/`)
+- **Scientific & Enterprise Exports**: HDF5, NetCDF4, PDF Reports, CSV, Excel, Parquet, AWS S3 / GCP Cloud Storage, Expiring Share Links, and Swagger/ReDoc OpenAPI (`/swagger/`, `/redoc/`).
+
+---
+
+## Quick Start
+
+### Option A: Local Development (Python 3.11–3.13)
+```bash
+git clone https://github.com/JayM3141/redvox-python-sdk.git
+cd redvox-python-sdk
+python -m venv .venv
+# Windows: .venv\Scripts\activate  |  Linux/macOS: source .venv/bin/activate
+pip install -e .
+pip install django djangorestframework drf-yasg whitenoise matplotlib
+
+cd redvox_gui
+python manage.py migrate
+python manage.py runserver 0.0.0.0:8000
+```
+Open:
+- **Main Dashboard**: [http://localhost:8000/](http://localhost:8000/)
+- **Next-Gen Audio & Multi-Device Sync Studio**: [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/)
+- **Standalone Vue 3 SPA**: [http://localhost:8000/nextgen/spa/](http://localhost:8000/nextgen/spa/)
+- **Interactive OpenAPI / Swagger Docs**: [http://localhost:8000/swagger/](http://localhost:8000/swagger/)
+
+On Windows, you can also run `launch_redvox_gui.bat` directly.
+
+### Option B: Production 5-Tier Docker Stack (Nginx + Gunicorn/Django + Celery + Redis + PostgreSQL)
+```bash
+cp .env.docker.example .env
+docker compose up --build -d
+```
+Access the production Nginx gateway at [http://localhost:8080/nextgen/](http://localhost:8080/nextgen/). See [DOCKER_DEPLOYMENT_GUIDE.md](DOCKER_DEPLOYMENT_GUIDE.md) for full details.
+
+---
+
+## Testing & Verification
+```bash
+python redvox_gui/manage.py test viewer.tests viewer.tests_audio --verbosity=2
+```
+
+---
+
+## Documentation Index
+
+| Document | Purpose |
+|---|---|
+| [DEVELOPMENT_AND_IMPLEMENTATION_PLAN.md](DEVELOPMENT_AND_IMPLEMENTATION_PLAN.md) | Master 8-phase development plan, architecture, API matrix, and roadmap |
+| [REDVOX_CAPABILITIES_REPORT.md](REDVOX_CAPABILITIES_REPORT.md) | Complete up-to-date technical capabilities report & module inventory |
+| [NEW_FEATURES_SUMMARY.md](NEW_FEATURES_SUMMARY.md) | Feature implementation changelog & usage examples |
+| [DOCKER_DEPLOYMENT_GUIDE.md](DOCKER_DEPLOYMENT_GUIDE.md) | 5-container Docker Compose production deployment & Nginx streaming guide |
+| [ENVIRONMENT_SETUP.md](ENVIRONMENT_SETUP.md) | Python environment, dependencies, scripts & local configuration |
+| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Common setup, audio, cloud sync, multi-device, and Docker troubleshooting |
+| [replit.md](replit.md) | Replit / cloud workspace reference |
+| [docs/python_sdk/](docs/python_sdk/README.md) | Upstream RedVox Python SDK User Documentation & [Changelog](docs/changelog.md) |
+
+---
+
+## License
+
+Licensed under the **Apache License 2.0** — see [LICENSE](LICENSE) for full open-access terms.
