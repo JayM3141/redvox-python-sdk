@@ -45,7 +45,26 @@ Designed for profiling the same acoustic environment across multiple concurrent 
 
 ## Quick Start
 
-### Option A: Local Development (Python 3.11–3.13)
+### Option A: Single Unified Docker Container (1-Command Pre-Built Image — Recommended)
+```bash
+docker run -d \
+  --name redvox-nextgen \
+  --restart unless-stopped \
+  -p 8000:8000 \
+  -v redvox_data:/data \
+  -e SECRET_KEY="change-me-to-a-secure-random-key" \
+  ghcr.io/jaym3141/redvox-python-sdk:latest
+```
+Open [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/). Multi-architecture images (`linux/amd64` & `linux/arm64`) are automatically built, verified (40 container tests + HTTP smoke test), and published to **GHCR** (and **Docker Hub** when secrets are configured) on every commit, tag, and weekly security rebuild via [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml).
+
+### Option B: Production 5-Tier Docker Compose Stack (Nginx + Gunicorn/Django + Celery + Redis + PostgreSQL)
+```bash
+cp .env.docker.example .env
+docker compose up -d   # Pulls pre-built GHCR image (or use --build for local build)
+```
+Access the production Nginx gateway at [http://localhost:8080/nextgen/](http://localhost:8080/nextgen/). See [DOCKER_DEPLOYMENT_GUIDE.md](DOCKER_DEPLOYMENT_GUIDE.md) for full details.
+
+### Option C: Local Development (Python 3.11–3.13)
 ```bash
 git clone https://github.com/JayM3141/redvox-python-sdk.git
 cd redvox-python-sdk
@@ -65,13 +84,6 @@ Open:
 - **Interactive OpenAPI / Swagger Docs**: [http://localhost:8000/swagger/](http://localhost:8000/swagger/)
 
 On Windows, you can also run `launch_redvox_gui.bat` directly.
-
-### Option B: Production 5-Tier Docker Stack (Nginx + Gunicorn/Django + Celery + Redis + PostgreSQL)
-```bash
-cp .env.docker.example .env
-docker compose up --build -d
-```
-Access the production Nginx gateway at [http://localhost:8080/nextgen/](http://localhost:8080/nextgen/). See [DOCKER_DEPLOYMENT_GUIDE.md](DOCKER_DEPLOYMENT_GUIDE.md) for full details.
 
 ---
 

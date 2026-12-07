@@ -21,16 +21,19 @@ services:
   # RedVox Next-Gen Web Application (Gunicorn + Django)
   # ============================================================================
   web:
+    image: ${REDVOX_IMAGE:-ghcr.io/jaym3141/redvox-python-sdk:latest}
     build:
       context: .
       dockerfile: Dockerfile
     container_name: redvox_web
     restart: unless-stopped
-    command: gunicorn --bind 0.0.0.0:8000 --workers 3 --threads 2 --timeout 120 redvox_gui.wsgi:application
+    command: ["web"]
     environment:
       - DEBUG=${DEBUG:-0}
       - SECRET_KEY=${SECRET_KEY:-django-insecure-nextgen-redvox-key-change-in-prod}
       - ALLOWED_HOSTS=*
+      - SERVE_MEDIA=0
+      - REDVOX_MEDIA_ROOT=/app/redvox_gui/media
       - DB_HOST=db
       - DB_PORT=5432
       - REDIS_HOST=redis
@@ -40,6 +43,7 @@ services:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
       - SENTRY_DSN=${SENTRY_DSN:-}
+      - ENABLE_SENTRY=${ENABLE_SENTRY:-False}
     volumes:
       - media_data:/app/redvox_gui/media
       - static_data:/app/redvox_gui/staticfiles
@@ -55,6 +59,7 @@ services:
   # Celery Asynchronous Worker (Audio Resampling & Spectral Processing)
   # ============================================================================
   celery:
+    image: ${REDVOX_IMAGE:-ghcr.io/jaym3141/redvox-python-sdk:latest}
     build:
       context: .
       dockerfile: Dockerfile
@@ -64,6 +69,9 @@ services:
     environment:
       - DEBUG=${DEBUG:-0}
       - SECRET_KEY=${SECRET_KEY:-django-insecure-nextgen-redvox-key-change-in-prod}
+      - SKIP_COLLECTSTATIC=1
+      - SKIP_MIGRATE=1
+      - REDVOX_MEDIA_ROOT=/app/redvox_gui/media
       - DB_HOST=db
       - REDIS_HOST=redis
       - DATABASE_URL=postgresql://${POSTGRES_USER:-redvox}:${POSTGRES_PASSWORD:-redvox_secure_pass}@db:5432/${POSTGRES_DB:-redvox_db}

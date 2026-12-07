@@ -94,10 +94,35 @@ def _make_synthetic_rdvxm(
     return Path(pkt.write_compressed_to_file(str(out_dir), filename=fname))
 
 
+def _ensure_ci_samples():
+    """Ensure >=2 audio RedVox packets exist in MEDIA_ROOT/samples on clean CI/Docker checkouts."""
+    import shutil
+    from django.conf import settings as dj_settings
+
+    samples_dir = Path(dj_settings.MEDIA_ROOT) / "samples"
+    samples_dir.mkdir(parents=True, exist_ok=True)
+    existing = list(samples_dir.glob("*.rdvxm")) + list(samples_dir.glob("*.rdvxz"))
+    if len(existing) >= 2:
+        return
+    src_dir = Path(dj_settings.REPO_ROOT) / "redvox" / "tests" / "test_data"
+    if src_dir.exists():
+        for ext in ("*.rdvxm", "*.rdvxz"):
+            for f in src_dir.glob(ext):
+                dest = samples_dir / f.name
+                if not dest.exists():
+                    shutil.copy2(f, dest)
+    existing = list(samples_dir.glob("*.rdvxm")) + list(samples_dir.glob("*.rdvxz"))
+    if len(existing) < 2:
+        base_s = datetime(2026, 6, 1, 10, 0, 0, tzinfo=timezone.utc).timestamp()
+        _make_synthetic_rdvxm(samples_dir, "20269001", base_s, duration_s=2.0)
+        _make_synthetic_rdvxm(samples_dir, "20269001", base_s + 2.0, duration_s=2.0)
+
+
 class RedvoxAudioEngineTestCase(TestCase):
     """Tests for RedvoxAudioCatalog indexing, year selection (2026+), and audio extraction."""
 
     def setUp(self):
+        _ensure_ci_samples()
         self.catalog = audio_catalog
 
     def test_duration_formatting(self):
@@ -162,6 +187,7 @@ class RedvoxAudioApiViewsTestCase(TestCase):
     """Tests for Django REST endpoints, continuous playback, and bulk extraction/download."""
 
     def setUp(self):
+        _ensure_ci_samples()
         self.client = Client()
         summary = audio_catalog.scan_catalog(force=True)
         self.track = summary["tracks"][0] if summary["tracks"] else None

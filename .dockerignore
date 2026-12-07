@@ -3,7 +3,12 @@
 .github
 .gitignore
 
-# Python Environments & Bytecode
+# Secrets & local environment files
+.env
+.env.*
+!.env.docker.example
+
+# Python environments & bytecode
 .venv
 .venv312
 __pycache__
@@ -11,12 +16,18 @@ __pycache__
 *$py.class
 *.so
 .pytest_cache
+redvox.egg-info
 
-# Node & Frontend dependencies
+# Node & Frontend dependencies (installed cleanly inside Stage 1 builder)
 node_modules
 redvox_gui/frontend/node_modules
 
-# Local media cache and database files (created dynamically in containers)
+# Local runtime state, media, sessions, caches & DBs
 redvox_gui/db.sqlite3
-redvox_gui/media/audio_cache/*
-!redvox_gui/media/audio_cache/.gitkeep
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+redvox_gui/sessions
+redvox_gui/staticfiles
+redvox_gui/media
+redvox_gui/matplotlib_smoke.png

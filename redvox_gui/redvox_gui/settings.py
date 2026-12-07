@@ -59,8 +59,15 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'redvox_gui.wsgi.application'
+
+# Unified persistent data directory for standalone single-container execution (e.g. REDVOX_DATA_DIR=/data)
+_data_dir_env = os.getenv('REDVOX_DATA_DIR', '').strip()
+DATA_DIR = Path(_data_dir_env) if _data_dir_env else BASE_DIR
+if _data_dir_env:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
 # Database configuration (PostgreSQL via DATABASE_URL or SQLite fallback)
-database_url = os.getenv('DATABASE_URL')
+database_url = os.getenv('DATABASE_URL', '').strip()
 if database_url:
     from urllib.parse import urlparse
     parsed_db = urlparse(database_url)
@@ -73,7 +80,7 @@ if database_url:
     DATABASES = {
         'default': {
             'ENGINE': db_engine,
-            'NAME': parsed_db.path[1:] if parsed_db.path and not parsed_db.scheme.startswith('sqlite') else (parsed_db.path or str(BASE_DIR / 'db.sqlite3')),
+            'NAME': parsed_db.path[1:] if parsed_db.path and not parsed_db.scheme.startswith('sqlite') else (parsed_db.path or str(DATA_DIR / 'db.sqlite3')),
             'USER': parsed_db.username or '',
             'PASSWORD': parsed_db.password or '',
             'HOST': parsed_db.hostname or '',
@@ -84,12 +91,12 @@ else:
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': BASE_DIR / 'db.sqlite3',
+            'NAME': DATA_DIR / 'db.sqlite3',
         }
     }
 
 SESSION_ENGINE = 'django.contrib.sessions.backends.file'
-SESSION_FILE_PATH = BASE_DIR / 'sessions'
+SESSION_FILE_PATH = DATA_DIR / 'sessions'
 os.makedirs(SESSION_FILE_PATH, exist_ok=True)
 
 LANGUAGE_CODE = 'en-us'
@@ -104,39 +111,35 @@ STATICFILES_DIRS = [
 ]
 
 MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+_media_root_env = os.getenv('REDVOX_MEDIA_ROOT', '').strip()
+MEDIA_ROOT = Path(_media_root_env) if _media_root_env else (DATA_DIR / 'media')
+SERVE_MEDIA = os.getenv('SERVE_MEDIA', 'True' if DEBUG else 'False').lower() in ('true', '1', 'yes')
 
 FILE_UPLOAD_MAX_MEMORY_SIZE = 52428800
 DATA_UPLOAD_MAX_MEMORY_SIZE = 52428800
 
-CSRF_TRUSTED_ORIGINS = [
+_default_csrf_origins = [
     'http://127.0.0.1:8000',
     'http://localhost:8000',
+    'http://127.0.0.1:8080',
+    'http://localhost:8080',
     'https://*.replit.dev',
     'https://*.kirk.replit.dev',
     'https://*.repl.co',
 ]
+_extra_csrf_origins = [o.strip() for o in os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
+CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(_default_csrf_origins + _extra_csrf_origins))
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# Cache settings (Redis cache or memory cache fallback)
-redis_url = os.getenv('REDIS_URL')
+# Cache settings (Redis only when REDIS_URL is configured; instant LocMemCache fallback in standalone mode)
+redis_url = os.getenv('REDIS_URL', '').strip()
 if redis_url and importlib.util.find_spec('django_redis') is not None:
     CACHES = {
         "default": {
             "BACKEND": "django_redis.cache.RedisCache",
             "LOCATION": redis_url,
-            "OPTIONS": {
-                "CLIENT_CLASS": "django_redis.client.DefaultClient",
-                "IGNORE_EXCEPTIONS": True,
-            }
-        }
-    }
-elif importlib.util.find_spec('django_redis') is not None:
-    CACHES = {
-        "default": {
-            "BACKEND": "django_redis.cache.RedisCache",
-            "LOCATION": "redis://127.0.0.1:6379/1",
             "OPTIONS": {
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
                 "IGNORE_EXCEPTIONS": True,
@@ -151,9 +154,11 @@ else:
         }
     }
 
-# Celery Configuration
-CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', os.getenv('REDIS_URL', 'redis://127.0.0.1:6379/0'))
-CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', os.getenv('REDIS_URL', 'redis://127.0.0.1:6379/0'))
+# Celery Configuration (enabled automatically when CELERY_BROKER_URL or REDIS_URL is provided)
+_celery_broker_env = os.getenv('CELERY_BROKER_URL', '').strip()
+CELERY_ENABLED = bool(_celery_broker_env or redis_url)
+CELERY_BROKER_URL = _celery_broker_env or redis_url or 'redis://127.0.0.1:6379/0'
+CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', '').strip() or redis_url or 'redis://127.0.0.1:6379/0'
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'

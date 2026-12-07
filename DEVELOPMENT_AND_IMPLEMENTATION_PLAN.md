@@ -51,7 +51,7 @@ flowchart TD
 - **Audio & Scientific DSP**: RedVox Python SDK (`3.8.6`), NumPy, SciPy (polyphase resampling, FFT cross-correlation, spectral analysis), Pandas, PyArrow, LZ4, Protocol Buffers, h5py, netCDF4, ReportLab, Folium, Shapely, FastKML, Matplotlib.
 - **Frontend**: Bootstrap 5.3 + Vue 3 (both Django-integrated reactive Next-Gen Console at `/nextgen/` and compiled Vue 3 + Vite 5 SPA at `/nextgen/spa/`), Web Audio API (`AudioContext`, sample-locked `AudioBufferSourceNode`, `GainNode`, `StereoPannerNode`, `AnalyserNode`).
 - **Async & Persistence**: PostgreSQL 16 (with automatic SQLite fallback), SQLite WAL persistent packet catalog index, Redis 7 cache & Celery 5 task queue (with synchronous fallback), optional opt-in Sentry APM.
-- **Deployment**: Multi-stage `Dockerfile` (Node 20 SPA builder + Python runtime with FFmpeg & libsndfile), 5-container `docker-compose.yml` (Nginx, Web, Celery, Redis, PostgreSQL), Windows/Linux launch & deployment scripts.
+- **Deployment & Continuous Publishing**: Multi-stage unified `Dockerfile` (Node 20 SPA builder + Python 3.11 runtime with FFmpeg, libsndfile, WhiteNoise, unified `/data` volume, dynamic `$PORT`, built-in `HEALTHCHECK`), 5-container `docker-compose.yml` (Nginx, Web, Celery, Redis, PostgreSQL), Windows/Linux launch & deployment scripts, and automated multi-arch (`linux/amd64`, `linux/arm64`) CI/CD publishing to **GHCR** (`ghcr.io/jaym3141/redvox-python-sdk`) and **Docker Hub** via [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml).
 
 ---
 

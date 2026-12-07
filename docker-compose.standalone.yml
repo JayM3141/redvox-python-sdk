@@ -1,0 +1,52 @@
+# ==============================================================================
+# Standalone Single-Container Deployment for RedVox Next-Gen Web Application
+#
+# Pulls the continually updated unified image from GHCR (or Docker Hub via
+# REDVOX_IMAGE) with a single persistent `/data` volume (SQLite DB, sessions,
+# uploaded files, Cloud-synced audio, and WAV caches).
+#
+# Usage:
+#   docker compose -f docker-compose.standalone.yml up -d
+#
+# Optional automatic continual updates via Watchtower:
+#   docker compose -f docker-compose.standalone.yml --profile autoupdate up -d
+# ==============================================================================
+
+services:
+  redvox:
+    image: ${REDVOX_IMAGE:-ghcr.io/jaym3141/redvox-python-sdk:latest}
+    container_name: redvox_standalone
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8000}:8000"
+    environment:
+      - DEBUG=${DEBUG:-0}
+      - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-*}
+      - CSRF_TRUSTED_ORIGINS=${CSRF_TRUSTED_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+      - REDVOX_DATA_DIR=/data
+      - SERVE_MEDIA=1
+      - REDVOX_CLOUD_HOST=${REDVOX_CLOUD_HOST:-redvox.io}
+      - REDVOX_CLOUD_PORT=${REDVOX_CLOUD_PORT:-8080}
+      - REDVOX_CLOUD_PROTOCOL=${REDVOX_CLOUD_PROTOCOL:-https}
+      - REDVOX_AUTH_TOKEN=${REDVOX_AUTH_TOKEN:-}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - ENABLE_SENTRY=${ENABLE_SENTRY:-False}
+    volumes:
+      - redvox_data:/data
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+
+  # Optional: Enable with `--profile autoupdate` to continually pull new images
+  watchtower:
+    image: containrrr/watchtower:latest
+    container_name: redvox_watchtower
+    profiles: ["autoupdate"]
+    restart: unless-stopped
+    command: --label-enable --cleanup --interval 21600
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  redvox_data:
+    driver: local

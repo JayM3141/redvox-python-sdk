@@ -92,28 +92,78 @@ The application is deployed as a 5-tier orchestrated container cluster:
 
 ---
 
-## 3. Quick Start & Deployment
+## 3. Quick Start & Deployment Options
 
-### Windows
+### Option A: Single Unified Standalone Container (Recommended Default)
+Run the entire application (Django 6.1, Vue 3 SPA, RedVox SDK, Continuous Audio Engine, Multi-Device Sync Studio, FFmpeg, WhiteNoise, SQLite WAL & Local Cache) as **one container** with a single persistent volume `/data`:
+
+```bash
+# Pull pre-built multi-arch image (linux/amd64 & linux/arm64) from GHCR
+docker pull ghcr.io/jaym3141/redvox-python-sdk:latest
+
+# Launch standalone unified container (persists DB, sessions, uploads, cloud sync & WAV cache in /data)
+docker run -d \
+  --name redvox-nextgen \
+  --restart unless-stopped \
+  -p 8000:8000 \
+  -v redvox_data:/data \
+  -e SECRET_KEY="replace-with-a-random-secret" \
+  ghcr.io/jaym3141/redvox-python-sdk:latest
+```
+Open [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/).  
+*(If you prefer building locally instead of pulling: `docker build -t redvox-nextgen:local .` and run `redvox-nextgen:local`.)*
+
+To update to the newest published build later (or run automatically with Watchtower via [docker-compose.standalone.yml](docker-compose.standalone.yml)):
+```bash
+# Option 1: Standalone Compose (manual updates)
+docker compose -f docker-compose.standalone.yml pull && docker compose -f docker-compose.standalone.yml up -d
+
+# Option 2: Standalone Compose with Watchtower continual auto-updates every 6 hours
+docker compose -f docker-compose.standalone.yml --profile autoupdate up -d
+```
+
+### Option B: 5-Tier Production Docker Compose Stack (Lab / Multi-User Scale)
+Uses the exact same unified image paired with **Nginx + PostgreSQL 16 + Redis 7 + Celery 5**:
+
+#### Windows
 ```cmd
 docker-deploy.bat
 ```
 
-### Linux / macOS
+#### Linux / macOS
 ```bash
 chmod +x docker-deploy.sh
 ./docker-deploy.sh
 ```
 
-### Manual Docker Compose Commands
+#### Manual Docker Compose Commands
 ```bash
 cp .env.docker.example .env
 # Edit .env to set SECRET_KEY, POSTGRES_PASSWORD, and optional REDVOX_AUTH_TOKEN / SENTRY_DSN
-docker compose up --build -d
+docker compose pull && docker compose up -d   # Pull pre-built GHCR image
+# Or build locally: docker compose up --build -d
 docker compose ps
 docker compose logs -f
 docker compose down
 ```
+
+---
+
+## 3.1 Continuous Multi-Registry Image Publishing (GHCR & Docker Hub)
+
+The workflow [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml) automatically keeps public images up to date during ongoing development:
+
+- **Triggers**:
+  - Every push to `master` / `main` (publishes `:latest`, `:master`, `:sha-<commit>`)
+  - Every release tag `v*` (publishes exact tag + SemVer tags)
+  - Pull requests (builds & verifies container without pushing)
+  - Weekly Monday 03:00 UTC scheduled rebuild (absorbs upstream Debian/Python/Node security patches)
+  - Manual `workflow_dispatch` (with optional custom tag)
+- **Pre-Publish Verification Gate**: Runs the full 40-test Django suite **inside the built container** and performs a live standalone single-container HTTP 200 smoke test across `/`, `/nextgen/`, `/nextgen/spa/`, `/cloud/`, `/api/info/`, `/api/audio/catalog/`, `/api/audio/multidevice/overlaps/`, and `/swagger/` before pushing.
+- **Multi-Architecture**: Builds & publishes both `linux/amd64` and `linux/arm64` (Apple Silicon, ARM cloud servers, Raspberry Pi) with SBOM & build provenance attestations.
+- **Registries**:
+  1. **GitHub Container Registry (GHCR)**: `ghcr.io/jaym3141/redvox-python-sdk:latest` — enabled automatically via `GITHUB_TOKEN`.
+  2. **Docker Hub**: `<DOCKERHUB_USERNAME>/redvox-python-sdk:latest` — enabled automatically as soon as you add `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (Personal Access Token with Read & Write scope) under **GitHub Repo → Settings → Secrets and variables → Actions**. Also auto-syncs `README.md` to the Docker Hub description.
 
 ---
 

@@ -1,31 +1,44 @@
 # ==============================================================================
-# Multi-Stage Dockerfile for RedVox Next-Gen Web Application & Streaming Engine
-# Stage 1: Build Vue 3 + Vite Single Page Application
-# Stage 2: Production Python Runtime with FFmpeg, Audio Codecs, Gunicorn & Celery
+# Multi-Stage Dockerfile for RedVox Next-Gen Unified Web Application
+# Supports BOTH:
+#   1. Standalone Single-Container Deployment (SQLite + WhiteNoise + Local Cache)
+#   2. Multi-Container Docker Compose Stack (Nginx + PostgreSQL + Redis + Celery)
 # ==============================================================================
 
-# --- Stage 1: Frontend SPA Builder ---
+# --- Stage 1: Frontend Vue 3 + Vite SPA Builder ---
 FROM node:20-alpine AS frontend-builder
 WORKDIR /app/frontend
 
-# Install dependencies
 COPY redvox_gui/frontend/package*.json ./
 RUN npm ci || npm install
 
-# Build production assets directly to /dist
 COPY redvox_gui/frontend/ ./
 RUN npx vite build --outDir /dist --emptyOutDir
 
-# --- Stage 2: Production Python Runtime ---
+# --- Stage 2: Unified Production Python Runtime ---
 FROM python:3.11-slim AS production
+
+LABEL org.opencontainers.image.title="RedVox Python SDK & Next-Gen Django Web Application" \
+      org.opencontainers.image.description="Unified RedVox acoustic/infrasound web console with continuous chronological playback, RedVox Cloud sync (2015-2026+), bulk ZIP/WAV extraction, and dual/multi-device sensor array synchronization." \
+      org.opencontainers.image.url="https://github.com/JayM3141/redvox-python-sdk" \
+      org.opencontainers.image.source="https://github.com/JayM3141/redvox-python-sdk" \
+      org.opencontainers.image.licenses="Apache-2.0"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH="/app:/app/redvox_gui"
+    PYTHONPATH="/app:/app/redvox_gui" \
+    DEBUG=0 \
+    PORT=8000 \
+    ALLOWED_HOSTS="*" \
+    REDVOX_DATA_DIR="/data" \
+    SERVE_MEDIA=1 \
+    GUNICORN_WORKERS=3 \
+    GUNICORN_THREADS=2 \
+    GUNICORN_TIMEOUT=180
 
 WORKDIR /app
 
-# Install OS libraries required for audio DSP, codecs, and database connectors
+# Install OS libraries required for audio DSP, codecs, FFmpeg scientific video, and Postgres
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libsndfile1 \
@@ -35,41 +48,43 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install RedVox Python SDK
-COPY pyproject.toml README.md ./
+# Install RedVox SDK + Django Web Stack in a single unified dependency resolution pass
+COPY pyproject.toml README.md LICENSE ./
 COPY redvox ./redvox
 RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -e .
+    && pip install --no-cache-dir -e . \
+        "django>=5.1,<6.2" \
+        "gunicorn>=22.0" \
+        "celery>=5.4.0" \
+        "redis>=5.0.1" \
+        "psycopg2-binary>=2.9.9" \
+        "django-redis>=5.4.0" \
+        "whitenoise>=6.7.0" \
+        "djangorestframework>=3.15.0" \
+        "drf-yasg>=1.21.7" \
+        "matplotlib>=3.8,<3.10" \
+        "seaborn>=0.13.0" \
+        "openpyxl>=3.1.2" \
+        "scikit-learn>=1.4,<1.7"
 
-# Install production deployment, REST API, and data analytics dependencies
-RUN pip install --no-cache-dir \
-    gunicorn \
-    celery \
-    redis \
-    psycopg2-binary \
-    django-redis \
-    whitenoise \
-    djangorestframework \
-    drf-yasg \
-    matplotlib \
-    seaborn \
-    quantum_inferno \
-    redvox-pandas
-
-# Copy Django Web Application
+# Copy Django Web Application and compiled Vue 3 SPA assets
 COPY redvox_gui /app/redvox_gui
-
-# Copy compiled Vue 3 SPA distribution from Stage 1 into Django static directory
 COPY --from=frontend-builder /dist /app/redvox_gui/viewer/static/nextgen
 
-# Setup entrypoint script
+# Prepare persistent data mount and entrypoint
+RUN mkdir -p /data/media/audio_cache /data/media/uploads /data/media/samples /data/media/cloud /data/media/data_windows /data/sessions \
+    && chmod -R a+rwx /data
+
 COPY docker/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 
 WORKDIR /app/redvox_gui
 
-# Expose internal Gunicorn application port
+VOLUME ["/data"]
 EXPOSE 8000
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${PORT:-8000}/api/info/" >/dev/null || exit 1
+
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "3", "--threads", "2", "--timeout", "120", "redvox_gui.wsgi:application"]
+CMD ["web"]

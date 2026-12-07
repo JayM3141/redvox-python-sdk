@@ -511,7 +511,7 @@ def api_audio_bulk_extract(request):
         for k in ("track_ids", "stations", "year", "month", "day", "start", "end", "api", "source")
     )
 
-    if not has_filter:
+    if not has_filter and getattr(settings, "CELERY_ENABLED", False):
         try:
             from .tasks import bulk_cache_audio_task
 

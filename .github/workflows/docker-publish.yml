@@ -1,0 +1,218 @@
+name: Build, Test & Publish Unified Docker Image (GHCR + Docker Hub)
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - master
+      - main
+  schedule:
+    # Weekly Monday 03:00 UTC rebuild to continually refresh OS & Python security patches
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      custom_tag:
+        description: 'Optional extra image tag (e.g. rc1)'
+        required: false
+        default: ''
+
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GHCR_REGISTRY: ghcr.io
+  GHCR_IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # ============================================================================
+  # 1. Build Unified Image, Run Full 40-Test Django Suite Inside Container &
+  #    Perform Live Standalone Single-Container HTTP Smoke Test
+  # ============================================================================
+  verify-container:
+    name: Build, Test (40 Tests) & Live Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build single-arch image for verification
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          tags: redvox-standalone-test:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run full Django & Multi-Device Audio test suite inside container
+        run: |
+          docker run --rm \
+            -e SKIP_COLLECTSTATIC=1 \
+            -e SKIP_MIGRATE=1 \
+            -e DEBUG=1 \
+            redvox-standalone-test:ci \
+            sh -c "python manage.py check && python manage.py test viewer.tests viewer.tests_audio --verbosity=2"
+
+      - name: Boot standalone single container and verify live HTTP endpoints
+        run: |
+          set -e
+          mkdir -p /tmp/redvox_ci_data
+          docker run -d --name redvox_smoke \
+            -p 8000:8000 \
+            -v /tmp/redvox_ci_data:/data \
+            -e SECRET_KEY=ci-smoke-secret-key \
+            redvox-standalone-test:ci
+
+          echo "Waiting for container HEALTHCHECK to become healthy..."
+          for i in $(seq 1 40); do
+            STATUS=$(docker inspect --format='{{.State.Health.Status}}' redvox_smoke || echo "starting")
+            echo "Attempt $i: health=$STATUS"
+            if [ "$STATUS" = "healthy" ]; then
+              break
+            fi
+            sleep 2
+          done
+
+          docker logs redvox_smoke
+          [ "$(docker inspect --format='{{.State.Health.Status}}' redvox_smoke)" = "healthy" ]
+
+          echo "Verifying core UI & API endpoints..."
+          for path in "/" "/nextgen/" "/nextgen/spa/" "/cloud/" "/api/info/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/swagger/"; do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" "http://127.0.0.1:8000${path}")
+            echo "GET ${path} -> HTTP ${code}"
+            [ "$code" = "200" ]
+          done
+
+          curl -fsS http://127.0.0.1:8000/api/audio/catalog/ | grep -q "2026"
+          curl -fsS -X POST http://127.0.0.1:8000/api/audio/multidevice/demo_array/ \
+            -H "Content-Type: application/json" -d '{"year": 2026}' | grep -q "20260001"
+          curl -fsS "http://127.0.0.1:8000/api/audio/multidevice/overlaps/?year=2026" | grep -q "20260004"
+          curl -fsS -X POST http://127.0.0.1:8000/api/audio/multidevice/export_merged/ \
+            -H "Content-Type: application/json" \
+            -d '{"stations":["20260001","20260002","20260003","20260004"],"overlap_only":true,"mix_mode":"mono_mix"}' \
+            -o /tmp/merged_ci.wav
+          test -s /tmp/merged_ci.wav
+          echo "Standalone single-container smoke test PASSED!"
+
+      - name: Cleanup smoke container
+        if: always()
+        run: docker rm -f redvox_smoke || true
+
+  # ============================================================================
+  # 2. Continual Multi-Arch Publish to GHCR & Docker Hub
+  # ============================================================================
+  publish:
+    name: Publish Multi-Arch Image (GHCR + Docker Hub)
+    runs-on: ubuntu-latest
+    needs: [verify-container]
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Docker Hub credentials availability
+        id: dockerhub_check
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$DH_USER" ] && [ -n "$DH_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "repo=${DH_USER}/redvox-python-sdk" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "repo=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up QEMU (for linux/arm64 multi-arch builds)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.GHCR_REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub (when configured)
+        if: steps.dockerhub_check.outputs.enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract image tags & OCI metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ${{ env.GHCR_REGISTRY }}/${{ env.GHCR_IMAGE_NAME }}
+            ${{ steps.dockerhub_check.outputs.enabled == 'true' && steps.dockerhub_check.outputs.repo || '' }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=raw,value=${{ github.event.inputs.custom_tag }},enable=${{ github.event.inputs.custom_tag != '' }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
+
+      - name: Build and push multi-arch unified image (linux/amd64, linux/arm64)
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+
+      - name: Sync README.md to Docker Hub description
+        if: steps.dockerhub_check.outputs.enabled == 'true'
+        uses: peter-evans/dockerhub-description@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ steps.dockerhub_check.outputs.repo }}
+          readme-filepath: ./README.md
+
+      - name: Publish Job Summary
+        run: |
+          {
+            echo "## Unified RedVox Container Published"
+            echo ""
+            echo "- **Platforms**: \`linux/amd64\`, \`linux/arm64\`"
+            echo "- **Digest**: \`${{ steps.push.outputs.digest }}\`"
+            echo "- **GHCR Image**: \`ghcr.io/${{ github.repository }}:latest\`"
+            if [ "${{ steps.dockerhub_check.outputs.enabled }}" = "true" ]; then
+              echo "- **Docker Hub Image**: \`docker.io/${{ steps.dockerhub_check.outputs.repo }}:latest\`"
+            else
+              echo "- **Docker Hub**: Skipped (add \`DOCKERHUB_USERNAME\` and \`DOCKERHUB_TOKEN\` under Repository Settings → Secrets and variables → Actions to auto-publish to Docker Hub as well)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
