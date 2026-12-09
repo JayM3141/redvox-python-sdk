@@ -1,5 +1,6 @@
-from django.db import models
 import uuid
+from django.db import models
+
 
 class DashboardShareToken(models.Model):
     token = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
@@ -7,8 +8,450 @@ class DashboardShareToken(models.Model):
     expires_at = models.DateTimeField(db_index=True)
     # Storing state/parameters to recreate dashboard view
     state = models.JSONField(default=dict)
-    
+
     @property
     def is_valid(self):
         from django.utils import timezone
         return timezone.now() < self.expires_at
+
+
+class MonitoredStation(models.Model):
+    """
+    Configuration and live incremental-sync watermark for a RedVox Station ID
+    monitored by the passive backend ingestion service.
+    """
+
+    STATUS_UNKNOWN = "unknown"
+    STATUS_ONLINE = "online"
+    STATUS_OFFLINE = "offline"
+    STATUS_ERROR = "error"
+    STATUS_CHOICES = [
+        (STATUS_UNKNOWN, "Unknown"),
+        (STATUS_ONLINE, "Online"),
+        (STATUS_OFFLINE, "Offline"),
+        (STATUS_ERROR, "Error"),
+    ]
+
+    station_id = models.CharField(max_length=64, unique=True, db_index=True)
+    label = models.CharField(max_length=128, blank=True, default="")
+    is_active = models.BooleanField(default=True, db_index=True)
+
+    # RedVox Cloud connection parameters (falls back to env/session if blank)
+    cloud_host = models.CharField(max_length=255, default="redvox.io")
+    cloud_port = models.PositiveIntegerField(default=8080)
+    cloud_protocol = models.CharField(max_length=16, default="https")
+    cloud_username = models.CharField(max_length=255, blank=True, default="")
+    cloud_auth_token = models.TextField(blank=True, default="")
+    api_type = models.CharField(max_length=32, default="API_900_1000")
+
+    # Online status & incremental watermark (so only NEW data is pulled & processed)
+    online_status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_UNKNOWN, db_index=True)
+    recording_state = models.CharField(max_length=64, blank=True, default="")
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    last_seen_online_at = models.DateTimeField(null=True, blank=True)
+    last_synced_epoch_s = models.FloatField(null=True, blank=True, db_index=True)
+    initial_lookback_seconds = models.PositiveIntegerField(default=3600)
+    poll_interval_seconds = models.PositiveIntegerField(default=60)
+
+    # Device metadata observed from station status / packets
+    device_make = models.CharField(max_length=128, blank=True, default="")
+    device_model = models.CharField(max_length=128, blank=True, default="")
+    device_os = models.CharField(max_length=64, blank=True, default="")
+
+    # Automated pipeline toggles
+    auto_convert_wav = models.BooleanField(default=True)
+    auto_transcribe = models.BooleanField(default=True)
+    auto_diarize = models.BooleanField(default=True)
+    auto_sound_label = models.BooleanField(default=True)
+
+    # Telemetry / health counters
+    total_packets_processed = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["station_id"]
+
+    def __str__(self):
+        return f"RedVox Station {self.station_id} ({self.online_status})"
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "station_id": self.station_id,
+            "label": self.label or f"Station {self.station_id}",
+            "is_active": self.is_active,
+            "cloud_host": self.cloud_host,
+            "cloud_port": self.cloud_port,
+            "cloud_protocol": self.cloud_protocol,
+            "cloud_username": self.cloud_username,
+            "has_auth_token": bool(self.cloud_auth_token),
+            "api_type": self.api_type,
+            "online_status": self.online_status,
+            "recording_state": self.recording_state,
+            "last_checked_at": self.last_checked_at.isoformat() if self.last_checked_at else None,
+            "last_seen_online_at": self.last_seen_online_at.isoformat() if self.last_seen_online_at else None,
+            "last_synced_epoch_s": self.last_synced_epoch_s,
+            "initial_lookback_seconds": self.initial_lookback_seconds,
+            "poll_interval_seconds": self.poll_interval_seconds,
+            "device_make": self.device_make,
+            "device_model": self.device_model,
+            "device_os": self.device_os,
+            "auto_convert_wav": self.auto_convert_wav,
+            "auto_transcribe": self.auto_transcribe,
+            "auto_diarize": self.auto_diarize,
+            "auto_sound_label": self.auto_sound_label,
+            "total_packets_processed": self.total_packets_processed,
+            "last_error": self.last_error,
+        }
+
+
+class IngestRun(models.Model):
+    """Audit record for each passive or triggered ingestion cycle."""
+
+    TRIGGER_CHOICES = [
+        ("passive_daemon", "Passive Daemon"),
+        ("celery_beat", "Celery Beat"),
+        ("cli", "CLI Command"),
+        ("manual", "Manual API"),
+        ("local_watch", "Local Watch"),
+        ("demo", "Demo Pipeline"),
+    ]
+
+    trigger = models.CharField(max_length=32, choices=TRIGGER_CHOICES, default="passive_daemon", db_index=True)
+    status = models.CharField(max_length=32, default="running", db_index=True)
+    started_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    stations_checked = models.PositiveIntegerField(default=0)
+    stations_online = models.PositiveIntegerField(default=0)
+    packets_discovered = models.PositiveIntegerField(default=0)
+    packets_processed = models.PositiveIntegerField(default=0)
+    packets_skipped_duplicate = models.PositiveIntegerField(default=0)
+    packets_failed = models.PositiveIntegerField(default=0)
+    details = models.JSONField(default=dict)
+    error_message = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["-started_at"]
+
+    def to_dict(self):
+        duration_s = None
+        if self.completed_at and self.started_at:
+            duration_s = round((self.completed_at - self.started_at).total_seconds(), 3)
+        return {
+            "id": self.id,
+            "trigger": self.trigger,
+            "status": self.status,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "completed_at": self.completed_at.isoformat() if self.completed_at else None,
+            "duration_s": duration_s,
+            "stations_checked": self.stations_checked,
+            "stations_online": self.stations_online,
+            "packets_discovered": self.packets_discovered,
+            "packets_processed": self.packets_processed,
+            "packets_skipped_duplicate": self.packets_skipped_duplicate,
+            "packets_failed": self.packets_failed,
+            "details": self.details,
+            "error_message": self.error_message,
+        }
+
+
+class ProcessedPacket(models.Model):
+    """
+    Canonical correlated database record for every RedVox packet processed by the
+    passive ingestion suite. Links retained .rdvxm/.rdvxz, converted .wav, holistic
+    sensor data, transcript, speaker diarization, and RedVox sound event annotations
+    under a single aligned ``canonical_stem``.
+    """
+
+    monitored_station = models.ForeignKey(
+        MonitoredStation,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="packets",
+    )
+    ingest_run = models.ForeignKey(
+        IngestRun,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="packets",
+    )
+
+    # Exact correlation identifiers
+    canonical_stem = models.CharField(max_length=255, unique=True, db_index=True)
+    sha256_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    source = models.CharField(max_length=32, default="cloud_api", db_index=True)
+    source_data_key = models.CharField(max_length=512, blank=True, default="", db_index=True)
+    original_filename = models.CharField(max_length=255, blank=True, default="")
+
+    # Station & device identity
+    station_id = models.CharField(max_length=64, db_index=True)
+    station_uuid = models.CharField(max_length=128, blank=True, default="")
+    device_make = models.CharField(max_length=128, blank=True, default="")
+    device_model = models.CharField(max_length=128, blank=True, default="")
+    device_os = models.CharField(max_length=64, blank=True, default="")
+    app_version = models.CharField(max_length=64, blank=True, default="")
+    api_version = models.CharField(max_length=32, default="API 1000")
+
+    # Timing
+    packet_start_epoch_us = models.BigIntegerField(db_index=True)
+    packet_start_utc = models.DateTimeField(db_index=True)
+    packet_end_utc = models.DateTimeField(null=True, blank=True)
+    duration_s = models.FloatField(default=0.0)
+    year = models.PositiveIntegerField(db_index=True)
+    month = models.PositiveSmallIntegerField(db_index=True)
+    day = models.PositiveSmallIntegerField(db_index=True)
+
+    # Location (extracted from RedVox Location sensor when available)
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
+    altitude_m = models.FloatField(null=True, blank=True)
+    location_provider = models.CharField(max_length=64, blank=True, default="")
+
+    # Audio properties
+    has_audio = models.BooleanField(default=False)
+    sample_rate_hz = models.FloatField(default=0.0)
+    wav_sample_rate_hz = models.PositiveIntegerField(default=0)
+    num_audio_samples = models.PositiveIntegerField(default=0)
+    audio_rms_db = models.FloatField(null=True, blank=True)
+    audio_peak = models.FloatField(null=True, blank=True)
+    dominant_freq_hz = models.FloatField(null=True, blank=True)
+    audio_sensor_description = models.CharField(max_length=255, blank=True, default="")
+
+    # Aligned retained file paths (stored relative to MEDIA_ROOT for Docker/host portability)
+    rdvxm_relpath = models.CharField(max_length=512, blank=True, default="")
+    wav_relpath = models.CharField(max_length=512, blank=True, default="")
+    sensors_json_relpath = models.CharField(max_length=512, blank=True, default="")
+    transcript_json_relpath = models.CharField(max_length=512, blank=True, default="")
+    transcript_txt_relpath = models.CharField(max_length=512, blank=True, default="")
+
+    # Holistic metadata & rollups
+    sensor_count = models.PositiveSmallIntegerField(default=0)
+    hardware_metadata = models.JSONField(default=dict)
+    sensor_summary = models.JSONField(default=dict)
+    sound_events_summary = models.JSONField(default=dict)
+
+    processing_status = models.CharField(max_length=32, default="completed", db_index=True)
+    error_message = models.TextField(blank=True, default="")
+    processed_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-packet_start_utc"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["station_id", "packet_start_epoch_us"],
+                name="uniq_processed_packet_station_timestamp",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.canonical_stem} ({self.processing_status})"
+
+    @property
+    def device_label(self) -> str:
+        parts = [p for p in (self.device_make, self.device_model) if p and p != "n/a"]
+        return " ".join(parts) or "RedVox Device"
+
+    def to_summary_dict(self):
+        transcript_obj = getattr(self, "transcript", None)
+        return {
+            "id": self.id,
+            "canonical_stem": self.canonical_stem,
+            "sha256_hash": self.sha256_hash,
+            "source": self.source,
+            "station_id": self.station_id,
+            "station_uuid": self.station_uuid,
+            "device": self.device_label,
+            "device_make": self.device_make,
+            "device_model": self.device_model,
+            "api_version": self.api_version,
+            "packet_start_epoch_us": self.packet_start_epoch_us,
+            "packet_start_utc": self.packet_start_utc.isoformat() if self.packet_start_utc else None,
+            "packet_end_utc": self.packet_end_utc.isoformat() if self.packet_end_utc else None,
+            "recorded_date": self.packet_start_utc.strftime("%Y-%m-%d") if self.packet_start_utc else "",
+            "recorded_time_utc": self.packet_start_utc.strftime("%H:%M:%S UTC") if self.packet_start_utc else "",
+            "duration_s": round(self.duration_s, 3),
+            "year": self.year,
+            "month": self.month,
+            "day": self.day,
+            "latitude": self.latitude,
+            "longitude": self.longitude,
+            "altitude_m": self.altitude_m,
+            "has_audio": self.has_audio,
+            "sample_rate_hz": self.sample_rate_hz,
+            "wav_sample_rate_hz": self.wav_sample_rate_hz,
+            "audio_rms_db": self.audio_rms_db,
+            "audio_peak": self.audio_peak,
+            "dominant_freq_hz": self.dominant_freq_hz,
+            "sensor_count": self.sensor_count,
+            "sensors_present": sorted(list((self.sensor_summary or {}).keys())),
+            "top_sound_labels": (self.sound_events_summary or {}).get("top_labels", []),
+            "processing_status": self.processing_status,
+            "processed_at": self.processed_at.isoformat() if self.processed_at else None,
+            "files": {
+                "rdvxm": self.rdvxm_relpath,
+                "wav": self.wav_relpath,
+                "sensors_json": self.sensors_json_relpath,
+                "transcript_json": self.transcript_json_relpath,
+                "transcript_txt": self.transcript_txt_relpath,
+            },
+            "artifact_urls": {
+                "rdvxm": f"/api/passive/packets/{self.id}/artifact/rdvxm/" if self.rdvxm_relpath else None,
+                "wav": f"/api/passive/packets/{self.id}/artifact/wav/" if self.wav_relpath else None,
+                "sensors_json": f"/api/passive/packets/{self.id}/artifact/sensors_json/" if self.sensors_json_relpath else None,
+                "transcript_json": f"/api/passive/packets/{self.id}/artifact/transcript_json/" if self.transcript_json_relpath else None,
+                "transcript_txt": f"/api/passive/packets/{self.id}/artifact/transcript_txt/" if self.transcript_txt_relpath else None,
+            },
+            "transcript_preview": (transcript_obj.full_text[:220] if transcript_obj else ""),
+            "speaker_count": (transcript_obj.speaker_count if transcript_obj else 0),
+            "transcript_engine": (transcript_obj.engine if transcript_obj else ""),
+        }
+
+
+class SensorReadingRecord(models.Model):
+    """Normalized holistic sensor telemetry summary & event classification per sensor channel."""
+
+    packet = models.ForeignKey(ProcessedPacket, on_delete=models.CASCADE, related_name="sensor_records")
+    sensor_type = models.CharField(max_length=64, db_index=True)
+    sensor_description = models.CharField(max_length=255, blank=True, default="")
+    unit = models.CharField(max_length=64, blank=True, default="")
+    sample_rate_hz = models.FloatField(default=0.0)
+    sample_count = models.PositiveIntegerField(default=0)
+    first_timestamp_us = models.BigIntegerField(null=True, blank=True)
+    last_timestamp_us = models.BigIntegerField(null=True, blank=True)
+    stats_json = models.JSONField(default=dict)
+    events_json = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["sensor_type"]
+        indexes = [models.Index(fields=["packet", "sensor_type"])]
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "sensor_type": self.sensor_type,
+            "sensor_description": self.sensor_description,
+            "unit": self.unit,
+            "sample_rate_hz": round(self.sample_rate_hz, 3),
+            "sample_count": self.sample_count,
+            "first_timestamp_us": self.first_timestamp_us,
+            "last_timestamp_us": self.last_timestamp_us,
+            "stats": self.stats_json,
+            "events": self.events_json,
+        }
+
+
+class AudioTranscript(models.Model):
+    """
+    Correlated transcript database record storing full metadata (file, time, date,
+    location, audio stats, duration), speech transcript, speaker diarization segments,
+    and RedVox sound-event labeling.
+    """
+
+    packet = models.OneToOneField(ProcessedPacket, on_delete=models.CASCADE, related_name="transcript")
+    canonical_stem = models.CharField(max_length=255, db_index=True)
+    station_id = models.CharField(max_length=64, db_index=True)
+    device_label = models.CharField(max_length=255, blank=True, default="")
+    rdvxm_filename = models.CharField(max_length=255, blank=True, default="")
+    wav_filename = models.CharField(max_length=255, blank=True, default="")
+    transcript_filename = models.CharField(max_length=255, blank=True, default="")
+
+    recorded_utc = models.DateTimeField(db_index=True)
+    duration_s = models.FloatField(default=0.0)
+    sample_rate_hz = models.FloatField(default=0.0)
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
+    altitude_m = models.FloatField(null=True, blank=True)
+    audio_metadata_json = models.JSONField(default=dict)
+
+    engine = models.CharField(max_length=64, default="acoustic_vad")
+    diarization_engine = models.CharField(max_length=64, default="spectral_cluster")
+    language = models.CharField(max_length=32, default="en")
+    full_text = models.TextField(blank=True, default="")
+    word_count = models.PositiveIntegerField(default=0)
+    confidence = models.FloatField(default=0.0)
+
+    speaker_count = models.PositiveSmallIntegerField(default=0)
+    speakers_json = models.JSONField(default=list)
+    segments_json = models.JSONField(default=list)
+    sound_labels_json = models.JSONField(default=list)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-recorded_utc"]
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "packet_id": self.packet_id,
+            "canonical_stem": self.canonical_stem,
+            "station_id": self.station_id,
+            "device_label": self.device_label,
+            "rdvxm_filename": self.rdvxm_filename,
+            "wav_filename": self.wav_filename,
+            "transcript_filename": self.transcript_filename,
+            "recorded_utc": self.recorded_utc.isoformat() if self.recorded_utc else None,
+            "recorded_date": self.recorded_utc.strftime("%Y-%m-%d") if self.recorded_utc else "",
+            "recorded_time_utc": self.recorded_utc.strftime("%H:%M:%S UTC") if self.recorded_utc else "",
+            "duration_s": round(self.duration_s, 3),
+            "sample_rate_hz": self.sample_rate_hz,
+            "location": {
+                "latitude": self.latitude,
+                "longitude": self.longitude,
+                "altitude_m": self.altitude_m,
+            },
+            "audio_metadata": self.audio_metadata_json,
+            "engine": self.engine,
+            "diarization_engine": self.diarization_engine,
+            "language": self.language,
+            "full_text": self.full_text,
+            "word_count": self.word_count,
+            "confidence": round(self.confidence, 4),
+            "speaker_count": self.speaker_count,
+            "speakers": self.speakers_json,
+            "segments": self.segments_json,
+            "sound_labels": self.sound_labels_json,
+        }
+
+
+class SoundEventAnnotation(models.Model):
+    """
+    Indexed timestamped sound-event annotation row extracted from native RedVox
+    ML inference event streams, custom RedVox EventStreams, YAMNet, acoustic DSP,
+    and RedVox multi-sensor event classifiers.
+    """
+
+    packet = models.ForeignKey(ProcessedPacket, on_delete=models.CASCADE, related_name="sound_annotations")
+    station_id = models.CharField(max_length=64, db_index=True)
+    source = models.CharField(max_length=64, db_index=True)  # redvox_ml_inference | redvox_event_stream | yamnet | acoustic_dsp | sensor_event
+    model_name = models.CharField(max_length=128, blank=True, default="")
+    label = models.CharField(max_length=128, db_index=True)
+    confidence = models.FloatField(default=0.0)
+    start_s = models.FloatField(default=0.0)
+    end_s = models.FloatField(default=0.0)
+    timestamp_utc = models.DateTimeField(null=True, blank=True, db_index=True)
+    speaker = models.CharField(max_length=64, blank=True, default="")
+    metadata_json = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["start_s", "-confidence"]
+        indexes = [models.Index(fields=["station_id", "label"])]
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "station_id": self.station_id,
+            "source": self.source,
+            "model_name": self.model_name,
+            "label": self.label,
+            "confidence": round(self.confidence, 4),
+            "start_s": round(self.start_s, 3),
+            "end_s": round(self.end_s, 3),
+            "timestamp_utc": self.timestamp_utc.isoformat() if self.timestamp_utc else None,
+            "speaker": self.speaker,
+            "metadata": self.metadata_json,
+        }

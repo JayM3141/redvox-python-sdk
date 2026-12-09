@@ -8,11 +8,19 @@
 
 ## Overview
 
-This document summarizes the major feature milestones implemented across Phases 1–8 of the RedVox Django Web Application, culminating in **RedVox Cloud Server Audio Sync**, **All-Years Selection (2015–2026+)**, **Continuous Chronological Audio Playback & Bulk Download**, and **Dual / Multi-Device Sensor Array Synchronization with Simultaneous Multi-Stream Playback & Holistic Overlapping Merged Audio Export**.
+This document summarizes the major feature milestones implemented across Phases 1–9 of the RedVox Django Web Application, culminating in the **Passive Always-On Backend Service (Holistic Multi-Sensor DB, Aligned `.rdvxm`/`.wav` Retention, Automatic Transcription, Speaker Diarization & RedVox Sound Event Labeling)**, **RedVox Cloud Server Audio Sync**, **All-Years Selection (2015–2026+)**, **Continuous Chronological Audio Playback & Bulk Download**, and **Dual / Multi-Device Sensor Array Synchronization**.
 
 ---
 
 ## Completed Feature Milestones
+
+### 0. Passive Always-On Backend Ingestion, Holistic Sensor DB, Transcription & Diarization (Phase 9 — Latest)
+**Files**: `redvox_gui/viewer/models.py`, `redvox_gui/viewer/holistic_processor.py`, `redvox_gui/viewer/transcription_engine.py`, `redvox_gui/viewer/passive_ingest.py`, `redvox_gui/viewer/passive_worker.py`, `redvox_gui/viewer/views_passive.py`, `redvox_gui/viewer/tasks.py`, `redvox_gui/viewer/management/commands/run_passive_ingest.py`, `redvox_gui/viewer/templates/viewer/passive_ingest.html`
+- **Automatic Online-Only Incremental Polling**: Continuously checks monitored RedVox Station IDs via `request_station_statuses` + `request_session_models` (plus `MEDIA_ROOT/inbox/` watch folder), pulling ONLY unseen packets since `last_synced_epoch_s` and strictly skipping duplicates via `source_data_key`, SHA-256 hash, and `(station_id, packet_start_epoch_us)`.
+- **Correlated File Retention**: Pulls `.rdvxm`/`.rdvxz`, converts audio to 16-bit PCM `.wav`, and retains BOTH `.rdvxm` and `.wav` alongside `.sensors.json`, `.transcript.json`, and `.transcript.txt` with identical canonical filenames (`canonical_stem`) linked 1-to-1 to PostgreSQL/SQLite tables (`MonitoredStation`, `IngestRun`, `ProcessedPacket`, `SensorReadingRecord`, `AudioTranscript`, `SoundEventAnnotation`).
+- **Holistic Sensor Processing Suite**: Extracts all 20+ RedVox API 1000/M & API 900 sensors and `SensorEventClassifier` events automatically.
+- **Automatic Transcription + Speaker Diarization + RedVox Sound Event Labeling**: Pluggable ASR (`faster-whisper` → `openai-whisper` → built-in `acoustic_vad`), acoustic spectral-clustering speaker diarization (`SPEAKER_01`, `SPEAKER_02`, ...), and 4-tier RedVox sound labeling (native API 1000 ML `"inference"` EventStreams, custom `EventStream`s, cached `YAMNetClassifier`, windowed Acoustic DSP, and `SensorEventClassifier`), embedding complete file, UTC date/time, location, audio metrics, and duration metadata in every transcript.
+- **Web Console (`/passive-ingest/`), REST APIs (`/api/passive/*`), CLI (`run_passive_ingest`), Singleton Daemon & Celery Beat**: Full operational control with one-click 2-speaker 2026 Demo Pipeline and HTTP 206 WAV range streaming.
 
 ### 1. Dual & Multi-Device RedVox Sensor Array Integration (Phase 8 — Latest)
 **Files**: `redvox_gui/viewer/multidevice_engine.py`, `redvox_gui/viewer/views_audio.py`, `redvox_gui/viewer/templates/viewer/nextgen_player.html`, `redvox_gui/frontend/src/components/MultiDeviceStudio.vue`
@@ -66,9 +74,10 @@ This document summarizes the major feature milestones implemented across Phases 
 - [x] Multi-file continuous chronological audio playback & HTTP 206 range streaming
 - [x] Bulk extraction & downloadable ZIP/WAV archives + multi-file upload
 - [x] Dual & multi-device side-by-side timestamp alignment, simultaneous multi-stream playback with per-channel muting/solo/pan, and strictly overlapping holistic merged audio export
-- [x] Comprehensive automated test suite (40 tests passing in `viewer.tests` & `viewer.tests_audio`)
+- [x] Passive always-on backend service with online-only incremental polling, holistic multi-sensor DB, aligned `.rdvxm`/`.wav` retention, automatic transcription, speaker diarization & RedVox sound event labeling (`/passive-ingest/`, `/api/passive/*`)
+- [x] Comprehensive automated test suite (47 tests passing across `viewer.tests`, `viewer.tests_audio`, and `viewer.tests_passive`)
 
-### Future Backlog (Phase 9+)
+### Future Backlog (Phase 10+)
 - [ ] Real-time WebSocket live station streaming
 - [ ] 3D room acoustic TDOA localization heatmaps from 4+ corner arrays
 - [ ] Pre-trained YAMNet / ONNX Runtime automatic weight download & GPU toggle

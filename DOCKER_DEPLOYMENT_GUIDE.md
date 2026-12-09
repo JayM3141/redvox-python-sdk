@@ -59,8 +59,10 @@ The application is deployed as a 5-tier orchestrated container cluster:
    - Indexes API 900 (`.rdvxz`) and API 1000/M (`.rdvxm`) packets with a persistent SQLite WAL metadata index inside `media/audio_cache/`.
    - Automatically resamples low-rate infrasound packets (< 8,000 Hz) to 16,000 Hz 16-bit PCM WAV for seamless HTML5/Web Audio decoding while preserving original rate metadata.
 
-3. **Celery Worker (`redvox_celery`)**:
-   - Asynchronously pre-caches extracted WAV audio and runs background batch tasks.
+3. **Celery Worker (`redvox_celery`) & Celery Beat Scheduler (`redvox_celery_beat`)**:
+   - `redvox_celery` asynchronously runs audio pre-caching and passive packet ingestion pipelines.
+   - `redvox_celery_beat` periodically schedules `viewer.tasks.passive_ingest_poll_task` (every `REDVOX_PASSIVE_POLL_SECONDS`, default `60s`) to poll online RedVox stations and process only unseen packets into PostgreSQL and shared `media_data` storage.
+   - In **standalone single-container mode**, the embedded singleton `PassiveIngestDaemon` runs automatically in-process (`REDVOX_PASSIVE_INGEST_ENABLED=1`) with no Redis or Celery required!
 
 4. **Redis 7 (`redvox_redis`)**:
    - In-memory cache and Celery broker with AOF persistence (`redisdata`).
@@ -101,17 +103,21 @@ Run the entire application (Django 6.1, Vue 3 SPA, RedVox SDK, Continuous Audio 
 # Pull pre-built multi-arch image (linux/amd64 & linux/arm64) from GHCR
 docker pull ghcr.io/jaym3141/redvox-python-sdk:latest
 
-# Launch standalone unified container (persists DB, sessions, uploads, cloud sync & WAV cache in /data)
+# Launch standalone unified container (persists DB, sessions, uploads, cloud sync, WAV cache & passive_ingest artifacts in /data)
 docker run -d \
   --name redvox-nextgen \
   --restart unless-stopped \
   -p 8000:8000 \
   -v redvox_data:/data \
   -e SECRET_KEY="replace-with-a-random-secret" \
+  -e REDVOX_PASSIVE_INGEST_ENABLED=1 \
+  -e REDVOX_PASSIVE_POLL_SECONDS=60 \
+  -e REDVOX_MONITORED_STATIONS="" \
+  -e REDVOX_AUTH_TOKEN="" \
   ghcr.io/jaym3141/redvox-python-sdk:latest
 ```
-Open [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/).  
-*(If you prefer building locally instead of pulling: `docker build -t redvox-nextgen:local .` and run `redvox-nextgen:local`.)*
+Open [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/) (Audio & Multi-Device Sync Studio) or [http://localhost:8000/passive-ingest/](http://localhost:8000/passive-ingest/) (Passive Auto-Ingest, Holistic Sensor DB, Transcription & Diarization Console).  
+*(To bake offline neural Whisper ASR directly into a custom local image build: `docker build --build-arg INSTALL_ASR=1 -t redvox-nextgen:asr .`)*
 
 To update to the newest published build later (or run automatically with Watchtower via [docker-compose.standalone.yml](docker-compose.standalone.yml)):
 ```bash

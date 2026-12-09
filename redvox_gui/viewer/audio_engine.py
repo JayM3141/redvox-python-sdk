@@ -295,9 +295,15 @@ class AudioPacketMetadata:
 
 
 def _source_for_path(file_path: Path) -> str:
+    resolved = file_path.resolve()
     try:
-        file_path.resolve().relative_to((media_root() / "cloud").resolve())
+        resolved.relative_to((media_root() / "cloud").resolve())
         return "cloud"
+    except (ValueError, OSError):
+        pass
+    try:
+        resolved.relative_to((media_root() / "passive_ingest").resolve())
+        return "passive"
     except (ValueError, OSError):
         return "local"
 
@@ -481,7 +487,7 @@ class RedVoxAudioCatalog:
         if self._explicit_search_paths is not None:
             return list(self._explicit_search_paths)
         root = media_root()
-        paths = [root / "samples", root / "uploads", root / "data_windows", root / "cloud", root]
+        paths = [root / "samples", root / "uploads", root / "data_windows", root / "cloud", root / "passive_ingest", root]
         extra = os.getenv("REDVOX_EXTRA_DATA_DIRS", "")
         paths.extend(Path(p) for p in extra.split(os.pathsep) if p.strip())
         return paths
@@ -494,6 +500,7 @@ class RedVoxAudioCatalog:
     def _iter_packet_files(self) -> Iterable[Path]:
         visited = set()
         cache_dir = audio_cache_dir().resolve()
+        inbox_dir = (media_root() / "inbox").resolve()
         for search_dir in self.search_paths:
             if not search_dir.exists():
                 continue
@@ -503,7 +510,7 @@ class RedVoxAudioCatalog:
                         real = p.resolve()
                     except OSError:
                         continue
-                    if real in visited or cache_dir in real.parents:
+                    if real in visited or cache_dir in real.parents or inbox_dir in real.parents:
                         continue
                     visited.add(real)
                     yield real

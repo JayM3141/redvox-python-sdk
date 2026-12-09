@@ -66,3 +66,57 @@ def bulk_cache_audio_task():
             count += 1
     return f"Successfully pre-cached {count} audio files."
 
+
+@shared_task(name="viewer.tasks.passive_ingest_poll_task")
+def passive_ingest_poll_task(force: bool = False, station_ids=None):
+    """
+    Periodic Celery Beat / Worker task that polls all active monitored RedVox stations
+    when online, processes ONLY unseen packets through the holistic sensor + WAV +
+    transcription + speaker diarization + RedVox sound labeling pipeline, and stores
+    correlated results in the database.
+    """
+    from .passive_ingest import poll_all_active_stations
+
+    run = poll_all_active_stations(
+        trigger="celery_beat",
+        force=bool(force),
+        station_ids=station_ids,
+    )
+    return {
+        "run_id": run.id,
+        "status": run.status,
+        "stations_checked": run.stations_checked,
+        "stations_online": run.stations_online,
+        "packets_discovered": run.packets_discovered,
+        "packets_processed": run.packets_processed,
+        "packets_skipped_duplicate": run.packets_skipped_duplicate,
+        "packets_failed": run.packets_failed,
+    }
+
+
+@shared_task(name="viewer.tasks.process_single_packet_task")
+def process_single_packet_task(file_path: str, station_id: str = None, source: str = "manual_upload"):
+    """
+    Process a single RedVox (.rdvxm / .rdvxz) file asynchronously through the full
+    holistic sensor extraction, WAV conversion, transcription, diarization, and
+    RedVox sound labeling pipeline.
+    """
+    from .models import MonitoredStation
+    from .passive_ingest import process_redvox_packet_file
+
+    if not os.path.exists(file_path):
+        return {"error": f"File not found: {file_path}"}
+
+    station_obj = MonitoredStation.objects.filter(station_id=station_id).first() if station_id else None
+    pkt, was_skipped = process_redvox_packet_file(
+        Path(file_path),
+        monitored_station=station_obj,
+        source=source,
+    )
+    return {
+        "packet_id": pkt.id,
+        "canonical_stem": pkt.canonical_stem,
+        "station_id": pkt.station_id,
+        "was_skipped_duplicate": was_skipped,
+    }
+

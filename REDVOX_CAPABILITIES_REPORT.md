@@ -32,7 +32,8 @@ The RedVox Web Application is a full-stack scientific platform built on **Django
 | 1 | `/` | `views.dashboard` | `viewer/dashboard.html` | Main SDK Dashboard & Next-Gen Audio/Array Quick Launch |
 | 2 | `/nextgen/` | `views_audio.nextgen_player_view` | `viewer/nextgen_player.html` | **Next-Gen Continuous Audio Playback, Cloud Sync, Bulk Download & Multi-Device Array Sync Studio** |
 | 3 | `/nextgen/spa/` | `views_audio.nextgen_spa_view` | `viewer/static/nextgen/index.html` | Standalone compiled **Vue 3 + Vite 5 SPA** |
-| 4 | `/aggregate-player/` | `views_audio.nextgen_player_view` | `viewer/nextgen_player.html` | Alias to Next-Gen Continuous & Multi-Device Audio Suite |
+| 4 | `/passive-ingest/` | `views_passive.passive_ingest_view` | `viewer/passive_ingest.html` | **Passive Backend Auto-Ingest, Holistic Sensor DB, Transcription, Speaker Diarization & RedVox Sound Labeling Console** |
+| 5 | `/aggregate-player/` | `views_audio.nextgen_player_view` | `viewer/nextgen_player.html` | Alias to Next-Gen Continuous & Multi-Device Audio Suite |
 | 5 | `/map/` | `views.map_dashboard` | `viewer/map.html` | Interactive Folium/Leaflet GIS Map & Spatial Filters |
 | 6 | `/inspect/` | `views.inspect` | `viewer/inspect.html` | Upload & inspect `.rdvxz`, `.rdvxm`, `.json` packet metadata & sensors |
 | 7 | `/data_window/` | `views.data_window` | `viewer/data_window.html` | Build, cache, and inspect time-bounded multi-station `DataWindow` objects |
@@ -47,7 +48,15 @@ The RedVox Web Application is a full-stack scientific platform built on **Django
 
 ---
 
-## Implemented Capabilities (Phases 1–8)
+## Implemented Capabilities (Phases 1–9)
+
+### Passive Always-On Backend Service: Holistic Sensors, Transcription, Diarization & RedVox Sound Labeling (Phase 9) — ✅ Complete
+- ✅ **6 Relational DB Models (`viewer/models.py`, migration `0003_passive_ingest_models`)**: `MonitoredStation`, `IngestRun`, `ProcessedPacket`, `SensorReadingRecord`, `AudioTranscript`, and `SoundEventAnnotation`.
+- ✅ **Automatic Online-Only Incremental Polling (`passive_ingest.py`, `passive_worker.py`, `tasks.py`, `run_passive_ingest`)**: Checks station online state via `request_station_statuses` + `request_session_models`, watches `MEDIA_ROOT/inbox/`, advances `last_synced_epoch_s` watermark, and strictly deduplicates by `source_data_key`, SHA-256, and `(station_id, packet_start_epoch_us)`.
+- ✅ **Aligned File Retention & 1-to-1 Correlation (`holistic_processor.py`)**: Retains BOTH `.rdvxm`/`.rdvxz` and converted 16-bit PCM `.wav` alongside `.sensors.json`, `.transcript.json`, and `.transcript.txt` using identical canonical filenames (`canonical_stem`) directly correlated to DB records.
+- ✅ **Holistic Multi-Sensor Suite & RedVox Sound Labeling**: Extracts all 20+ API 1000/M & API 900 channels + `SensorEventClassifier` events, plus 4-tier RedVox sound event annotations (native API 1000 ML `"inference"` EventStreams via `redvox.api1000.wrapped_redvox_packet.ml.extract_ml_from_packet`, non-ML `EventStream`s, cached `YAMNetClassifier`, Acoustic DSP, and `SensorEventClassifier`).
+- ✅ **Automatic Transcription & Speaker Diarization (`transcription_engine.py`)**: Pluggable ASR (`faster-whisper` → `openai-whisper` → pure-NumPy/SciPy `acoustic_vad`), acoustic spectral-clustering speaker diarization (`SPEAKER_01`, `SPEAKER_02`, ...), and full metadata headers (file names, UTC date/time, GPS location, audio metrics, duration, speakers, sound labels).
+- ✅ **Operational Console (`/passive-ingest/`) & 9 REST APIs (`/api/passive/*`)**: Live daemon control, monitored station CRUD, correlated packet/transcript/sound-label search, HTTP 206 WAV range playback, aligned artifact downloads, and audit logs.
 
 ### Next-Gen Continuous Chronological Audio & RedVox Server Sync (Phase 7) — ✅ Complete
 - ✅ **Persistent SQLite WAL Metadata Index (`audio_engine.py`)**: Fast incremental indexing of `.rdvxm` and `.rdvxz` audio packets across `samples/`, `uploads/`, `data_windows/`, `cloud/`, and custom `REDVOX_EXTRA_DATA_DIRS`.
@@ -73,7 +82,7 @@ The RedVox Web Application is a full-stack scientific platform built on **Django
 - ✅ **3D Spatial Visualization & Scientific Video**: 5 dark-theme 3D sensor trajectory/fusion plots (`visualization_3d.py`) and FFmpeg synchronized multi-track video (`video_generator.py`).
 - ✅ **Machine Learning & Sensor Event Classification**: 93 sensor event classifications across 6 sensor modalities (`SensorEventClassifier`), YAMNet / Late-Fusion CNN / Activity Graph CNN / AdaBoost framework, async `/api/ml/analyze_audio/`.
 - ✅ **Scientific & Enterprise Exports**: HDF5 (`/api/export/hdf5/`), NetCDF4 (`/api/export/netcdf/`), ReportLab PDF (`/api/report/export/pdf/`), CSV, Excel, Parquet, JSON, HTML, AWS S3 & GCP Cloud Storage offload (`/api/export/cloud/`).
-- ✅ **Production Stack & Reliability**: PostgreSQL 16 + SQLite fallback, Redis 7 + LocMem fallback, Celery 5 workers, Nginx 1.25 byte-range streaming proxy, 5-container Docker Compose deployment, Swagger/ReDoc OpenAPI, Dashboard share links, Session auth, ARIA accessibility, opt-in Sentry monitoring, and 40 automated Django tests.
+- ✅ **Production Stack & Reliability**: PostgreSQL 16 + SQLite fallback, Redis 7 + LocMem fallback, Celery 5 workers + Celery Beat scheduler, Nginx 1.25 byte-range streaming proxy, standalone unified container + 6-service Docker Compose deployment, Swagger/ReDoc OpenAPI, Dashboard share links, Session auth, ARIA accessibility, opt-in Sentry monitoring, and **47 automated Django tests**.
 
 ---
 

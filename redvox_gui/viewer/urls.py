@@ -5,6 +5,7 @@ from drf_yasg import openapi
 from . import views
 from . import auth_views
 from . import views_audio
+from . import views_passive
 
 schema_view = get_schema_view(
    openapi.Info(
@@ -44,6 +45,16 @@ urlpatterns = [
     path('api/audio/multidevice/channel_stream/', views_audio.api_multidevice_channel_stream, name='api_multidevice_channel_stream'),
     path('api/audio/multidevice/export_merged/', views_audio.api_multidevice_export_merged, name='api_multidevice_export_merged'),
     path('api/audio/multidevice/demo_array/', views_audio.api_multidevice_demo_array, name='api_multidevice_demo_array'),
+    path('passive-ingest/', views_passive.passive_ingest_view, name='passive_ingest'),
+    path('api/passive/status/', views_passive.api_passive_status, name='api_passive_status'),
+    path('api/passive/control/', views_passive.api_passive_control, name='api_passive_control'),
+    path('api/passive/stations/', views_passive.api_passive_stations, name='api_passive_stations'),
+    path('api/passive/stations/<str:station_id>/', views_passive.api_passive_station_detail, name='api_passive_station_detail'),
+    path('api/passive/ingest_local/', views_passive.api_passive_ingest_local, name='api_passive_ingest_local'),
+    path('api/passive/packets/', views_passive.api_passive_packets, name='api_passive_packets'),
+    path('api/passive/packets/<int:packet_id>/', views_passive.api_passive_packet_detail, name='api_passive_packet_detail'),
+    path('api/passive/packets/<int:packet_id>/artifact/<str:kind>/', views_passive.api_passive_packet_artifact, name='api_passive_packet_artifact'),
+    path('api/passive/runs/', views_passive.api_passive_runs, name='api_passive_runs'),
     path('samples/', views.samples, name='samples'),
     path('samples/download/<str:filename>/', views.download_sample, name='download_sample'),
     path('api/info/', views.api_info, name='api_info'),

@@ -19,10 +19,12 @@ RUN npx vite build --outDir /dist --emptyOutDir
 FROM python:3.11-slim AS production
 
 LABEL org.opencontainers.image.title="RedVox Python SDK & Next-Gen Django Web Application" \
-      org.opencontainers.image.description="Unified RedVox acoustic/infrasound web console with continuous chronological playback, RedVox Cloud sync (2015-2026+), bulk ZIP/WAV extraction, and dual/multi-device sensor array synchronization." \
+      org.opencontainers.image.description="Unified RedVox acoustic/infrasound web console with passive always-on station ingestion, holistic sensor DB, correlated .rdvxm/.wav retention, transcription + speaker diarization + RedVox sound labeling, continuous chronological playback, RedVox Cloud sync (2015-2026+), and multi-device sensor array sync." \
       org.opencontainers.image.url="https://github.com/JayM3141/redvox-python-sdk" \
       org.opencontainers.image.source="https://github.com/JayM3141/redvox-python-sdk" \
       org.opencontainers.image.licenses="Apache-2.0"
+
+ARG INSTALL_ASR=0
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -32,8 +34,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     ALLOWED_HOSTS="*" \
     REDVOX_DATA_DIR="/data" \
     SERVE_MEDIA=1 \
-    GUNICORN_WORKERS=3 \
-    GUNICORN_THREADS=2 \
+    REDVOX_PASSIVE_INGEST_ENABLED=1 \
+    REDVOX_PASSIVE_POLL_SECONDS=60 \
+    GUNICORN_WORKERS=1 \
+    GUNICORN_THREADS=6 \
     GUNICORN_TIMEOUT=180
 
 WORKDIR /app
@@ -65,14 +69,15 @@ RUN pip install --no-cache-dir --upgrade pip \
         "matplotlib>=3.8,<3.10" \
         "seaborn>=0.13.0" \
         "openpyxl>=3.1.2" \
-        "scikit-learn>=1.4,<1.7"
+        "scikit-learn>=1.4,<1.7" \
+    && if [ "$INSTALL_ASR" = "1" ]; then pip install --no-cache-dir "faster-whisper>=1.0.0"; fi
 
 # Copy Django Web Application and compiled Vue 3 SPA assets
 COPY redvox_gui /app/redvox_gui
 COPY --from=frontend-builder /dist /app/redvox_gui/viewer/static/nextgen
 
 # Prepare persistent data mount and entrypoint
-RUN mkdir -p /data/media/audio_cache /data/media/uploads /data/media/samples /data/media/cloud /data/media/data_windows /data/sessions \
+RUN mkdir -p /data/media/audio_cache /data/media/uploads /data/media/samples /data/media/cloud /data/media/data_windows /data/media/passive_ingest /data/media/inbox /data/sessions \
     && chmod -R a+rwx /data
 
 COPY docker/entrypoint.sh /entrypoint.sh

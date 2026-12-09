@@ -1,3 +1,24 @@
 from django.contrib import admin
+from .models import (
+    DashboardShareToken,
+    MonitoredStation,
+    IngestRun,
+    ProcessedPacket,
+    SensorReadingRecord,
+    AudioTranscript,
+    SoundEventAnnotation,
+)
 
-# Register your models here.
+for _model in (
+    DashboardShareToken,
+    MonitoredStation,
+    IngestRun,
+    ProcessedPacket,
+    SensorReadingRecord,
+    AudioTranscript,
+    SoundEventAnnotation,
+):
+    try:
+        admin.site.register(_model)
+    except Exception:
+        pass

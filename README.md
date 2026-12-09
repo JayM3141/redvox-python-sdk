@@ -33,7 +33,14 @@ Designed for profiling the same acoustic environment across multiple concurrent 
   - Optional RMS-matched mic balancing, cross-correlation delay-and-sum alignment, and ZIP bundle with `holistic_sound_profile.json`.
 - **One-Click 4-Corner 2026 Room Array Demo**: Instantly generate and test a realistic 4-device overlapping 2026 room sensor array right in the browser.
 
-### 3. Complete RedVox Scientific Web Workbench
+### 3. Passive Always-On Backend Service: Holistic Sensors, Aligned Retention, Transcription & Diarization (`/passive-ingest/`)
+- **Automatic Online-Only Station Polling**: Passively monitors configured RedVox Station IDs (`MonitoredStation` DB table or `REDVOX_MONITORED_STATIONS` env var) via the RedVox Cloud API (`request_station_statuses` + `request_session_models`) and local `MEDIA_ROOT/inbox/` watch folder — automatically processing **only new/unseen packets** via incremental watermarks + SHA-256 / `(station_id, timestamp)` deduplication.
+- **Aligned File Retention & 1-to-1 Correlation**: Pulls `.rdvxm`/`.rdvxz` via API, converts audio to 16-bit PCM `.wav`, and **retains BOTH `.rdvxm` and `.wav`** alongside `.sensors.json`, `.transcript.json`, and `.transcript.txt` with identical canonical filenames (`{YYYY-MM-DD}_{HHMMSS}_{ms}__st-{station_id}__dev-{device}__ts-{epoch_us}.*`) correlated directly to relational DB records.
+- **Holistic Sensor Processing Suite**: Extracts all 20+ RedVox sensor channels (audio, pressure, accelerometer, gyroscope, magnetometer, light, location, temperature, humidity, gravity, linear accel, orientation, proximity, rotation vector, velocity) plus `SensorEventClassifier` event annotations into PostgreSQL / SQLite.
+- **Automatic Transcription, Speaker Diarization & RedVox Sound Labeling**: Transcribes every packet (pluggable `faster-whisper` → `openai-whisper` → built-in pure-NumPy/SciPy `acoustic_vad`), clusters speakers (`SPEAKER_01`, `SPEAKER_02`, ...), attaches existing RedVox sound event annotations (native API 1000 ML `"inference"` EventStreams, custom `EventStream`s, `YAMNetClassifier`, Acoustic DSP, and `SensorEventClassifier`), and embeds complete file, date, UTC time, GPS location, audio metrics, and duration metadata in every transcript.
+- **Flexible Always-On Execution**: Runs automatically inside the standalone single container (`PassiveIngestDaemon`), via Celery Beat (`celery-beat`) in Docker Compose, or via CLI (`python manage.py run_passive_ingest`).
+
+### 4. Complete RedVox Scientific Web Workbench
 - **File Inspector, Converter, Validator & CLI Runner** (`/inspect/`, `/converter/`, `/validator/`, `/cli/`)
 - **DataWindow Builder & Signal Analysis** (`/data_window/`, `/analysis/`)
 - **Interactive GIS Map & KML/GeoJSON Spatial Filtering** (`/map/`, `/api/gis/filter/`)
@@ -55,7 +62,7 @@ docker run -d \
   -e SECRET_KEY="change-me-to-a-secure-random-key" \
   ghcr.io/jaym3141/redvox-python-sdk:latest
 ```
-Open [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/). Multi-architecture images (`linux/amd64` & `linux/arm64`) are automatically built, verified (40 container tests + HTTP smoke test), and published to **GHCR** (and **Docker Hub** when secrets are configured) on every commit, tag, and weekly security rebuild via [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml).
+Open [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/) (or [http://localhost:8000/passive-ingest/](http://localhost:8000/passive-ingest/) for the Passive Auto-Ingest & Transcription Console). Multi-architecture images (`linux/amd64` & `linux/arm64`) are automatically built, verified (**47 container tests + live HTTP & Passive Pipeline smoke test**), and published to **GHCR** (and **Docker Hub** when secrets are configured) on every commit, tag, and weekly security rebuild via [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml).
 
 ### Option B: Production 5-Tier Docker Compose Stack (Nginx + Gunicorn/Django + Celery + Redis + PostgreSQL)
 ```bash
@@ -89,7 +96,7 @@ On Windows, you can also run `launch_redvox_gui.bat` directly.
 
 ## Testing & Verification
 ```bash
-python redvox_gui/manage.py test viewer.tests viewer.tests_audio --verbosity=2
+python redvox_gui/manage.py test viewer --verbosity=2
 ```
 
 ---

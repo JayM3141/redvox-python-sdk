@@ -131,6 +131,7 @@ flowchart TD
 | `/` | `dashboard` | Main Django SDK Dashboard & Next-Gen Quick Launch |
 | `/nextgen/` | `nextgen_player_view` | Next-Gen Continuous Audio & Multi-Device Array Sync Studio |
 | `/nextgen/spa/` | `nextgen_spa_view` | Standalone compiled Vue 3 + Vite 5 SPA |
+| `/passive-ingest/` | `passive_ingest_view` | **Passive Backend Auto-Ingest, Holistic Sensor DB, Transcription, Diarization & Sound Labeling Console** |
 | `/aggregate-player/` | `nextgen_player_view` | Alias to Next-Gen Audio & Multi-Device Suite |
 | `/map/` | `map_dashboard` | Interactive GIS & Station Map |
 | `/inspect/` | `inspect` | RedVox Packet File Inspector |
@@ -162,6 +163,26 @@ flowchart TD
 | `/api/audio/multidevice/export_merged/` | GET/POST | Strictly overlapping holistic merged WAV (`mono_mix`, `stereo_mix`, `multichannel`) or ZIP bundle |
 | `/api/audio/multidevice/demo_array/` | POST | Generates 4-corner 2026 Room Sensor Array demo packets |
 
+### Phase 9: Passive Backend Auto-Ingest, Holistic Sensor DB, Transcription, Diarization & RedVox Sound Labeling APIs — ✅ Complete
+Built across `models.py` (`0003_passive_ingest_models`), `holistic_processor.py`, `transcription_engine.py`, `passive_ingest.py`, `passive_worker.py`, `views_passive.py`, `tasks.py`, `management/commands/run_passive_ingest.py`, and `templates/viewer/passive_ingest.html`:
+- **Automatic Online-Only Incremental Polling**: Polls configured `MonitoredStation` IDs via RedVox Cloud `request_station_statuses` + `request_session_models` (and watches `MEDIA_ROOT/inbox/`), pulling ONLY unseen packets since each station's `last_synced_epoch_s` watermark and skipping duplicates by `source_data_key`, SHA-256 hash, and `(station_id, packet_start_epoch_us)`.
+- **Aligned File Retention & 1-to-1 Correlation**: Retains BOTH the original `.rdvxm`/`.rdvxz` AND converted 16-bit PCM `.wav` alongside `.sensors.json`, `.transcript.json`, and `.transcript.txt` under `MEDIA_ROOT/passive_ingest/<station_id>/<YYYY>/<MM>/<DD>/` sharing the identical canonical stem `{YYYY-MM-DD}_{HHMMSS}_{ms}__st-{station_id}__dev-{device}__ts-{epoch_us}`.
+- **Holistic Sensor Processing Suite**: Extracts all 20+ RedVox API 1000/M & API 900 channels into `SensorReadingRecord` rows with per-channel statistics and `SensorEventClassifier` multimodal events.
+- **Automatic Transcription, Speaker Diarization & RedVox Sound Labeling**: Pluggable ASR cascade (`faster-whisper` → `openai-whisper` → pure-NumPy/SciPy `acoustic_vad`), acoustic spectral-clustering speaker diarization (`SPEAKER_01`, `SPEAKER_02`, ...), and 4-tier RedVox sound labeling (native API 1000 ML `"inference"` EventStreams via `redvox.api1000.wrapped_redvox_packet.ml.extract_ml_from_packet`, non-ML `EventStream`s, cached `YAMNetClassifier`, windowed Acoustic DSP, and `SensorEventClassifier`). Transcripts include complete file correlation, UTC date/time, GPS location, audio metrics, duration, speakers, and sound labels.
+- **Always-On Execution**: Runs automatically via the embedded singleton `PassiveIngestDaemon` in standalone single-container deployments (`REDVOX_PASSIVE_INGEST_ENABLED=1`), via Celery Beat (`celery-beat` + `viewer.tasks.passive_ingest_poll_task`) in multi-container Docker Compose, or via CLI `python manage.py run_passive_ingest [--once]`.
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/passive/status/` | GET | Live daemon & Celery Beat status, DB totals, filter facets, recent `IngestRun`s |
+| `/api/passive/control/` | POST | Control daemon (`start`, `stop`, `set_interval`) or trigger immediate `poll_now` |
+| `/api/passive/stations/` | GET/POST | List or register/update monitored RedVox Station IDs & per-station toggles |
+| `/api/passive/stations/<station_id>/` | GET/PATCH/DELETE | Inspect, pause/resume, reset watermark, or remove a monitored station |
+| `/api/passive/ingest_local/` | POST | Process uploaded `.rdvxm`/`.rdvxz` files OR run 2-speaker 2026 demo (`demo=true`) |
+| `/api/passive/packets/` | GET | Query correlated packets by station, year (`2015–2026+`), sound label, speaker, or full-text |
+| `/api/passive/packets/<id>/` | GET | Full correlated packet detail (holistic sensors, diarized transcript, sound labels & text preview) |
+| `/api/passive/packets/<id>/artifact/<kind>/` | GET | Stream/download aligned `rdvxm`, `wav` (HTTP 206 Range), `sensors_json`, `transcript_json`, `transcript_txt` |
+| `/api/passive/runs/` | GET | Paginated audit log of passive ingestion poll runs |
+
 ---
 
 ## 5. Verification, Testing & Open-Access Governance
@@ -169,12 +190,13 @@ flowchart TD
 ### Automated Test Matrix
 Run the full suite via:
 ```bash
-python redvox_gui/manage.py test viewer.tests viewer.tests_audio --verbosity=2
+python redvox_gui/manage.py test viewer --verbosity=2
 ```
-Covers:
+Covers (**47 automated tests**):
 - Core Django views, DataWindow caching, CLI converter/validator integration (`viewer.tests`).
 - GIS polygon filters, HDF5/NetCDF containers, ML async endpoint, Cloud S3/GCS uploader, Dashboard sharing tokens (`viewer.tests`).
 - Catalog SQLite indexing, `2015–2026+` year selection, single & continuous HTTP 206 streaming, bulk ZIP/WAV download, multi-file upload, mocked RedVox Cloud Server session query & download sync, dual-phone & 4-corner room overlap detection, cross-correlation delay estimation, side-by-side telemetry, per-channel muting, and strictly overlapping mono/stereo/4-channel merged holistic export (`viewer.tests_audio`).
+- Passive always-on backend service (`viewer.tests_passive`): holistic API 1000/M & API 900 sensor extraction, 1-to-1 aligned `.rdvxm`/`.wav`/`.sensors.json`/`.transcript.json`/`.transcript.txt` retention, native RedVox ML `"inference"` EventStream + custom EventStream sound labeling, 2-speaker acoustic diarization clustering across 3 turns, strict SHA-256 & watermark deduplication, online vs offline Cloud polling, local inbox watch pickup, CLI command `run_passive_ingest`, Celery Beat task, singleton daemon lifecycle, and all `/api/passive/*` APIs including HTTP 206 WAV range streaming.
 
 ### Open-Access & Security Standards
 - Published publicly under the **Apache License 2.0** at `https://github.com/JayM3141/redvox-python-sdk`.
@@ -183,7 +205,7 @@ Covers:
 
 ---
 
-## 6. Future Enhancement Backlog (Phase 9+)
+## 6. Future Enhancement Backlog (Phase 10+)
 - [ ] WebSocket live streaming ingestion for real-time RedVox station feeds.
 - [ ] 3D room acoustic localization / TDOA heatmap estimation using 4+ calibrated corner microphones.
 - [ ] Pre-trained YAMNet / ONNX Runtime model weights auto-download & GPU acceleration toggle.

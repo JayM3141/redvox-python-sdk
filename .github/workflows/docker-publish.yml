@@ -31,11 +31,11 @@ env:
 
 jobs:
   # ============================================================================
-  # 1. Build Unified Image, Run Full 40-Test Django Suite Inside Container &
-  #    Perform Live Standalone Single-Container HTTP Smoke Test
+  # 1. Build Unified Image, Run Full 47-Test Django Suite Inside Container &
+  #    Perform Live Standalone Single-Container HTTP + Passive Ingest Smoke Test
   # ============================================================================
   verify-container:
-    name: Build, Test (40 Tests) & Live Smoke Test
+    name: Build, Test (47 Tests) & Live Smoke Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -54,14 +54,15 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Run full Django & Multi-Device Audio test suite inside container
+      - name: Run full Django, Multi-Device Audio & Passive Backend test suite inside container
         run: |
           docker run --rm \
             -e SKIP_COLLECTSTATIC=1 \
             -e SKIP_MIGRATE=1 \
             -e DEBUG=1 \
+            -e REDVOX_PASSIVE_INGEST_ENABLED=0 \
             redvox-standalone-test:ci \
-            sh -c "python manage.py check && python manage.py test viewer.tests viewer.tests_audio --verbosity=2"
+            sh -c "python manage.py check && python manage.py test viewer --verbosity=2"
 
       - name: Boot standalone single container and verify live HTTP endpoints
         run: |
@@ -87,11 +88,28 @@ jobs:
           [ "$(docker inspect --format='{{.State.Health.Status}}' redvox_smoke)" = "healthy" ]
 
           echo "Verifying core UI & API endpoints..."
-          for path in "/" "/nextgen/" "/nextgen/spa/" "/cloud/" "/api/info/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/swagger/"; do
+          for path in "/" "/nextgen/" "/nextgen/spa/" "/passive-ingest/" "/cloud/" "/api/info/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/swagger/"; do
             code=$(curl -sS -o /dev/null -w "%{http_code}" "http://127.0.0.1:8000${path}")
             echo "GET ${path} -> HTTP ${code}"
             [ "$code" = "200" ]
           done
+
+          # Verify embedded Passive Ingest Daemon is actively running inside the standalone container
+          curl -fsS http://127.0.0.1:8000/api/passive/status/ | grep -q '"running": true'
+
+          # Verify full Passive Ingest pipeline (holistic sensors + aligned .rdvxm/.wav + 2-speaker diarization + RedVox ML sound labeling)
+          curl -fsS -X POST http://127.0.0.1:8000/api/passive/ingest_local/ \
+            -H "Content-Type: application/json" \
+            -d '{"demo": true, "station_id": "20269901", "year": 2026}' > /tmp/passive_demo_resp.json
+          grep -q '"speaker_count": 2' /tmp/passive_demo_resp.json
+          grep -q 'SPEAKER_02' /tmp/passive_demo_resp.json
+          grep -q 'Speech' /tmp/passive_demo_resp.json
+
+          # Verify aligned correlated artifacts download cleanly (.rdvxm, .wav, .transcript.txt)
+          PKT_ID=$(python3 -c 'import json; print(json.load(open("/tmp/passive_demo_resp.json"))["packet"]["id"])')
+          curl -fsS "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/rdvxm/" -o /tmp/ci_pkt.rdvxm && test -s /tmp/ci_pkt.rdvxm
+          curl -fsS "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/wav/" -o /tmp/ci_pkt.wav && test -s /tmp/ci_pkt.wav
+          curl -fsS "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/transcript_txt/" | grep -q "SPEAKER_02"
 
           curl -fsS http://127.0.0.1:8000/api/audio/catalog/ | grep -q "2026"
           curl -fsS -X POST http://127.0.0.1:8000/api/audio/multidevice/demo_array/ \
@@ -102,7 +120,7 @@ jobs:
             -d '{"stations":["20260001","20260002","20260003","20260004"],"overlap_only":true,"mix_mode":"mono_mix"}' \
             -o /tmp/merged_ci.wav
           test -s /tmp/merged_ci.wav
-          echo "Standalone single-container smoke test PASSED!"
+          echo "Standalone single-container + Passive Auto-Ingest smoke test PASSED!"
 
       - name: Cleanup smoke container
         if: always()

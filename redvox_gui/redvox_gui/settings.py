@@ -164,6 +164,16 @@ CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = TIME_ZONE
 
+# Passive Automatic RedVox Ingestion Service settings
+PASSIVE_INGEST_ENABLED = os.getenv('REDVOX_PASSIVE_INGEST_ENABLED', '0').lower() in ('true', '1', 'yes')
+PASSIVE_INGEST_POLL_SECONDS = max(10, int(os.getenv('REDVOX_PASSIVE_POLL_SECONDS', '60')))
+CELERY_BEAT_SCHEDULE = {
+    'redvox-passive-station-poll': {
+        'task': 'viewer.tasks.passive_ingest_poll_task',
+        'schedule': float(PASSIVE_INGEST_POLL_SECONDS),
+    },
+}
+
 # Optional Sentry Monitoring (opt-in via SENTRY_DSN + ENABLE_SENTRY=true)
 sentry_dsn = os.getenv('SENTRY_DSN', '').strip()
 if sentry_dsn and os.getenv('ENABLE_SENTRY', 'False').lower() in ('true', '1', 'yes'):

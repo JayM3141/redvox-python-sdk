@@ -1,0 +1,951 @@
+{% extends "viewer/base.html" %}
+{% block title %}Passive Backend Ingest &amp; Transcription | RedVox SDK GUI{% endblock %}
+{% block nav_passive %}active{% endblock %}
+{% block nav_version %}{{ sdk_version }}{% endblock %}
+{% block sdk_version %}{{ sdk_version }}{% endblock %}
+
+{% block content %}
+<style>
+    .passive-hero {
+        background: linear-gradient(135deg, #0b132b 0%, #1c2541 55%, #2b193d 100%);
+        color: #f8fafc;
+        border-radius: 14px;
+        padding: 1.5rem 1.75rem;
+        box-shadow: 0 10px 28px rgba(11, 19, 43, 0.22);
+    }
+    .status-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        display: inline-block;
+        margin-right: 6px;
+    }
+    .dot-online { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .dot-offline { background: #94a3b8; }
+    .dot-error { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+    .kpi-card {
+        border-radius: 12px;
+        border: 1px solid #e2e8f0;
+        background: #fff;
+        padding: 1rem 1.15rem;
+        height: 100%;
+    }
+    .kpi-val { font-size: 1.55rem; font-weight: 800; color: #0f172a; line-height: 1.15; }
+    .kpi-lbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; font-weight: 700; }
+    .stem-code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.77rem;
+        background: #f1f5f9;
+        color: #0f172a;
+        padding: 2px 6px;
+        border-radius: 5px;
+        word-break: break-all;
+    }
+    .speaker-pill {
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 0.2rem 0.55rem;
+        border-radius: 999px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+    }
+    .spk-0 { background: #dbeafe; color: #1e40af; }
+    .spk-1 { background: #fce7f3; color: #9d174d; }
+    .spk-2 { background: #dcfce7; color: #166534; }
+    .spk-3 { background: #fef3c7; color: #92400e; }
+    .spk-4 { background: #ede9fe; color: #5b21b6; }
+    .sound-tag {
+        font-size: 0.7rem;
+        background: #eef2ff;
+        color: #3730a3;
+        border: 1px solid #c7d2fe;
+        border-radius: 6px;
+        padding: 1px 6px;
+        display: inline-block;
+        margin: 1px 2px;
+    }
+    .segment-row {
+        border-left: 4px solid #3b82f6;
+        background: #f8fafc;
+        border-radius: 0 8px 8px 0;
+        padding: 0.65rem 0.9rem;
+        margin-bottom: 0.6rem;
+    }
+    .segment-row.spk-border-1 { border-left-color: #db2777; }
+    .segment-row.spk-border-2 { border-left-color: #16a34a; }
+    .segment-row.spk-border-3 { border-left-color: #d97706; }
+    .segment-row.spk-border-4 { border-left-color: #7c3aed; }
+    .modal-backdrop-custom {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.72);
+        z-index: 1050;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+    }
+    .modal-panel-custom {
+        background: #fff;
+        border-radius: 14px;
+        width: 100%;
+        max-width: 1080px;
+        max-height: 90vh;
+        overflow-y: auto;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    }
+</style>
+
+<div id="passive-app">
+{% verbatim %}
+    <!-- Hero Control Banner -->
+    <div class="passive-hero mb-4">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+            <div>
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <span class="badge bg-info text-dark fw-bold">PASSIVE AUTO-INGEST SERVICE</span>
+                    <span class="badge" :class="status.daemon.running ? 'bg-success' : 'bg-secondary'">
+                        <span class="status-dot" :class="status.daemon.running ? 'dot-online' : 'dot-offline'"></span>
+                        Daemon: {{ status.daemon.running ? 'RUNNING' : 'STOPPED' }}
+                    </span>
+                    <span class="badge bg-dark border border-secondary" v-if="status.celery_enabled">
+                        Celery Beat: ENABLED
+                    </span>
+                    <span class="badge bg-dark border border-secondary">
+                        Poll Interval: {{ status.daemon.poll_interval_seconds }}s
+                    </span>
+                </div>
+                <h3 class="fw-bold mb-1">Passive RedVox Sensor, Audio, Transcription &amp; Diarization Pipeline</h3>
+                <p class="text-white-50 small mb-0">
+                    Continuously polls online RedVox stations via API, processes ONLY unseen packets, retains aligned
+                    <code>.rdvxm</code> + <code>.wav</code> + <code>.sensors.json</code> + <code>.transcript.txt/.json</code> files,
+                    and persists holistic multi-sensor stats, speaker diarization, and RedVox sound event annotations to the database.
+                </p>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <button v-if="!status.daemon.running" @click="controlDaemon('start')" :disabled="busy" class="btn btn-success btn-sm fw-semibold">
+                    <i class="bi bi-play-fill me-1"></i> Start Passive Daemon
+                </button>
+                <button v-else @click="controlDaemon('stop')" :disabled="busy" class="btn btn-warning btn-sm fw-semibold">
+                    <i class="bi bi-stop-fill me-1"></i> Stop Daemon
+                </button>
+                <button @click="pollNow(false)" :disabled="busy" class="btn btn-primary btn-sm fw-semibold">
+                    <i class="bi bi-arrow-repeat me-1"></i> Poll Online Stations Now
+                </button>
+                <button @click="runDemoPipeline()" :disabled="busy" class="btn btn-outline-info btn-sm fw-semibold">
+                    <i class="bi bi-stars me-1"></i> Run 2-Speaker 2026 Demo
+                </button>
+            </div>
+        </div>
+        <div v-if="bannerMsg" class="alert mt-3 mb-0 py-2 px-3 small" :class="bannerError ? 'alert-danger' : 'alert-info'">
+            {{ bannerMsg }}
+        </div>
+    </div>
+
+    <!-- KPI Summary Row -->
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Monitored Stations</div>
+                <div class="kpi-val">{{ status.totals.monitored_stations }}</div>
+                <div class="small text-muted">{{ status.totals.active_stations }} active &bull; {{ status.totals.online_stations }} online</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Processed Packets</div>
+                <div class="kpi-val">{{ status.totals.processed_packets }}</div>
+                <div class="small text-muted">Aligned .rdvxm + .wav</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Sensor Records</div>
+                <div class="kpi-val">{{ status.totals.sensor_records }}</div>
+                <div class="small text-muted">Holistic channels in DB</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Transcripts</div>
+                <div class="kpi-val">{{ status.totals.transcripts }}</div>
+                <div class="small text-muted">Diarized + Metadata</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Sound Labels</div>
+                <div class="kpi-val">{{ status.totals.sound_annotations }}</div>
+                <div class="small text-muted">RedVox ML + EventStream</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Indexed Audio</div>
+                <div class="kpi-val">{{ formatDur(status.totals.total_audio_duration_s) }}</div>
+                <div class="small text-muted">Cycles: {{ status.daemon.cycles_completed }}</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Section Tabs -->
+    <ul class="nav nav-pills mb-3 gap-2">
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: activeTab === 'packets'}" @click="activeTab = 'packets'">
+                <i class="bi bi-database-check me-1"></i> Correlated Packets &amp; Transcripts ({{ packetsTotal }})
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: activeTab === 'stations'}" @click="activeTab = 'stations'">
+                <i class="bi bi-broadcast-pin me-1"></i> Monitored Stations ({{ stations.length }})
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: activeTab === 'upload'}" @click="activeTab = 'upload'">
+                <i class="bi bi-cloud-upload me-1"></i> Direct Local Ingest / Watch Folder
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: activeTab === 'runs'}" @click="activeTab = 'runs'">
+                <i class="bi bi-journal-text me-1"></i> Ingest Run Audit Log ({{ status.recent_runs.length }})
+            </button>
+        </li>
+    </ul>
+
+    <!-- TAB 1: Correlated Packets & Transcripts Explorer -->
+    <div v-if="activeTab === 'packets'">
+        <div class="card mb-3">
+            <div class="card-body">
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold mb-1">Search Transcripts / Files / Labels</label>
+                        <input v-model="filters.q" @keyup.enter="loadPackets()" type="text" class="form-control form-control-sm" placeholder="Canonical stem, speaker, word, device...">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold mb-1">Station ID</label>
+                        <select v-model="filters.station_id" @change="loadPackets()" class="form-select form-select-sm">
+                            <option value="">All Stations</option>
+                            <option v-for="s in packetStations" :key="s" :value="s">{{ s }}</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold mb-1">Year (All Years 2015–2026+)</label>
+                        <select v-model="filters.year" @change="loadPackets()" class="form-select form-select-sm">
+                            <option value="all">All Years</option>
+                            <option v-for="y in status.available_years" :key="y" :value="y">{{ y }}</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold mb-1">RedVox Sound Label</label>
+                        <select v-model="filters.sound_label" @change="loadPackets()" class="form-select form-select-sm">
+                            <option value="">All Sound Labels</option>
+                            <option v-for="lbl in status.available_sound_labels" :key="lbl" :value="lbl">{{ lbl }}</option>
+                        </select>
+                    </div>
+                    <div class="col-md-1">
+                        <label class="form-label small fw-semibold mb-1">Speaker</label>
+                        <input v-model="filters.speaker" @keyup.enter="loadPackets()" type="text" class="form-control form-control-sm" placeholder="SPEAKER_01">
+                    </div>
+                    <div class="col-md-2 d-flex gap-1">
+                        <button @click="loadPackets()" class="btn btn-primary btn-sm flex-grow-1">
+                            <i class="bi bi-search me-1"></i> Filter
+                        </button>
+                        <button @click="resetFilters()" class="btn btn-outline-secondary btn-sm">Reset</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div v-if="packets.length === 0" class="card">
+            <div class="card-body text-center py-5 text-muted">
+                <i class="bi bi-inbox fs-1 d-block mb-2"></i>
+                <h6 class="fw-bold text-dark">No passively processed packets match your filters yet</h6>
+                <p class="small mb-3">
+                    Add a RedVox Station ID in the <strong>Monitored Stations</strong> tab, drop <code>.rdvxm</code> files in
+                    <code>MEDIA_ROOT/inbox/</code>, or click below to test the full 2-speaker 2026 pipeline instantly.
+                </p>
+                <button @click="runDemoPipeline()" :disabled="busy" class="btn btn-primary btn-sm">
+                    <i class="bi bi-stars me-1"></i> Generate &amp; Process 2-Speaker 2026 Demo Packet
+                </button>
+            </div>
+        </div>
+
+        <div v-for="pkt in packets" :key="pkt.id" class="card mb-3">
+            <div class="card-body">
+                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                    <div>
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                            <span class="badge bg-dark">Station {{ pkt.station_id }}</span>
+                            <span class="badge bg-secondary">{{ pkt.api_version }}</span>
+                            <span class="badge bg-info text-dark">{{ pkt.device_make }} {{ pkt.device_model }}</span>
+                            <span class="badge bg-light text-dark border">{{ pkt.source }}</span>
+                            <span class="small text-muted">
+                                <i class="bi bi-clock me-1"></i>{{ formatUtc(pkt.packet_start_utc) }} ({{ pkt.duration_s }}s)
+                            </span>
+                            <span v-if="pkt.location && pkt.location.latitude !== null" class="small text-muted">
+                                <i class="bi bi-geo-alt me-1"></i>{{ pkt.location.latitude.toFixed(4) }}, {{ pkt.location.longitude.toFixed(4) }}
+                            </span>
+                        </div>
+                        <div class="stem-code">Canonical Stem: {{ pkt.canonical_stem }}</div>
+                    </div>
+                    <button @click="openDetail(pkt.id)" class="btn btn-primary btn-sm fw-semibold">
+                        <i class="bi bi-eye me-1"></i> Inspect Full Record &amp; Diarized Transcript
+                    </button>
+                </div>
+
+                <!-- Inline Audio Player + Correlated File Links -->
+                <div class="row g-3 align-items-center mt-1">
+                    <div class="col-lg-5" v-if="pkt.artifact_urls.wav">
+                        <audio controls preload="none" :src="pkt.artifact_urls.wav" class="w-100" style="height: 36px;"></audio>
+                    </div>
+                    <div class="col-lg-7">
+                        <div class="d-flex flex-wrap gap-1 mb-2">
+                            <a v-if="pkt.artifact_urls.rdvxm" :href="pkt.artifact_urls.rdvxm + '?download=1'" class="btn btn-outline-dark btn-sm py-0 px-2" style="font-size: 0.74rem;">
+                                <i class="bi bi-file-earmark-binary me-1"></i>.rdvxm
+                            </a>
+                            <a v-if="pkt.artifact_urls.wav" :href="pkt.artifact_urls.wav + '?download=1'" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size: 0.74rem;">
+                                <i class="bi bi-file-earmark-music me-1"></i>.wav
+                            </a>
+                            <a v-if="pkt.artifact_urls.sensors_json" :href="pkt.artifact_urls.sensors_json" target="_blank" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.74rem;">
+                                <i class="bi bi-cpu me-1"></i>.sensors.json ({{ pkt.sensor_count }})
+                            </a>
+                            <a v-if="pkt.artifact_urls.transcript_txt" :href="pkt.artifact_urls.transcript_txt" target="_blank" class="btn btn-outline-success btn-sm py-0 px-2" style="font-size: 0.74rem;">
+                                <i class="bi bi-file-text me-1"></i>.transcript.txt
+                            </a>
+                            <a v-if="pkt.artifact_urls.transcript_json" :href="pkt.artifact_urls.transcript_json" target="_blank" class="btn btn-outline-info btn-sm py-0 px-2" style="font-size: 0.74rem;">
+                                <i class="bi bi-filetype-json me-1"></i>.transcript.json
+                            </a>
+                        </div>
+                        <!-- Speakers & Sound Labels -->
+                        <div class="d-flex flex-wrap align-items-center gap-1" v-if="pkt.transcript">
+                            <span v-for="(spk, idx) in pkt.transcript.speakers" :key="spk.speaker" class="speaker-pill" :class="'spk-' + (idx % 5)">
+                                <i class="bi bi-person-fill"></i> {{ spk.speaker }} ({{ spk.turn_count }} turns, {{ spk.total_speaking_s }}s)
+                            </span>
+                            <span v-for="lbl in (pkt.transcript.top_sound_labels || []).slice(0, 5)" :key="lbl.label" class="sound-tag">
+                                <i class="bi bi-soundwave me-1"></i>{{ lbl.label }} ({{ Math.round((lbl.confidence || 0) * 100) }}%)
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="pkt.transcript && pkt.transcript.full_text" class="mt-2 p-2 rounded bg-light small text-dark border">
+                    <span class="badge bg-secondary me-1">{{ pkt.transcript.engine }}</span>
+                    <span class="badge bg-dark me-2">{{ pkt.transcript.diarization_engine }}</span>
+                    {{ pkt.transcript.full_text.slice(0, 320) }}<span v-if="pkt.transcript.full_text.length > 320">&hellip;</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 2: Monitored Stations Manager -->
+    <div v-if="activeTab === 'stations'">
+        <div class="row g-4">
+            <div class="col-lg-4">
+                <div class="card">
+                    <div class="card-header bg-dark text-white">
+                        <i class="bi bi-plus-circle me-1"></i> Register / Update Monitored RedVox Station
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold mb-1">RedVox Station ID *</label>
+                            <input v-model="stationForm.station_id" type="text" class="form-control form-control-sm" placeholder="e.g. 1637681013">
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold mb-1">Friendly Label</label>
+                            <input v-model="stationForm.label" type="text" class="form-control form-control-sm" placeholder="e.g. Lab Room North Phone">
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-7">
+                                <label class="form-label small fw-semibold mb-1">Cloud Host</label>
+                                <input v-model="stationForm.cloud_host" type="text" class="form-control form-control-sm">
+                            </div>
+                            <div class="col-5">
+                                <label class="form-label small fw-semibold mb-1">Port</label>
+                                <input v-model.number="stationForm.cloud_port" type="number" class="form-control form-control-sm">
+                            </div>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold mb-1">RedVox Auth Token (or Email/Password below)</label>
+                            <input v-model="stationForm.cloud_auth_token" type="password" class="form-control form-control-sm" placeholder="Uses session / env token if blank">
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="form-label small fw-semibold mb-1">Cloud Email</label>
+                                <input v-model="stationForm.cloud_username" type="email" class="form-control form-control-sm" placeholder="optional">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small fw-semibold mb-1">Cloud Password</label>
+                                <input v-model="stationForm.cloud_password" type="password" class="form-control form-control-sm" placeholder="optional">
+                            </div>
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="form-label small fw-semibold mb-1">Poll Interval (s)</label>
+                                <input v-model.number="stationForm.poll_interval_seconds" type="number" min="10" class="form-control form-control-sm">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small fw-semibold mb-1">Initial Lookback (s)</label>
+                                <input v-model.number="stationForm.initial_lookback_seconds" type="number" min="60" class="form-control form-control-sm">
+                            </div>
+                        </div>
+                        <div class="mb-3 small">
+                            <div class="form-check">
+                                <input v-model="stationForm.auto_convert_wav" class="form-check-input" type="checkbox" id="chkWav">
+                                <label class="form-check-label" for="chkWav">Convert .rdvxm &rarr; .wav (retain both)</label>
+                            </div>
+                            <div class="form-check">
+                                <input v-model="stationForm.auto_transcribe" class="form-check-input" type="checkbox" id="chkTr">
+                                <label class="form-check-label" for="chkTr">Auto-Transcribe with Full Metadata</label>
+                            </div>
+                            <div class="form-check">
+                                <input v-model="stationForm.auto_diarize" class="form-check-input" type="checkbox" id="chkDia">
+                                <label class="form-check-label" for="chkDia">Speaker Diarization</label>
+                            </div>
+                            <div class="form-check">
+                                <input v-model="stationForm.auto_sound_label" class="form-check-input" type="checkbox" id="chkLbl">
+                                <label class="form-check-label" for="chkLbl">RedVox Sound Event Labeling</label>
+                            </div>
+                        </div>
+                        <button @click="saveStation()" :disabled="busy" class="btn btn-primary w-100 btn-sm fw-semibold">
+                            <i class="bi bi-save me-1"></i> Save Monitored Station
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-8">
+                <div class="card">
+                    <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                        <span>Registered RedVox Stations</span>
+                        <div class="d-flex align-items-center gap-2">
+                            <input v-model.number="daemonIntervalInput" type="number" min="10" class="form-control form-control-sm" style="width: 90px;" title="Daemon Poll Interval (s)">
+                            <button @click="updateInterval()" class="btn btn-outline-secondary btn-sm">Set Poll Interval</button>
+                            <button @click="pollNow(true)" :disabled="busy" class="btn btn-outline-primary btn-sm">Force Poll All</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover align-middle mb-0 small">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Station</th>
+                                    <th>Status</th>
+                                    <th>Device</th>
+                                    <th>Processed</th>
+                                    <th>Watermark / Checked</th>
+                                    <th class="text-end">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-if="stations.length === 0">
+                                    <td colspan="6" class="text-center py-4 text-muted">
+                                        No stations monitored yet. Add a RedVox Station ID on the left or set <code>REDVOX_MONITORED_STATIONS</code>.
+                                    </td>
+                                </tr>
+                                <tr v-for="st in stations" :key="st.station_id">
+                                    <td>
+                                        <div class="fw-bold">{{ st.station_id }}</div>
+                                        <div class="text-muted">{{ st.label }}</div>
+                                    </td>
+                                    <td>
+                                        <span class="badge" :class="st.online_status === 'online' ? 'bg-success' : (st.online_status === 'error' ? 'bg-danger' : 'bg-secondary')">
+                                            {{ st.online_status.toUpperCase() }}
+                                        </span>
+                                        <div class="text-muted" style="font-size: 0.7rem;">{{ st.is_active ? 'Active' : 'Paused' }} &bull; {{ st.has_auth_token ? 'Token OK' : 'Session/Env' }}</div>
+                                        <div v-if="st.last_error" class="text-danger" style="font-size: 0.7rem;">{{ st.last_error.slice(0, 70) }}</div>
+                                    </td>
+                                    <td>{{ st.device_make || '—' }} {{ st.device_model || '' }}</td>
+                                    <td class="fw-bold">{{ st.total_packets_processed }}</td>
+                                    <td>
+                                        <div v-if="st.last_synced_epoch_s">Sync: {{ new Date(st.last_synced_epoch_s * 1000).toISOString().slice(0, 19).replace('T', ' ') }}Z</div>
+                                        <div v-else class="text-muted">Not synced yet</div>
+                                        <div v-if="st.last_checked_at" class="text-muted" style="font-size: 0.7rem;">Checked: {{ formatUtc(st.last_checked_at) }}</div>
+                                    </td>
+                                    <td class="text-end">
+                                        <div class="btn-group btn-group-sm">
+                                            <button @click="toggleStation(st)" class="btn btn-outline-secondary" :title="st.is_active ? 'Pause' : 'Resume'">
+                                                <i class="bi" :class="st.is_active ? 'bi-pause-fill' : 'bi-play-fill'"></i>
+                                            </button>
+                                            <button @click="resetWatermark(st)" class="btn btn-outline-warning" title="Reset incremental watermark">
+                                                <i class="bi bi-arrow-counterclockwise"></i>
+                                            </button>
+                                            <button @click="deleteStation(st)" class="btn btn-outline-danger" title="Remove station">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 3: Direct Upload & Watch Folder -->
+    <div v-if="activeTab === 'upload'">
+        <div class="card">
+            <div class="card-body">
+                <h5 class="fw-bold mb-2">Direct Ingestion into the Passive Database &amp; Correlated File Store</h5>
+                <p class="text-muted small">
+                    Upload one or more <code>.rdvxm</code> / <code>.rdvxz</code> files here, or drop them into the server's
+                    <code>MEDIA_ROOT/inbox/</code> watch folder for automatic pickup on the next passive cycle.
+                    Duplicate packets are strictly skipped by SHA-256 hash and <code>(station_id, packet_start_epoch_us)</code>.
+                </p>
+                <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+                    <input ref="fileInput" type="file" multiple accept=".rdvxm,.rdvxz" class="form-control form-control-sm" style="max-width: 420px;">
+                    <button @click="uploadLocalFiles()" :disabled="busy" class="btn btn-primary btn-sm fw-semibold">
+                        <i class="bi bi-upload me-1"></i> Run Passive Holistic Pipeline
+                    </button>
+                </div>
+                <div v-if="uploadResult" class="alert alert-light border small">
+                    <strong>Status:</strong> {{ uploadResult.status }} &bull;
+                    <strong>Processed:</strong> {{ uploadResult.processed.length }} &bull;
+                    <strong>Skipped Duplicates:</strong> {{ uploadResult.skipped_duplicates.length }} &bull;
+                    <strong>Errors:</strong> {{ uploadResult.errors.length }}
+                    <div v-if="uploadResult.errors.length" class="text-danger mt-1">{{ uploadResult.errors.join('; ') }}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 4: Ingest Run Audit Log -->
+    <div v-if="activeTab === 'runs'">
+        <div class="card">
+            <div class="table-responsive">
+                <table class="table table-sm table-striped align-middle mb-0 small">
+                    <thead class="table-dark">
+                        <tr>
+                            <th>Run #</th>
+                            <th>Trigger</th>
+                            <th>Status</th>
+                            <th>Started (UTC)</th>
+                            <th>Stations (Online/Checked)</th>
+                            <th>Discovered</th>
+                            <th>Processed</th>
+                            <th>Skipped Dup</th>
+                            <th>Failed</th>
+                            <th>Notes / Errors</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-if="status.recent_runs.length === 0">
+                            <td colspan="10" class="text-center py-4 text-muted">No passive ingest runs recorded yet.</td>
+                        </tr>
+                        <tr v-for="r in status.recent_runs" :key="r.id">
+                            <td class="fw-bold">#{{ r.id }}</td>
+                            <td><span class="badge bg-secondary">{{ r.trigger }}</span></td>
+                            <td>
+                                <span class="badge" :class="r.status === 'completed' ? 'bg-success' : (r.status === 'running' ? 'bg-info text-dark' : 'bg-warning text-dark')">
+                                    {{ r.status }}
+                                </span>
+                            </td>
+                            <td>{{ formatUtc(r.started_at) }}</td>
+                            <td>{{ r.stations_online }} / {{ r.stations_checked }}</td>
+                            <td>{{ r.packets_discovered }}</td>
+                            <td class="fw-bold text-success">{{ r.packets_processed }}</td>
+                            <td class="text-muted">{{ r.packets_skipped_duplicate }}</td>
+                            <td :class="r.packets_failed > 0 ? 'text-danger fw-bold' : ''">{{ r.packets_failed }}</td>
+                            <td class="text-danger">{{ r.error_message || '—' }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full Correlated Packet Inspection Modal -->
+    <div v-if="selectedPacket" class="modal-backdrop-custom" @click.self="selectedPacket = null">
+        <div class="modal-panel-custom">
+            <div class="p-3 bg-dark text-white d-flex justify-content-between align-items-center sticky-top">
+                <div>
+                    <div class="fw-bold">Station {{ selectedPacket.station_id }} &mdash; {{ selectedPacket.device_make }} {{ selectedPacket.device_model }}</div>
+                    <div class="small text-white-50">{{ selectedPacket.canonical_stem }}</div>
+                </div>
+                <button @click="selectedPacket = null" class="btn btn-sm btn-outline-light">&times; Close</button>
+            </div>
+            <div class="p-4">
+                <!-- Audio Player & Correlated Artifact Links -->
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                    <audio v-if="selectedPacket.artifact_urls.wav" controls :src="selectedPacket.artifact_urls.wav" style="min-width: 320px; height: 38px;"></audio>
+                    <div class="d-flex flex-wrap gap-1">
+                        <a v-if="selectedPacket.artifact_urls.rdvxm" :href="selectedPacket.artifact_urls.rdvxm + '?download=1'" class="btn btn-dark btn-sm">{{ selectedPacket.files.rdvxm }}</a>
+                        <a v-if="selectedPacket.artifact_urls.wav" :href="selectedPacket.artifact_urls.wav + '?download=1'" class="btn btn-primary btn-sm">.wav</a>
+                        <a v-if="selectedPacket.artifact_urls.sensors_json" :href="selectedPacket.artifact_urls.sensors_json" target="_blank" class="btn btn-outline-secondary btn-sm">.sensors.json</a>
+                        <a v-if="selectedPacket.artifact_urls.transcript_txt" :href="selectedPacket.artifact_urls.transcript_txt" target="_blank" class="btn btn-outline-success btn-sm">.transcript.txt</a>
+                        <a v-if="selectedPacket.artifact_urls.transcript_json" :href="selectedPacket.artifact_urls.transcript_json" target="_blank" class="btn btn-outline-info btn-sm">.transcript.json</a>
+                    </div>
+                </div>
+
+                <!-- Modal Tabs -->
+                <ul class="nav nav-tabs mb-3 small">
+                    <li class="nav-item"><button class="nav-link" :class="{active: modalTab === 'transcript'}" @click="modalTab = 'transcript'">Diarized Transcript &amp; Timeline</button></li>
+                    <li class="nav-item"><button class="nav-link" :class="{active: modalTab === 'sensors'}" @click="modalTab = 'sensors'">Holistic Sensors ({{ selectedPacket.sensors.length }})</button></li>
+                    <li class="nav-item"><button class="nav-link" :class="{active: modalTab === 'sounds'}" @click="modalTab = 'sounds'">RedVox Sound Labels ({{ selectedPacket.sound_annotations.length }})</button></li>
+                    <li class="nav-item"><button class="nav-link" :class="{active: modalTab === 'rawtxt'}" @click="modalTab = 'rawtxt'">Full Formatted .transcript.txt</button></li>
+                </ul>
+
+                <!-- Modal Tab 1: Diarized Transcript -->
+                <div v-if="modalTab === 'transcript'">
+                    <div v-if="!selectedPacket.transcript" class="alert alert-secondary small">No transcript generated for this packet.</div>
+                    <div v-else>
+                        <div class="row g-2 mb-3 small">
+                            <div class="col-md-4"><strong>Date / UTC:</strong> {{ formatUtc(selectedPacket.packet_start_utc) }}</div>
+                            <div class="col-md-4"><strong>Duration / Rate:</strong> {{ selectedPacket.duration_s }}s @ {{ selectedPacket.audio.sample_rate_hz }} Hz</div>
+                            <div class="col-md-4"><strong>Location:</strong> <span v-if="selectedPacket.location.latitude !== null">{{ selectedPacket.location.latitude.toFixed(5) }}, {{ selectedPacket.location.longitude.toFixed(5) }} ({{ selectedPacket.location.altitude_m }}m)</span><span v-else>Unavailable</span></div>
+                            <div class="col-md-4"><strong>Audio RMS / Peak:</strong> {{ selectedPacket.audio.rms_db }} dBFS / {{ selectedPacket.audio.peak }}</div>
+                            <div class="col-md-4"><strong>Dominant Freq:</strong> {{ selectedPacket.audio.dominant_freq_hz }} Hz</div>
+                            <div class="col-md-4"><strong>Engines:</strong> {{ selectedPacket.transcript.engine }} / {{ selectedPacket.transcript.diarization_engine }}</div>
+                        </div>
+
+                        <div class="mb-3 d-flex flex-wrap gap-2">
+                            <span v-for="(spk, idx) in selectedPacket.transcript.speakers" :key="spk.speaker" class="speaker-pill" :class="'spk-' + (idx % 5)">
+                                <i class="bi bi-person-badge"></i>
+                                {{ spk.speaker }}: {{ spk.turn_count }} turns, {{ spk.total_speaking_s }}s
+                                <span v-if="spk.mean_pitch_hz">&bull; ~{{ spk.mean_pitch_hz }} Hz F0</span>
+                            </span>
+                        </div>
+
+                        <div v-for="(seg, idx) in (selectedPacket.transcript.segments || [])" :key="idx" class="segment-row" :class="speakerBorderClass(seg.speaker)">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center mb-1">
+                                <div>
+                                    <span class="speaker-pill me-2" :class="speakerPillClass(seg.speaker)">{{ seg.speaker }}</span>
+                                    <span class="small fw-semibold text-muted">[{{ seg.start_s.toFixed(2) }}s &ndash; {{ seg.end_s.toFixed(2) }}s]</span>
+                                    <span class="small text-muted ms-2">conf {{ Math.round((seg.confidence || 0) * 100) }}%</span>
+                                </div>
+                                <div>
+                                    <span v-for="sl in (seg.sound_labels || [])" :key="typeof sl === 'string' ? sl : sl.label" class="sound-tag">
+                                        {{ typeof sl === 'string' ? sl : (sl.label + ' (' + Math.round((sl.confidence || 0) * 100) + '%)') }}
+                                    </span>
+                                </div>
+                            </div>
+                            <div class="small text-dark">{{ seg.text }}</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Modal Tab 2: Holistic Sensors -->
+                <div v-if="modalTab === 'sensors'">
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered small">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Sensor</th>
+                                    <th>Description</th>
+                                    <th>Rate (Hz)</th>
+                                    <th>Samples</th>
+                                    <th>Unit</th>
+                                    <th>Summary Stats &amp; SensorEventClassifier Events</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="s in selectedPacket.sensors" :key="s.id">
+                                    <td class="fw-bold text-capitalize">{{ s.sensor_type }}</td>
+                                    <td>{{ s.sensor_description || '—' }}</td>
+                                    <td>{{ s.sample_rate_hz }}</td>
+                                    <td>{{ s.sample_count }}</td>
+                                    <td>{{ s.unit || '—' }}</td>
+                                    <td>
+                                        <code style="font-size: 0.72rem;">{{ JSON.stringify(s.stats) }}</code>
+                                        <div v-if="s.events && Object.keys(s.events).length" class="mt-1">
+                                            <span v-for="(score, evName) in s.events" :key="evName" class="badge bg-warning text-dark me-1">{{ evName }} ({{ Math.round(score * 100) }}%)</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Modal Tab 3: Sound Annotations -->
+                <div v-if="modalTab === 'sounds'">
+                    <div class="table-responsive">
+                        <table class="table table-sm table-striped small">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Window (s)</th>
+                                    <th>Sound Label</th>
+                                    <th>Confidence</th>
+                                    <th>Source</th>
+                                    <th>Model</th>
+                                    <th>Speaker</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="a in selectedPacket.sound_annotations" :key="a.id">
+                                    <td>{{ a.start_s.toFixed(2) }} &ndash; {{ a.end_s.toFixed(2) }}s</td>
+                                    <td class="fw-bold">{{ a.label }}</td>
+                                    <td>{{ Math.round(a.confidence * 100) }}%</td>
+                                    <td><span class="badge bg-primary">{{ a.source }}</span></td>
+                                    <td>{{ a.model_name || '—' }}</td>
+                                    <td><span v-if="a.speaker" class="speaker-pill" :class="speakerPillClass(a.speaker)">{{ a.speaker }}</span><span v-else class="text-muted">—</span></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Modal Tab 4: Raw Formatted Transcript File -->
+                <div v-if="modalTab === 'rawtxt'">
+                    <pre class="mb-0" style="max-height: 460px;">{{ selectedPacket.transcript_txt_preview || 'Transcript text file not available.' }}</pre>
+                </div>
+            </div>
+        </div>
+    </div>
+{% endverbatim %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<script>
+const { createApp } = Vue;
+createApp({
+    data() {
+        return {
+            activeTab: 'packets',
+            modalTab: 'transcript',
+            busy: false,
+            bannerMsg: '',
+            bannerError: false,
+            daemonIntervalInput: 60,
+            status: {
+                daemon: { running: false, poll_interval_seconds: 60, cycles_completed: 0 },
+                celery_enabled: false,
+                totals: {
+                    monitored_stations: 0, active_stations: 0, online_stations: 0,
+                    processed_packets: 0, sensor_records: 0, transcripts: 0,
+                    sound_annotations: 0, total_audio_duration_s: 0
+                },
+                available_years: [],
+                available_sound_labels: [],
+                recent_runs: []
+            },
+            stations: [],
+            packets: [],
+            packetsTotal: 0,
+            packetStations: [],
+            selectedPacket: null,
+            uploadResult: null,
+            filters: { q: '', station_id: '', year: 'all', sound_label: '', speaker: '' },
+            stationForm: {
+                station_id: '', label: '', cloud_host: 'redvox.io', cloud_port: 8080,
+                cloud_protocol: 'https', cloud_username: '', cloud_password: '', cloud_auth_token: '',
+                poll_interval_seconds: 60, initial_lookback_seconds: 3600,
+                auto_convert_wav: true, auto_transcribe: true, auto_diarize: true, auto_sound_label: true
+            },
+            refreshTimer: null
+        };
+    },
+    mounted() {
+        this.refreshAll();
+        this.refreshTimer = setInterval(() => this.loadStatus(), 15000);
+    },
+    beforeUnmount() {
+        if (this.refreshTimer) clearInterval(this.refreshTimer);
+    },
+    methods: {
+        notify(msg, isError = false) {
+            this.bannerMsg = msg;
+            this.bannerError = isError;
+        },
+        formatUtc(iso) {
+            if (!iso) return '—';
+            return iso.replace('T', ' ').slice(0, 19) + ' UTC';
+        },
+        formatDur(sec) {
+            const s = Math.round(sec || 0);
+            if (s < 60) return `${s}s`;
+            const m = Math.floor(s / 60);
+            return `${m}m ${s % 60}s`;
+        },
+        speakerIndex(spk) {
+            const m = String(spk || '').match(/(\d+)$/);
+            return m ? (Math.max(0, parseInt(m[1], 10) - 1) % 5) : 0;
+        },
+        speakerPillClass(spk) { return 'spk-' + this.speakerIndex(spk); },
+        speakerBorderClass(spk) { return 'spk-border-' + this.speakerIndex(spk); },
+        async refreshAll() {
+            await Promise.all([this.loadStatus(), this.loadStations(), this.loadPackets()]);
+        },
+        async loadStatus() {
+            try {
+                const res = await fetch('/api/passive/status/');
+                const data = await res.json();
+                this.status = data;
+                this.daemonIntervalInput = data.daemon.poll_interval_seconds || 60;
+            } catch (e) { console.error(e); }
+        },
+        async loadStations() {
+            try {
+                const res = await fetch('/api/passive/stations/');
+                const data = await res.json();
+                this.stations = data.stations || [];
+            } catch (e) { console.error(e); }
+        },
+        async loadPackets() {
+            const p = new URLSearchParams();
+            if (this.filters.q) p.set('q', this.filters.q);
+            if (this.filters.station_id) p.set('station_id', this.filters.station_id);
+            if (this.filters.year && this.filters.year !== 'all') p.set('year', this.filters.year);
+            if (this.filters.sound_label) p.set('sound_label', this.filters.sound_label);
+            if (this.filters.speaker) p.set('speaker', this.filters.speaker);
+            try {
+                const res = await fetch('/api/passive/packets/?' + p.toString());
+                const data = await res.json();
+                this.packets = data.packets || [];
+                this.packetsTotal = data.total || 0;
+                this.packetStations = data.stations || [];
+            } catch (e) { console.error(e); }
+        },
+        resetFilters() {
+            this.filters = { q: '', station_id: '', year: 'all', sound_label: '', speaker: '' };
+            this.loadPackets();
+        },
+        async controlDaemon(action) {
+            this.busy = true;
+            try {
+                const res = await fetch('/api/passive/control/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Daemon action failed');
+                this.notify(`Passive daemon action '${action}' completed.`);
+                await this.loadStatus();
+            } catch (e) {
+                this.notify(e.message, true);
+            } finally { this.busy = false; }
+        },
+        async updateInterval() {
+            this.busy = true;
+            try {
+                const res = await fetch('/api/passive/control/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'set_interval', interval_seconds: this.daemonIntervalInput })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Failed');
+                this.notify(`Poll interval updated to ${data.daemon.poll_interval_seconds}s.`);
+                await this.loadStatus();
+            } catch (e) {
+                this.notify(e.message, true);
+            } finally { this.busy = false; }
+        },
+        async pollNow(force) {
+            this.busy = true;
+            try {
+                const res = await fetch('/api/passive/control/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'poll_now', force })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Poll failed');
+                const r = data.run;
+                this.notify(`Poll #${r.id} (${r.status}): ${r.stations_online}/${r.stations_checked} stations online, ${r.packets_processed} new processed, ${r.packets_skipped_duplicate} skipped duplicates.`);
+                await this.refreshAll();
+            } catch (e) {
+                this.notify(e.message, true);
+            } finally { this.busy = false; }
+        },
+        async runDemoPipeline() {
+            this.busy = true;
+            try {
+                const offset = this.packetsTotal * 12;
+                const res = await fetch('/api/passive/ingest_local/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ demo: true, station_id: '20269901', year: 2026, offset_seconds: offset })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Demo pipeline failed');
+                this.notify(`Demo packet '${data.packet.canonical_stem}' ${data.status}: ${data.packet.sensors.length} holistic sensors, ${data.packet.transcript.speaker_count} speakers diarized, ${data.packet.sound_annotations.length} RedVox sound annotations.`);
+                await this.refreshAll();
+                this.selectedPacket = data.packet;
+                this.modalTab = 'transcript';
+            } catch (e) {
+                this.notify(e.message, true);
+            } finally { this.busy = false; }
+        },
+        async saveStation() {
+            if (!this.stationForm.station_id.trim()) {
+                this.notify('Please enter a RedVox Station ID.', true);
+                return;
+            }
+            this.busy = true;
+            try {
+                const res = await fetch('/api/passive/stations/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.stationForm)
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Could not save station');
+                this.notify(`Station ${data.station.station_id} ${data.status}.`);
+                this.stationForm.station_id = '';
+                this.stationForm.label = '';
+                this.stationForm.cloud_password = '';
+                await this.refreshAll();
+            } catch (e) {
+                this.notify(e.message, true);
+            } finally { this.busy = false; }
+        },
+        async toggleStation(st) {
+            await fetch(`/api/passive/stations/${encodeURIComponent(st.station_id)}/`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ is_active: !st.is_active })
+            });
+            await this.refreshAll();
+        },
+        async resetWatermark(st) {
+            await fetch(`/api/passive/stations/${encodeURIComponent(st.station_id)}/`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ reset_watermark: true })
+            });
+            this.notify(`Watermark cleared for Station ${st.station_id}.`);
+            await this.refreshAll();
+        },
+        async deleteStation(st) {
+            await fetch(`/api/passive/stations/${encodeURIComponent(st.station_id)}/`, { method: 'DELETE' });
+            this.notify(`Removed Station ${st.station_id} from monitoring.`);
+            await this.refreshAll();
+        },
+        async uploadLocalFiles() {
+            const files = this.$refs.fileInput?.files;
+            if (!files || !files.length) {
+                this.notify('Select one or more .rdvxm / .rdvxz files first.', true);
+                return;
+            }
+            this.busy = true;
+            const fd = new FormData();
+            for (const f of files) fd.append('files', f);
+            try {
+                const res = await fetch('/api/passive/ingest_local/', { method: 'POST', body: fd });
+                const data = await res.json();
+                this.uploadResult = data;
+                this.notify(`Ingested ${data.processed.length} new packet(s), skipped ${data.skipped_duplicates.length} duplicate(s).`);
+                await this.refreshAll();
+            } catch (e) {
+                this.notify(e.message, true);
+            } finally { this.busy = false; }
+        },
+        async openDetail(packetId) {
+            try {
+                const res = await fetch(`/api/passive/packets/${packetId}/`);
+                const data = await res.json();
+                this.selectedPacket = data.packet;
+                this.modalTab = 'transcript';
+            } catch (e) {
+                this.notify('Failed to load packet detail.', true);
+            }
+        }
+    }
+}).mount('#passive-app');
+</script>
+{% endblock %}

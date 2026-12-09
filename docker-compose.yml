@@ -33,6 +33,12 @@ services:
       - SECRET_KEY=${SECRET_KEY:-django-insecure-nextgen-redvox-key-change-in-prod}
       - ALLOWED_HOSTS=*
       - SERVE_MEDIA=0
+      - GUNICORN_WORKERS=3
+      - GUNICORN_THREADS=2
+      - REDVOX_PASSIVE_INGEST_ENABLED=0
+      - REDVOX_PASSIVE_POLL_SECONDS=${REDVOX_PASSIVE_POLL_SECONDS:-60}
+      - REDVOX_MONITORED_STATIONS=${REDVOX_MONITORED_STATIONS:-}
+      - REDVOX_AUTH_TOKEN=${REDVOX_AUTH_TOKEN:-}
       - REDVOX_MEDIA_ROOT=/app/redvox_gui/media
       - DB_HOST=db
       - DB_PORT=5432
@@ -71,6 +77,47 @@ services:
       - SECRET_KEY=${SECRET_KEY:-django-insecure-nextgen-redvox-key-change-in-prod}
       - SKIP_COLLECTSTATIC=1
       - SKIP_MIGRATE=1
+      - REDVOX_PASSIVE_INGEST_ENABLED=0
+      - REDVOX_PASSIVE_POLL_SECONDS=${REDVOX_PASSIVE_POLL_SECONDS:-60}
+      - REDVOX_MONITORED_STATIONS=${REDVOX_MONITORED_STATIONS:-}
+      - REDVOX_AUTH_TOKEN=${REDVOX_AUTH_TOKEN:-}
+      - REDVOX_MEDIA_ROOT=/app/redvox_gui/media
+      - DB_HOST=db
+      - REDIS_HOST=redis
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-redvox}:${POSTGRES_PASSWORD:-redvox_secure_pass}@db:5432/${POSTGRES_DB:-redvox_db}
+      - REDIS_URL=redis://redis:6379/1
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    volumes:
+      - media_data:/app/redvox_gui/media
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - redvox_net
+
+  # ============================================================================
+  # Celery Beat Scheduler (Passive Automatic RedVox Station Polling)
+  # ============================================================================
+  celery-beat:
+    image: ${REDVOX_IMAGE:-ghcr.io/jaym3141/redvox-python-sdk:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: redvox_celery_beat
+    restart: unless-stopped
+    command: celery -A redvox_gui beat --loglevel=info
+    environment:
+      - DEBUG=${DEBUG:-0}
+      - SECRET_KEY=${SECRET_KEY:-django-insecure-nextgen-redvox-key-change-in-prod}
+      - SKIP_COLLECTSTATIC=1
+      - SKIP_MIGRATE=1
+      - REDVOX_PASSIVE_INGEST_ENABLED=0
+      - REDVOX_PASSIVE_POLL_SECONDS=${REDVOX_PASSIVE_POLL_SECONDS:-60}
+      - REDVOX_MONITORED_STATIONS=${REDVOX_MONITORED_STATIONS:-}
+      - REDVOX_AUTH_TOKEN=${REDVOX_AUTH_TOKEN:-}
       - REDVOX_MEDIA_ROOT=/app/redvox_gui/media
       - DB_HOST=db
       - REDIS_HOST=redis

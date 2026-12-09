@@ -63,9 +63,12 @@
                 align 2–N phones side-by-side for simultaneous multi-stream playback with per-channel muting, and export holistic overlapping merged audio.
             </p>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
             <a href="{% url 'nextgen_player' %}" class="btn btn-danger fw-semibold px-4">
                 <i class="bi bi-play-circle-fill me-1"></i> Launch Audio &amp; Array Studio
+            </a>
+            <a href="{% url 'passive_ingest' %}" class="btn btn-success fw-semibold px-3">
+                <i class="bi bi-cpu-fill me-1"></i> Passive Auto-Ingest &amp; Transcripts
             </a>
             <a href="{% url 'cloud' %}" class="btn btn-outline-light fw-semibold">
                 <i class="bi bi-cloud-arrow-down me-1"></i> Cloud Sync

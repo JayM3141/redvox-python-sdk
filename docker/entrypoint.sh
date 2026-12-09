@@ -34,7 +34,9 @@ mkdir -p \
     "${MEDIA_DIR}/uploads" \
     "${MEDIA_DIR}/samples" \
     "${MEDIA_DIR}/cloud" \
-    "${MEDIA_DIR}/data_windows"
+    "${MEDIA_DIR}/data_windows" \
+    "${MEDIA_DIR}/passive_ingest" \
+    "${MEDIA_DIR}/inbox"
 
 # Seed bundled RedVox API 900 & API 1000 sample packets on first boot if samples dir is empty
 if [ "${REDVOX_SEED_SAMPLES:-1}" != "0" ] && [ -d "/app/redvox/tests/test_data" ]; then
@@ -60,8 +62,8 @@ fi
 # Default "web" command binds to dynamic $PORT for standalone Docker & PaaS platforms
 if [ "$1" = "web" ] || [ -z "$1" ]; then
     APP_PORT="${PORT:-8000}"
-    WORKERS="${GUNICORN_WORKERS:-3}"
-    THREADS="${GUNICORN_THREADS:-2}"
+    WORKERS="${GUNICORN_WORKERS:-1}"
+    THREADS="${GUNICORN_THREADS:-6}"
     TIMEOUT="${GUNICORN_TIMEOUT:-180}"
     echo "=== Starting Gunicorn on 0.0.0.0:${APP_PORT} (workers=${WORKERS}, threads=${THREADS}) ==="
     exec gunicorn \
