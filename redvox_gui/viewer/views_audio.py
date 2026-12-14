@@ -44,6 +44,7 @@ from .cloud_audio_sync import (
 )
 from .multidevice_engine import (
     build_bulk_export_zip,
+    build_bulk_export_zip_file,
     choose_common_sample_rate,
     compute_strict_overlap,
     extract_side_by_side_telemetry,
@@ -208,6 +209,7 @@ def _select_items_from_params(params: Dict[str, Any]):
         year=params.get("year"),
         month=params.get("month"),
         day=params.get("day"),
+        date=params.get("date"),
         start=params.get("start"),
         end=params.get("end"),
         api=params.get("api"),
@@ -236,7 +238,7 @@ def api_audio_catalog(request):
 
     has_filter = any(
         request.GET.get(k) not in (None, "", "ALL")
-        for k in ("year", "month", "day", "stations", "start", "end", "api", "source")
+        for k in ("year", "month", "day", "date", "stations", "start", "end", "api", "source")
     )
     if has_filter:
         items = audio_catalog.query(
@@ -244,6 +246,7 @@ def api_audio_catalog(request):
             year=request.GET.get("year"),
             month=request.GET.get("month"),
             day=request.GET.get("day"),
+            date=request.GET.get("date"),
             start=request.GET.get("start"),
             end=request.GET.get("end"),
             api=request.GET.get("api"),
@@ -439,6 +442,9 @@ def api_audio_cloud_catalog(request):
             station_ids=_as_list(body.get("station_ids")) or None,
             owner=body.get("owner") or None,
             year=body.get("year"),
+            month=body.get("month"),
+            day=body.get("day"),
+            date=body.get("date"),
             start=body.get("start"),
             end=body.get("end"),
             include_public=_as_bool(body.get("include_public"), default=False),
@@ -475,6 +481,10 @@ def api_audio_cloud_sync(request):
         )
 
     station_ids = _as_list(body.get("station_ids") or body.get("stations"))
+    max_files_raw = body.get("max_files")
+    max_files_val = int(max_files_raw) if max_files_raw not in (None, "") else 10000
+    max_chunk_raw = body.get("max_chunk_s")
+    max_chunk_val = int(max_chunk_raw) if max_chunk_raw not in (None, "") else 3600
     try:
         res = sync_cloud_audio(
             cfg,
@@ -482,9 +492,13 @@ def api_audio_cloud_sync(request):
             start=body.get("start"),
             end=body.get("end"),
             year=body.get("year"),
+            month=body.get("month"),
+            day=body.get("day"),
+            date=body.get("date"),
             api_type=str(body.get("api_type", "API_900_1000")),
             correct_query_timing=_as_bool(body.get("correct_query_timing"), default=True),
-            max_files=int(body.get("max_files", 500)),
+            max_chunk_s=max_chunk_val,
+            max_files=max_files_val,
         )
         return JsonResponse({"success": True, **res})
     except ValueError as e:
@@ -581,7 +595,7 @@ def api_audio_bulk_download(request):
                 },
             )
 
-        zip_bytes, info = build_bulk_export_zip(
+        zip_path, info = build_bulk_export_zip_file(
             items,
             mode=mode,
             norm=norm,
@@ -592,9 +606,25 @@ def api_audio_bulk_download(request):
     except ValueError as e:
         return JsonResponse({"success": False, "error": str(e)}, status=400)
 
-    resp = HttpResponse(zip_bytes, content_type="application/zip")
+    zip_size = zip_path.stat().st_size
+
+    def _stream_and_cleanup(path: Path, chunk_size: int = 131072):
+        try:
+            with open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(chunk_size)
+                    if not chunk:
+                        break
+                    yield chunk
+        finally:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    resp = StreamingHttpResponse(_stream_and_cleanup(zip_path), content_type="application/zip")
     resp["Content-Disposition"] = f'attachment; filename="redvox_bulk_{mode}_{stamp}.zip"'
-    resp["Content-Length"] = str(len(zip_bytes))
+    resp["Content-Length"] = str(zip_size)
     resp["X-RedVox-File-Count"] = str(info["file_count"])
     return resp
 

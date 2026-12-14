@@ -58,10 +58,10 @@ def correct_query_timing(
         start_ts, end_ts, station_ids
     )
 
-    station_stats: List[StationStat] = station_stats_resp.station_stats
-
-    if station_stats_resp is None or len(station_stats) == 0:
+    if station_stats_resp is None or not station_stats_resp.station_stats:
         return None
+
+    station_stats: List[StationStat] = station_stats_resp.station_stats
 
     # Ensure sorted
     station_stats.sort(key=lambda stat: stat.packet_start_dt)

@@ -270,7 +270,9 @@ class RedvoxAudioApiViewsTestCase(TestCase):
         resp_zip = self.client.get(url, {"mode": "zip_wav", "track_ids": ids})
         self.assertEqual(resp_zip.status_code, 200)
         self.assertEqual(resp_zip["Content-Type"], "application/zip")
-        with zipfile.ZipFile(io.BytesIO(resp_zip.content), "r") as zf:
+        zip_raw = b"".join(resp_zip.streaming_content) if getattr(resp_zip, "streaming", False) else resp_zip.content
+        resp_zip.close()
+        with zipfile.ZipFile(io.BytesIO(zip_raw), "r") as zf:
             names = zf.namelist()
             self.assertIn("manifest.json", names)
             self.assertIn("manifest.csv", names)

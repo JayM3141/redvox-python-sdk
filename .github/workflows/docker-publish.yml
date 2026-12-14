@@ -31,11 +31,11 @@ env:
 
 jobs:
   # ============================================================================
-  # 1. Build Unified Image, Run Full 47-Test Django Suite Inside Container &
+  # 1. Build Unified Image, Run Full 49-Test Django Suite Inside Container &
   #    Perform Live Standalone Single-Container HTTP + Passive Ingest Smoke Test
   # ============================================================================
   verify-container:
-    name: Build, Test (47 Tests) & Live Smoke Test
+    name: Build, Test (49 Tests) & Live Smoke Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

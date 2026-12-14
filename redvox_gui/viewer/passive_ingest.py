@@ -501,7 +501,7 @@ def poll_station(
     ingest_run: Optional[IngestRun] = None,
     force: bool = False,
     session_creds: Optional[Dict[str, Any]] = None,
-    max_packets_per_poll: int = 200,
+    max_packets_per_poll: int = 2000,
 ) -> Dict[str, Any]:
     """
     Poll a single ``MonitoredStation`` via the RedVox Cloud API:
@@ -615,7 +615,8 @@ def poll_station(
 
             # 3. Station is ONLINE (or force-polled): fetch signed URLs for ONLY new data since watermark
             seen_keys = set()
-            chunks = chunk_time_range(start_s, now_s, 86400)
+            all_url_pairs: List[Tuple[str, str]] = []
+            chunks = chunk_time_range(start_s, now_s, 3600)
             for c_start, c_end in chunks:
                 resp = client.request_data_range(
                     start_ts_s=c_start,
@@ -628,11 +629,10 @@ def poll_station(
                     dk = _extract_data_key_from_url(url)
                     if dk not in seen_keys:
                         seen_keys.add(dk)
-                        signed_urls.append(url)
-                    if len(signed_urls) >= max_packets_per_poll:
-                        break
-                if len(signed_urls) >= max_packets_per_poll:
-                    break
+                        all_url_pairs.append((dk, url))
+            # Sort chronologically by data key so pagination strictly advances in time
+            all_url_pairs.sort(key=lambda pair: pair[0])
+            signed_urls = [u for _, u in all_url_pairs]
     except Exception as e:  # noqa: BLE001
         station.online_status = MonitoredStation.STATUS_ERROR
         station.last_error = str(e)
@@ -654,8 +654,10 @@ def poll_station(
             source_data_key__in=[dk for dk, _ in url_pairs]
         ).values_list("source_data_key", flat=True)
     )
-    new_pairs = [(dk, u) for dk, u in url_pairs if dk not in existing_keys]
-    skipped = len(url_pairs) - len(new_pairs)
+    unseen_pairs = [(dk, u) for dk, u in url_pairs if dk not in existing_keys]
+    hit_cap = bool(max_packets_per_poll and len(unseen_pairs) > max_packets_per_poll)
+    new_pairs = unseen_pairs[:max_packets_per_poll] if hit_cap else unseen_pairs
+    skipped = len(url_pairs) - len(unseen_pairs)
     processed = 0
     failed = 0
 
@@ -703,8 +705,10 @@ def poll_station(
                     logger.warning("Passive packet processing failed for %s: %s", dk, e)
                     failed += 1
 
-    # Advance watermark to now_s if poll succeeded without errors
-    if failed == 0:
+    # Advance watermark to now_s ONLY when all unseen packets in the window were ingested
+    # (when hit_cap is True, process_redvox_packet_file already advanced last_synced_epoch_s
+    # to the latest processed packet's timestamp so the next poll picks up seamlessly with zero data loss!)
+    if failed == 0 and not hit_cap:
         station.last_synced_epoch_s = max(float(station.last_synced_epoch_s or 0.0), float(now_s))
     station.last_error = ""
     station.save(update_fields=[
@@ -720,6 +724,7 @@ def poll_station(
         "processed": processed,
         "skipped": skipped,
         "failed": failed,
+        "has_more": hit_cap,
         "error": "",
     }
 

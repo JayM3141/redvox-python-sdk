@@ -591,13 +591,26 @@ class RedVoxAudioCatalog:
         year: Any = None,
         month: Any = None,
         day: Any = None,
+        date: Any = None,
         start: Any = None,
         end: Any = None,
         api: Optional[str] = None,
         source: Optional[str] = None,
     ) -> List[AudioPacketMetadata]:
-        """Filter packets.  ``year``/``month``/``day`` accept ints or comma separated lists."""
+        """Filter packets. ``date`` accepts ``YYYY-MM-DD``; ``year``/``month``/``day`` accept ints or CSV."""
         self.ensure_scanned()
+        if date and str(date).strip() and str(date).strip().upper() != "ALL":
+            d_clean = str(date).strip()[:10]
+            try:
+                dt_obj = datetime.strptime(d_clean, "%Y-%m-%d")
+                if not year:
+                    year = dt_obj.year
+                if not month:
+                    month = dt_obj.month
+                if not day:
+                    day = dt_obj.day
+            except ValueError:
+                pass
         station_set = _csv_set(stations)
         years = {int(y) for y in _csv_set(year)} if _csv_set(year) else None
         months = {int(m) for m in _csv_set(month)} if _csv_set(month) else None

@@ -25,6 +25,9 @@ import io
 import json
 import logging
 import math
+import os
+import tempfile
+import wave
 import zipfile
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -50,8 +53,11 @@ from .audio_engine import (
 
 logger = logging.getLogger(__name__)
 
-# Maximum single render duration guard (2 hours at 16 kHz ~ 230 MB float32)
-MAX_TIMELINE_SAMPLES = 48000 * 60 * 30  # 30 min at 48 kHz or 90 min at 16 kHz
+# Maximum single render duration guard for in-memory multi-device mixing (30 min at 48 kHz / 90 min at 16 kHz)
+MAX_TIMELINE_SAMPLES = 48000 * 60 * 30
+# Maximum streamed single-file RIFF WAV duration (standard 32-bit RIFF limit ~3.72 GB PCM16:
+# 69+ hours at 8 kHz, 34+ hours at 16 kHz, 11.5 hours at 48 kHz — easily holds a full 24-hour day!)
+MAX_CONTINUOUS_WAV_SAMPLES = 2_000_000_000
 
 
 def _iso(epoch_s: float) -> str:
@@ -400,9 +406,11 @@ def render_continuous_chronological_wav(
     norm: str = "file",
 ) -> Tuple[Path, Dict[str, Any]]:
     """
-    Stitch multiple RedVox audio packets chronologically into a single continuous WAV file.
+    Stream-stitch multiple RedVox audio packets chronologically into a single continuous
+    16-bit PCM WAV file on disk using O(1) memory (scales cleanly to an entire 24-hour day
+    of 1,440–8,640+ `.rdvxm` files).
 
-    - ``gap_mode='skip'``: back-to-back continuous chronological playback with 5ms crossfade.
+    - ``gap_mode='skip'``: back-to-back continuous chronological join with 5ms crossfade.
     - ``gap_mode='pad'``: preserves real-time clock gaps as silence (clamped per gap to ``max_gap_pad_s``).
     """
     ordered = sorted((m for m in items if m.duration_s > 0), key=lambda m: (m.epoch_s, m.station_id))
@@ -411,19 +419,22 @@ def render_continuous_chronological_wav(
 
     rate = choose_common_sample_rate(ordered, requested_rate=target_rate, browser_safe=True)
     sig = "|".join(m.file_id for m in ordered)
-    key = hashlib.sha256(f"cont_{sig}_{rate}_{gap_mode}_{max_gap_pad_s}_{norm}".encode("utf-8")).hexdigest()[:20]
+    key = hashlib.sha256(f"cont_v2_{sig}_{rate}_{gap_mode}_{max_gap_pad_s}_{norm}".encode("utf-8")).hexdigest()[:20]
     cache_path = audio_cache_dir() / f"continuous_{key}.wav"
 
-    total_dur_s = sum(m.duration_s for m in ordered)
-    if cache_path.exists():
+    if cache_path.exists() and cache_path.stat().st_size > 44:
         try:
-            r, d = wavfile.read(str(cache_path))
-            total_dur_s = len(d) / float(r)
+            with wave.open(str(cache_path), "rb") as wf:
+                r = wf.getframerate()
+                n_frames = wf.getnframes()
+                total_dur_s = n_frames / float(r) if r > 0 else 0.0
         except Exception:  # noqa: BLE001
-            pass
+            total_dur_s = sum(m.duration_s for m in ordered)
         return cache_path, {
             "sample_rate_hz": rate,
             "packet_count": len(ordered),
+            "packets_included": len(ordered),
+            "truncated": False,
             "duration_s": round(total_dur_s, 3),
             "duration_formatted": format_duration(total_dur_s),
             "gap_mode": gap_mode,
@@ -431,60 +442,114 @@ def render_continuous_chronological_wav(
             "last_iso": _iso(ordered[-1].end_epoch_s),
         }
 
+    # Optional streaming peak pass for global normalization (zero full-day RAM buffering)
+    global_peak = 0.0
+    if norm == "global":
+        for pkt in ordered:
+            arr_scan = load_resampled_samples(pkt, rate)
+            if arr_scan.size:
+                pk = float(np.max(np.abs(arr_scan)))
+                if pk > global_peak:
+                    global_peak = pk
+
     fade_samples = max(4, min(int(round(rate * 0.005)), 128))
-    segments: List[np.ndarray] = []
     prev_end_s: Optional[float] = None
-    accum_samples = 0
+    pending_tail: Optional[np.ndarray] = None
+    written_samples = 0
+    packets_included = 0
+    truncated = False
 
-    for pkt in ordered:
-        arr = load_resampled_samples(pkt, rate)
-        if arr.size == 0:
-            continue
-        if norm == "file":
-            pk = float(np.max(np.abs(arr)))
-            if pk > 0:
-                arr = arr / pk
+    tmp_path = cache_path.with_suffix(f".{os.getpid()}.tmp.wav")
+    try:
+        with wave.open(str(tmp_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(int(rate))
 
-        if prev_end_s is not None and gap_mode == "pad":
-            gap_s = max(0.0, pkt.epoch_s - prev_end_s)
-            if gap_s > 0.02:
-                pad_s = min(gap_s, max_gap_pad_s)
-                pad_n = int(round(pad_s * rate))
-                if accum_samples + pad_n <= MAX_TIMELINE_SAMPLES:
-                    segments.append(np.zeros(pad_n, dtype=np.float32))
-                    accum_samples += pad_n
-        elif segments and fade_samples > 0 and arr.size > fade_samples and segments[-1].size > fade_samples:
-            # Smooth 5ms crossfade seam between back-to-back files
-            w = np.linspace(0.0, 1.0, fade_samples, dtype=np.float32)
-            prev_seg = segments[-1].copy()
-            prev_seg[-fade_samples:] = prev_seg[-fade_samples:] * (1.0 - w) + arr[:fade_samples] * w
-            segments[-1] = prev_seg
-            arr = arr[fade_samples:]
+            def _write_pcm(arr_f32: np.ndarray) -> None:
+                nonlocal written_samples
+                if arr_f32.size == 0:
+                    return
+                wf.writeframes(to_pcm16(arr_f32).tobytes())
+                written_samples += int(arr_f32.size)
 
-        if accum_samples + arr.size > MAX_TIMELINE_SAMPLES:
-            remaining = MAX_TIMELINE_SAMPLES - accum_samples
-            if remaining > 0:
-                segments.append(arr[:remaining])
-                accum_samples += remaining
-            break
-        segments.append(arr)
-        accum_samples += arr.size
-        prev_end_s = max(prev_end_s or pkt.end_epoch_s, pkt.end_epoch_s)
+            for pkt in ordered:
+                arr = load_resampled_samples(pkt, rate)
+                if arr.size == 0:
+                    continue
+                if norm == "file":
+                    pk = float(np.max(np.abs(arr)))
+                    if pk > 0:
+                        arr = arr / pk
+                elif norm == "global" and global_peak > 0:
+                    arr = arr / global_peak
 
-    combined = np.concatenate(segments) if segments else np.zeros(0, dtype=np.float32)
-    if norm == "global" and combined.size:
-        pk = float(np.max(np.abs(combined)))
-        if pk > 0:
-            combined = combined / pk
+                if prev_end_s is not None and gap_mode == "pad":
+                    if pending_tail is not None:
+                        _write_pcm(pending_tail)
+                        pending_tail = None
+                    gap_s = max(0.0, pkt.epoch_s - prev_end_s)
+                    if gap_s > 0.02:
+                        pad_s = min(gap_s, max_gap_pad_s)
+                        pad_n = min(int(round(pad_s * rate)), max(0, MAX_CONTINUOUS_WAV_SAMPLES - written_samples))
+                        chunk_zeros = np.zeros(min(65536, max(1, pad_n)), dtype=np.int16).tobytes()
+                        rem = pad_n
+                        while rem > 0:
+                            take = min(rem, 65536)
+                            wf.writeframes(chunk_zeros[: take * 2])
+                            written_samples += take
+                            rem -= take
+                elif pending_tail is not None:
+                    if fade_samples > 0 and arr.size > fade_samples and pending_tail.size == fade_samples:
+                        w = np.linspace(0.0, 1.0, fade_samples, dtype=np.float32)
+                        blended = pending_tail * (1.0 - w) + arr[:fade_samples] * w
+                        _write_pcm(blended)
+                        arr = arr[fade_samples:]
+                    else:
+                        _write_pcm(pending_tail)
+                    pending_tail = None
 
-    buf = io.BytesIO()
-    wavfile.write(buf, rate, to_pcm16(combined))
-    cache_path.write_bytes(buf.getvalue())
-    final_dur = combined.size / float(rate) if rate > 0 else 0.0
+                avail = MAX_CONTINUOUS_WAV_SAMPLES - written_samples
+                if avail <= 0:
+                    truncated = True
+                    break
+                if arr.size > avail:
+                    arr = arr[:avail]
+                    truncated = True
 
+                if gap_mode != "pad" and fade_samples > 0 and not truncated and arr.size > fade_samples:
+                    _write_pcm(arr[:-fade_samples])
+                    pending_tail = arr[-fade_samples:].copy()
+                else:
+                    _write_pcm(arr)
+                    pending_tail = None
+
+                packets_included += 1
+                prev_end_s = max(prev_end_s or pkt.end_epoch_s, pkt.end_epoch_s)
+                if truncated:
+                    break
+
+            if pending_tail is not None:
+                avail = MAX_CONTINUOUS_WAV_SAMPLES - written_samples
+                if avail > 0:
+                    _write_pcm(pending_tail[:avail])
+                pending_tail = None
+
+        tmp_path.replace(cache_path)
+    except Exception:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+
+    final_dur = written_samples / float(rate) if rate > 0 else 0.0
     return cache_path, {
         "sample_rate_hz": rate,
         "packet_count": len(ordered),
+        "packets_included": packets_included,
+        "truncated": truncated,
         "duration_s": round(final_dur, 3),
         "duration_formatted": format_duration(final_dur),
         "gap_mode": gap_mode,
@@ -1119,28 +1184,40 @@ def merge_overlapping_audio(
 # ---------------------------------------------------------------------------------------------
 
 
-def build_bulk_export_zip(
+def build_bulk_export_zip_file(
     items: Sequence[AudioPacketMetadata],
     mode: str = "zip_wav",
     norm: str = "file",
     target_rate: Optional[int] = None,
     include_continuous: bool = False,
     gap_mode: str = "skip",
-) -> Tuple[bytes, Dict[str, Any]]:
+    dest_path: Optional[Path] = None,
+) -> Tuple[Path, Dict[str, Any]]:
     """
-    Build a downloadable ZIP archive containing bulk-extracted WAV files and/or raw
+    Stream-build a disk-backed ZIP64 archive containing bulk-extracted WAV files and/or raw
     RedVox packets in strict chronological order, accompanied by ``manifest.json`` and
-    ``manifest.csv`` (and optionally continuous per-station concatenated WAVs).
+    ``manifest.csv`` (and optionally full continuous per-station merged WAVs).
+
+    Writing directly to disk with ``allowZip64=True`` avoids multi-GB RAM spikes when
+    archiving an entire 24-hour day of `.rdvxm` + `.wav` + continuous merged WAVs.
     """
     ordered = sorted((m for m in items if m.duration_s > 0), key=lambda m: (m.epoch_s, m.station_id))
     if not ordered:
         raise ValueError("No audio files matched the selected filters for bulk download.")
 
     mode = (mode or "zip_wav").lower().strip()
-    buf = io.BytesIO()
-    manifest_entries: List[Dict[str, Any]] = []
+    if dest_path is None:
+        fd, tmp_name = tempfile.mkstemp(prefix="rv_bulk_", suffix=".zip", dir=str(audio_cache_dir()))
+        os.close(fd)
+        out_path = Path(tmp_name)
+    else:
+        out_path = Path(dest_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+    manifest_entries: List[Dict[str, Any]] = []
+    continuous_summary: Dict[str, Any] = {}
+
+    with zipfile.ZipFile(str(out_path), mode="w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
         for idx, meta in enumerate(ordered, start=1):
             ts_prefix = meta.dt.strftime("%Y-%m-%d_%H%M%S")
             stem = Path(meta.filename).stem
@@ -1169,10 +1246,12 @@ def build_bulk_export_zip(
             for m in ordered:
                 by_station[m.station_id].append(m)
             for sid, st_pkts in sorted(by_station.items()):
-                cont_path, _ = render_continuous_chronological_wav(
+                cont_path, cont_info = render_continuous_chronological_wav(
                     st_pkts, target_rate=target_rate, gap_mode=gap_mode, norm=norm
                 )
-                zf.write(str(cont_path), arcname=f"continuous/station_{sid}_continuous.wav")
+                cont_arc = f"continuous/station_{sid}_continuous.wav"
+                zf.write(str(cont_path), arcname=cont_arc)
+                continuous_summary[sid] = {"archive_path": cont_arc, **cont_info}
 
         summary = {
             "generated_utc": datetime.now(timezone.utc).isoformat(),
@@ -1182,6 +1261,7 @@ def build_bulk_export_zip(
             "years": sorted({m.year for m in ordered}),
             "total_duration_s": round(sum(m.duration_s for m in ordered), 3),
             "total_duration_formatted": format_duration(sum(m.duration_s for m in ordered)),
+            "continuous": continuous_summary,
             "files": manifest_entries,
         }
         zf.writestr("manifest.json", json.dumps(summary, indent=2))
@@ -1198,11 +1278,38 @@ def build_bulk_export_zip(
             writer.writerow(e)
         zf.writestr("manifest.csv", csv_buf.getvalue())
 
-    return buf.getvalue(), {
+    return out_path, {
         "file_count": len(ordered),
         "stations": sorted({m.station_id for m in ordered}),
         "mode": mode,
+        "continuous": continuous_summary,
     }
+
+
+def build_bulk_export_zip(
+    items: Sequence[AudioPacketMetadata],
+    mode: str = "zip_wav",
+    norm: str = "file",
+    target_rate: Optional[int] = None,
+    include_continuous: bool = False,
+    gap_mode: str = "skip",
+) -> Tuple[bytes, Dict[str, Any]]:
+    """Backwards-compatible in-memory bytes wrapper around ``build_bulk_export_zip_file``."""
+    zip_path, info = build_bulk_export_zip_file(
+        items,
+        mode=mode,
+        norm=norm,
+        target_rate=target_rate,
+        include_continuous=include_continuous,
+        gap_mode=gap_mode,
+    )
+    try:
+        return zip_path.read_bytes(), info
+    finally:
+        try:
+            zip_path.unlink()
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------------------------------------
