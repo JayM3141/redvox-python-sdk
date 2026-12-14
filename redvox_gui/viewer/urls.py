@@ -6,6 +6,7 @@ from . import views
 from . import auth_views
 from . import views_audio
 from . import views_passive
+from . import views_selective
 
 schema_view = get_schema_view(
    openapi.Info(
@@ -55,6 +56,20 @@ urlpatterns = [
     path('api/passive/packets/<int:packet_id>/', views_passive.api_passive_packet_detail, name='api_passive_packet_detail'),
     path('api/passive/packets/<int:packet_id>/artifact/<str:kind>/', views_passive.api_passive_packet_artifact, name='api_passive_packet_artifact'),
     path('api/passive/runs/', views_passive.api_passive_runs, name='api_passive_runs'),
+    path('selective-studio/', views_selective.selective_studio_view, name='selective_studio'),
+    path('api/selective/discover/', views_selective.api_selective_discover, name='api_selective_discover'),
+    path('api/selective/pull_remote/', views_selective.api_selective_pull_remote, name='api_selective_pull_remote'),
+    path('api/selective/merged_transcript/', views_selective.api_selective_merged_transcript, name='api_selective_merged_transcript'),
+    path('api/selective/bundle/', views_selective.api_selective_bundle_download, name='api_selective_bundle_download'),
+    path('api/redpandas/master/', views_selective.api_redpandas_master_table, name='api_redpandas_master_table'),
+    path('api/redpandas/export/', views_selective.api_redpandas_export, name='api_redpandas_export'),
+    path('api/ml/waveform_yamnet/', views_selective.api_waveform_yamnet, name='api_waveform_yamnet'),
+    path('api/report/holistic_pdf/', views_selective.api_holistic_pdf_report, name='api_holistic_pdf_report'),
+    path('api/analytics/correlation_heatmap/', views_selective.api_sensor_correlation_heatmap, name='api_sensor_correlation_heatmap'),
+    path('api/gis/spatial_data/', views_selective.api_gis_spatial_data, name='api_gis_spatial_data'),
+    path('api/gis/star_polygon/', views_selective.api_gis_star_polygon, name='api_gis_star_polygon'),
+    path('api/gis/kml_import/', views_selective.api_gis_kml_import, name='api_gis_kml_import'),
+    path('api/gis/kml_export/', views_selective.api_gis_kml_export, name='api_gis_kml_export'),
     path('samples/', views.samples, name='samples'),
     path('samples/download/<str:filename>/', views.download_sample, name='download_sample'),
     path('api/info/', views.api_info, name='api_info'),

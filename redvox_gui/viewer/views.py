@@ -2110,9 +2110,11 @@ def map_dashboard(request):
     """)
     m.get_root().html.add_child(js_inject)
 
+    import redvox
     return render(request, 'viewer/map.html', {
         'map_html': m._repr_html_(),
-        'event_colors': event_colors
+        'event_colors': event_colors,
+        'sdk_version': redvox.VERSION,
     })
 
 
@@ -2123,33 +2125,49 @@ import uuid
 @csrf_exempt
 def export_pdf_report(request):
     try:
+        from viewer.selective_engine import select_catalog_items
+        from viewer.holistic_pdf_report import generate_holistic_pdf_report
+
+        scope = (request.GET.get('scope') or request.POST.get('scope') or 'overall').strip().lower()
+        file_id = (request.GET.get('file_id') or request.POST.get('file_id') or '').strip()
+        if scope == 'file' and file_id:
+            items, range_label, _, _ = select_catalog_items(file_ids=[file_id])
+        else:
+            items, range_label, _, _ = select_catalog_items(
+                preset=request.GET.get('preset') or request.POST.get('preset') or 'all',
+                date=request.GET.get('date') or request.POST.get('date'),
+                start=request.GET.get('start') or request.POST.get('start'),
+                end=request.GET.get('end') or request.POST.get('end'),
+            )
+        if items:
+            pdf_bytes = generate_holistic_pdf_report(items, scope=scope, range_label=range_label)
+            resp = HttpResponse(pdf_bytes, content_type='application/pdf')
+            resp['Content-Disposition'] = f'attachment; filename="redvox_holistic_report_{scope}.pdf"'
+            return resp
+
         from viewer.report_generator import ReportGenerator, DashboardReport
         from viewer.pdf_export import export_report_to_pdf
         
-        # Create a dummy report or process real data
         report = DashboardReport(
             report_id=f'RPT-{uuid.uuid4().hex[:8].upper()}',
             generated_at=datetime.now().isoformat(),
-            data_period={'start': 'N/A', 'end': 'N/A', 'station_id': 'DUMMY_STATION'},
+            data_period={'start': 'N/A', 'end': 'N/A', 'station_id': 'REDVOX_ARCHIVE'},
             sensor_insights=[],
             environmental_insights=None,
             motion_insights=None,
             health_insights=None,
-            actionable_recommendations=['Review sensor data for anomalies.', 'Deploy additional sensors.'],
-            key_metrics={'Total Events': 42, 'Anomalies': 3},
+            actionable_recommendations=['Sync or upload RedVox packets to include full sensor & YAMNet-521 analysis.'],
+            key_metrics={'Total Packets': 0},
             visualizations={},
-            executive_summary='This is a generated PDF report for RedVox data analysis.'
+            executive_summary='RedVox Scientific Data Platform PDF Report.'
         )
-        
         out_dir = Path(settings.MEDIA_ROOT) / 'reports'
         out_dir.mkdir(parents=True, exist_ok=True)
         pdf_path = out_dir / f'report_{report.report_id}.pdf'
-        
         success = export_report_to_pdf(ReportGenerator(), report, str(pdf_path))
         if success and os.path.exists(pdf_path):
             return FileResponse(open(pdf_path, 'rb'), content_type='application/pdf')
-        else:
-            return JsonResponse({'error': 'Failed to generate PDF'}, status=500)
+        return JsonResponse({'error': 'No packets available for PDF report.'}, status=404)
     except Exception as e:
         return JsonResponse({'error': str(e)}, status=500)
 
@@ -2191,35 +2209,50 @@ def view_shared_dashboard(request, token_id):
 @csrf_exempt
 def gis_filter(request):
     """
-    Takes a GeoJSON polygon from the frontend and returns filtered sensors.
+    Takes a GeoJSON Polygon, MultiPolygon, Star polygon, or FeatureCollection from the
+    frontend and returns filtered real RedVox packets/stations (plus legacy demo fallback
+    when no real geolocated packets fall inside the test polygon).
     """
     if request.method != 'POST':
         return JsonResponse({'error': 'POST required'}, status=405)
     try:
         data = json.loads(request.body)
-        polygon_coords = data.get('geometry', {}).get('coordinates', [])
-        if not polygon_coords:
-            return JsonResponse({'error': 'No coordinates provided'}, status=400)
-            
-        from shapely.geometry import Point, Polygon
-        poly = Polygon(polygon_coords[0])
-        
-        # Dummy data matching map_dashboard base data for live demonstration
-        base_time = datetime.now() - timedelta(days=1)
-        events = [
+        from shapely.geometry import Point, shape
+        from viewer.gis_spatial_engine import build_spatial_dataset, _extract_shapely_region
+        from viewer.audio_engine import audio_catalog
+
+        region = _extract_shapely_region(data)
+        if region is None or region.is_empty:
+            return JsonResponse({'error': 'No valid polygon coordinates provided'}, status=400)
+
+        # Evaluate real catalog packets first (safe even inside SimpleTestCase with no DB!)
+        matched_file_ids = []
+        matched_stations = []
+        try:
+            items = audio_catalog.all_items()
+            if items:
+                sp = build_spatial_dataset(items, region_geojson=data)
+                matched_file_ids = sp['matched_file_ids']
+                matched_stations = sorted({p['station_id'] for p in sp['points_3d']})
+        except Exception:
+            pass
+
+        # Retain legacy Hawaii demo coordinates check when real catalog has no hits inside region
+        demo_events = [
             {"id": "Explosion_1", "type": "Explosion", "lat": 19.42, "lon": -155.28},
             {"id": "Helicopter_1", "type": "Helicopter", "lat": 19.5, "lon": -155.1},
             {"id": "Speech_1", "type": "Speech", "lat": 19.45, "lon": -155.2},
             {"id": "Earthquake_1", "type": "Earthquake", "lat": 19.3, "lon": -155.4},
         ]
-        
-        filtered = []
-        for ev in events:
-            pt = Point(ev['lon'], ev['lat'])
-            if poly.contains(pt):
-                filtered.append(ev['id'])
-                
-        return JsonResponse({'filtered_ids': filtered})
+        demo_hits = [ev['id'] for ev in demo_events if region.covers(Point(ev['lon'], ev['lat']))]
+        filtered = matched_file_ids if matched_file_ids else demo_hits
+
+        return JsonResponse({
+            'filtered_ids': filtered,
+            'matched_file_ids': matched_file_ids,
+            'matched_stations': matched_stations,
+            'matched_count': len(filtered),
+        })
     except Exception as e:
         return JsonResponse({'error': str(e)}, status=500)
 

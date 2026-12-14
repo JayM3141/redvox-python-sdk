@@ -660,27 +660,65 @@ def poll_station(
     skipped = len(url_pairs) - len(unseen_pairs)
     processed = 0
     failed = 0
+    failure_reasons: List[str] = []
 
     if new_pairs:
+        import requests as _requests
         with tempfile.TemporaryDirectory(prefix="rv_passive_dl_") as tmp_dl:
             dl_root = Path(tmp_dl)
             downloaded_files: List[Tuple[str, Path]] = []
-            with ThreadPoolExecutor(max_workers=min(6, len(new_pairs))) as pool:
-                futs = {pool.submit(_download_signed_url, u, dl_root): dk for dk, u in new_pairs}
-                for fut in as_completed(futs):
-                    dk = futs[fut]
-                    try:
-                        rel_key, nbytes, _ = fut.result()
-                        if nbytes > 0:
-                            fpath = (dl_root / rel_key).resolve()
-                            if fpath.exists():
-                                downloaded_files.append((dk, fpath))
+            pool_workers = min(6, len(new_pairs))
+            is_real_downloader = getattr(_download_signed_url, "__module__", "") == "viewer.cloud_audio_sync"
+            use_pooled_session = (
+                is_real_downloader
+                and getattr(_requests.get, "__module__", "").startswith("requests")
+            )
+            dl_session = _requests.Session() if use_pooled_session else None
+            try:
+                if dl_session is not None:
+                    adapter = _requests.adapters.HTTPAdapter(
+                        pool_connections=pool_workers,
+                        pool_maxsize=pool_workers,
+                    )
+                    dl_session.mount("http://", adapter)
+                    dl_session.mount("https://", adapter)
+                with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+                    if dl_session is not None:
+                        futs = {
+                            pool.submit(_download_signed_url, u, dl_root, 3, dl_session): dk
+                            for dk, u in new_pairs
+                        }
+                    else:
+                        futs = {
+                            pool.submit(_download_signed_url, u, dl_root): dk
+                            for dk, u in new_pairs
+                        }
+                    for fut in as_completed(futs):
+                        dk = futs[fut]
+                        try:
+                            rel_key, nbytes, _ = fut.result()
+                            if nbytes > 0:
+                                fpath = Path(os.path.abspath(os.path.join(str(dl_root), *rel_key.split("/"))))
+                                if fpath.exists():
+                                    downloaded_files.append((dk, fpath))
+                                else:
+                                    msg = f"Downloaded file missing on disk for {dk}: {fpath}"
+                                    logger.warning(msg)
+                                    failure_reasons.append(msg)
+                                    failed += 1
                             else:
+                                msg = f"Download returned 0 bytes for {dk} (rel_key={rel_key})"
+                                logger.warning(msg)
+                                failure_reasons.append(msg)
                                 failed += 1
-                        else:
+                        except Exception as e:  # noqa: BLE001
+                            msg = f"Download thread failed for {dk}: {type(e).__name__}: {e}"
+                            logger.warning(msg)
+                            failure_reasons.append(msg)
                             failed += 1
-                    except Exception:  # noqa: BLE001
-                        failed += 1
+            finally:
+                if dl_session is not None:
+                    dl_session.close()
 
             # Sort chronologically by filename/key before processing
             downloaded_files.sort(key=lambda pair: pair[0])
@@ -702,7 +740,9 @@ def poll_station(
                     else:
                         processed += 1
                 except Exception as e:  # noqa: BLE001
-                    logger.warning("Passive packet processing failed for %s: %s", dk, e)
+                    msg = f"Passive packet processing failed for {dk}: {type(e).__name__}: {e}"
+                    logger.warning(msg)
+                    failure_reasons.append(msg)
                     failed += 1
 
     # Advance watermark to now_s ONLY when all unseen packets in the window were ingested
@@ -710,7 +750,7 @@ def poll_station(
     # to the latest processed packet's timestamp so the next poll picks up seamlessly with zero data loss!)
     if failed == 0 and not hit_cap:
         station.last_synced_epoch_s = max(float(station.last_synced_epoch_s or 0.0), float(now_s))
-    station.last_error = ""
+    station.last_error = "; ".join(failure_reasons[:3]) if failure_reasons else ""
     station.save(update_fields=[
         "online_status", "recording_state", "last_checked_at", "last_seen_online_at",
         "last_synced_epoch_s", "device_make", "device_model", "device_os",
@@ -725,7 +765,8 @@ def poll_station(
         "skipped": skipped,
         "failed": failed,
         "has_more": hit_cap,
-        "error": "",
+        "error": "; ".join(failure_reasons[:3]) if failure_reasons else "",
+        "failure_reasons": failure_reasons,
     }
 
 

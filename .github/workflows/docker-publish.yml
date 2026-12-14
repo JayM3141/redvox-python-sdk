@@ -31,11 +31,11 @@ env:
 
 jobs:
   # ============================================================================
-  # 1. Build Unified Image, Run Full 49-Test Django Suite Inside Container &
-  #    Perform Live Standalone Single-Container HTTP + Passive Ingest Smoke Test
+  # 1. Build Unified Image, Run Full 53-Test Django Suite Inside Container &
+  #    Perform Live Standalone Single-Container HTTP + Passive/Selective Smoke Test
   # ============================================================================
   verify-container:
-    name: Build, Test (49 Tests) & Live Smoke Test
+    name: Build, Test (53 Tests) & Live Smoke Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -88,7 +88,7 @@ jobs:
           [ "$(docker inspect --format='{{.State.Health.Status}}' redvox_smoke)" = "healthy" ]
 
           echo "Verifying core UI & API endpoints..."
-          for path in "/" "/nextgen/" "/nextgen/spa/" "/passive-ingest/" "/cloud/" "/api/info/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/swagger/"; do
+          for path in "/" "/nextgen/" "/nextgen/spa/" "/passive-ingest/" "/selective-studio/" "/map/" "/cloud/" "/api/info/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/api/selective/discover/" "/api/redpandas/master/" "/api/gis/spatial_data/" "/swagger/"; do
             code=$(curl -sS -o /dev/null -w "%{http_code}" "http://127.0.0.1:8000${path}")
             echo "GET ${path} -> HTTP ${code}"
             [ "$code" = "200" ]
@@ -110,6 +110,13 @@ jobs:
           curl -fsS "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/rdvxm/" -o /tmp/ci_pkt.rdvxm && test -s /tmp/ci_pkt.rdvxm
           curl -fsS "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/wav/" -o /tmp/ci_pkt.wav && test -s /tmp/ci_pkt.wav
           curl -fsS "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/transcript_txt/" | grep -q "SPEAKER_02"
+
+          # Verify Selective Studio YAMNet-521 Waveform, RedPandas Export, Holistic PDF & GIS KML/Star endpoints
+          curl -fsS "http://127.0.0.1:8000/api/ml/waveform_yamnet/?preset=all" | grep -q '"total_yamnet_classes": 521'
+          curl -fsS "http://127.0.0.1:8000/api/report/holistic_pdf/?scope=overall" -o /tmp/ci_holistic.pdf && head -c 5 /tmp/ci_holistic.pdf | grep -q "%PDF-"
+          curl -fsS "http://127.0.0.1:8000/api/gis/kml_export/?preset=all&format=kml" | grep -q "<kml"
+          curl -fsS -X POST http://127.0.0.1:8000/api/gis/star_polygon/ \
+            -H "Content-Type: application/json" -d '{"center_lat":21.2969,"center_lon":-157.8171,"outer_radius_km":5,"points":5}' | grep -q '"shape": "star"'
 
           curl -fsS http://127.0.0.1:8000/api/audio/catalog/ | grep -q "2026"
           curl -fsS -X POST http://127.0.0.1:8000/api/audio/multidevice/demo_array/ \

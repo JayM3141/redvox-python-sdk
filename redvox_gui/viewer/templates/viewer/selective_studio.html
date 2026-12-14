@@ -1,0 +1,739 @@
+{% extends "viewer/base.html" %}
+{% block title %}Selective Extraction, RedPandas &amp; YAMNet-521 Studio | RedVox SDK GUI{% endblock %}
+{% block nav_selective %}active{% endblock %}
+{% block nav_version %}{{ sdk_version }}{% endblock %}
+{% block sdk_version %}{{ sdk_version }}{% endblock %}
+
+{% block content %}
+<style>
+    .studio-hero {
+        background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #3b1224 100%);
+        color: #f8fafc;
+        border-radius: 14px;
+        padding: 1.45rem 1.75rem;
+        box-shadow: 0 10px 28px rgba(15, 23, 42, 0.22);
+    }
+    .preset-btn.active {
+        background: #e84855 !important;
+        border-color: #e84855 !important;
+        color: #fff !important;
+    }
+    .wf-canvas-box {
+        background: #0b1120;
+        border-radius: 12px;
+        padding: 0.75rem;
+        border: 1px solid #1e293b;
+        position: relative;
+    }
+    .corr-cell {
+        font-family: ui-monospace, Menlo, Consolas, monospace;
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-align: center;
+        padding: 0.35rem 0.4rem !important;
+    }
+    .rp-table th {
+        white-space: nowrap;
+        font-size: 0.74rem;
+        background: #1a2744;
+        color: #fff;
+        position: sticky;
+        top: 0;
+        z-index: 2;
+    }
+    .rp-table td {
+        font-size: 0.76rem;
+        white-space: nowrap;
+    }
+    .band-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border-radius: 999px;
+        padding: 2px 10px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: #fff;
+    }
+</style>
+
+<div id="selective-app">
+{% verbatim %}
+    <!-- Hero Banner -->
+    <div class="studio-hero mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <div class="d-flex flex-wrap gap-2 mb-2">
+                    <span class="badge bg-danger">SELECTIVE EXTRACTION</span>
+                    <span class="badge bg-info text-dark">REDPANDAS MASTER TABLE</span>
+                    <span class="badge bg-warning text-dark">YAMNET 521-CLASS ML</span>
+                    <span class="badge bg-success">MERGED AUDIO + SENSORS + TRANSCRIPT + PDF</span>
+                </div>
+                <h3 class="fw-bold mb-1">Selective Extraction, Merged Data, RedPandas &amp; Holistic Report Studio</h3>
+                <p class="text-white-50 small mb-0">
+                    Browse available local or remote RedVox Cloud files before downloading, select exact files or date-range windows
+                    (12h, 1d, 3d, 7d, 1 month, all, custom), extract both individual &amp; merged audio/sensor/transcript packages,
+                    inspect YAMNet-521 waveform classifications, export CSV/Excel/Parquet/JSON, and generate holistic PDF reports.
+                </p>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <a :href="pdfUrl('overall')" class="btn btn-outline-light btn-sm fw-semibold">
+                    <i class="bi bi-file-earmark-pdf me-1"></i> Overall Archive PDF
+                </a>
+                <a :href="pdfUrl('range')" class="btn btn-danger btn-sm fw-semibold">
+                    <i class="bi bi-file-earmark-pdf-fill me-1"></i> Selected Range PDF
+                </a>
+                <a :href="bundleUrl()" class="btn btn-success btn-sm fw-semibold">
+                    <i class="bi bi-file-earmark-zip-fill me-1"></i> Full Holistic Bundle (ZIP64)
+                </a>
+            </div>
+        </div>
+        <div v-if="notice" class="alert mt-3 mb-0 py-2 px-3 small" :class="noticeErr ? 'alert-danger' : 'alert-info'">
+            {{ notice }}
+        </div>
+    </div>
+
+    <!-- Global Selective Date-Range & Filter Bar -->
+    <div class="card mb-4">
+        <div class="card-body">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                <div class="d-flex flex-wrap align-items-center gap-1">
+                    <span class="small fw-bold text-muted me-2">DATE RANGE PRESET:</span>
+                    <button v-for="p in presets" :key="p.key"
+                            @click="selectPreset(p.key)"
+                            class="btn btn-sm btn-outline-dark preset-btn"
+                            :class="{active: query.preset === p.key}">
+                        {{ p.label }}
+                    </button>
+                </div>
+                <div class="btn-group btn-group-sm">
+                    <button @click="sourceMode = 'local'; discoverFiles()" class="btn" :class="sourceMode === 'local' ? 'btn-dark' : 'btn-outline-dark'">
+                        <i class="bi bi-hdd me-1"></i> Local / Synced Catalog
+                    </button>
+                    <button @click="sourceMode = 'remote'" class="btn" :class="sourceMode === 'remote' ? 'btn-primary' : 'btn-outline-primary'">
+                        <i class="bi bi-cloud-check me-1"></i> Remote RedVox Cloud API (Browse Before Download)
+                    </button>
+                </div>
+            </div>
+
+            <div class="row g-2 align-items-end">
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Station ID(s)</label>
+                    <input v-model="query.stations" type="text" class="form-control form-control-sm" placeholder="All or CSV e.g. 20260001">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Specific Date / Month</label>
+                    <input v-model="query.date" type="text" class="form-control form-control-sm" placeholder="YYYY-MM-DD or YYYY-MM">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold mb-1">Custom Start (UTC ISO)</label>
+                    <input v-model="query.start" type="text" class="form-control form-control-sm" placeholder="e.g. 2026-07-15T00:00:00Z">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold mb-1">Custom End (UTC ISO)</label>
+                    <input v-model="query.end" type="text" class="form-control form-control-sm" placeholder="e.g. 2026-07-15T12:00:00Z">
+                </div>
+                <div class="col-md-2">
+                    <button @click="discoverFiles()" :disabled="busy" class="btn btn-primary btn-sm w-100 fw-semibold">
+                        <i class="bi bi-search me-1"></i> {{ sourceMode === 'remote' ? 'Discover Cloud Files' : 'Load Range' }}
+                    </button>
+                </div>
+            </div>
+
+            <!-- Remote RedVox Cloud Auth Row (only shown when browsing Remote Cloud API) -->
+            <div v-if="sourceMode === 'remote'" class="row g-2 mt-2 pt-2 border-top align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold mb-1">RedVox Cloud Auth Token</label>
+                    <input v-model="cloudCreds.auth_token" type="password" class="form-control form-control-sm" placeholder="Uses session/env token if blank">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Cloud Email (opt)</label>
+                    <input v-model="cloudCreds.username" type="email" class="form-control form-control-sm" placeholder="user@example.com">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Password (opt)</label>
+                    <input v-model="cloudCreds.password" type="password" class="form-control form-control-sm">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">API Type</label>
+                    <select v-model="cloudCreds.api_type" class="form-select form-select-sm">
+                        <option value="API_900_1000">API 900 + 1000</option>
+                        <option value="API_1000">API 1000 (.rdvxm)</option>
+                        <option value="API_900">API 900 (.rdvxz)</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <button @click="pullSelectedRemote()" :disabled="busy || selectedRemoteUrls.length === 0" class="btn btn-success btn-sm w-100 fw-semibold">
+                        <i class="bi bi-cloud-arrow-down-fill me-1"></i> Pull ONLY {{ selectedRemoteUrls.length }} Selected File(s)
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Workspace Tabs -->
+    <ul class="nav nav-pills mb-3 gap-2">
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: tab === 'files'}" @click="tab = 'files'">
+                <i class="bi bi-check2-square me-1"></i> Selective Files &amp; Merged Transcript ({{ files.length }})
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: tab === 'waveform'}" @click="tab = 'waveform'; loadWaveformYamnet()">
+                <i class="bi bi-soundwave me-1"></i> Waveform + YAMNet (521 Classes)
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: tab === 'redpandas'}" @click="tab = 'redpandas'; loadRedPandasTable()">
+                <i class="bi bi-table me-1"></i> RedPandas Master Table &amp; Exports
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: tab === 'heatmap'}" @click="tab = 'heatmap'; loadCorrelationHeatmap()">
+                <i class="bi bi-grid-3x3-gap-fill me-1"></i> Sensor &amp; Cross-Sensor Correlation Heatmap
+            </button>
+        </li>
+    </ul>
+
+    <!-- TAB 1: Selective File List + Merged Audio & Unified Merged Transcription -->
+    <div v-if="tab === 'files'">
+        <div class="row g-4">
+            <div class="col-lg-7">
+                <div class="card">
+                    <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <span>
+                            <i class="bi bi-folder-check me-1"></i>
+                            Available Files &mdash; {{ rangeLabel || 'All Files' }} ({{ selectedCount }} / {{ files.length }} selected)
+                        </span>
+                        <div class="d-flex gap-1">
+                            <button @click="toggleSelectAll(true)" class="btn btn-outline-light btn-sm py-0">Select All</button>
+                            <button @click="toggleSelectAll(false)" class="btn btn-outline-secondary btn-sm py-0 text-white">Clear</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive" style="max-height: 440px; overflow-y: auto;">
+                        <table class="table table-sm table-hover align-middle mb-0 small">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th style="width: 32px;"></th>
+                                    <th>UTC Timestamp</th>
+                                    <th>Station</th>
+                                    <th>File</th>
+                                    <th>Dur / Status</th>
+                                    <th class="text-end">Single-File Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-if="files.length === 0">
+                                    <td colspan="6" class="text-center py-4 text-muted">
+                                        No files matched. Adjust range or load demo packets from <a href="/passive-ingest/">Passive Auto-Ingest</a> or <a href="/nextgen/">Audio Studio</a>.
+                                    </td>
+                                </tr>
+                                <tr v-for="f in files" :key="f.id || f.data_key">
+                                    <td>
+                                        <input v-if="sourceMode === 'local'" type="checkbox" class="form-check-input" :value="f.id" v-model="selectedIds">
+                                        <input v-else type="checkbox" class="form-check-input" :value="f.signed_url" v-model="selectedRemoteUrls">
+                                    </td>
+                                    <td class="font-monospace" style="font-size: 0.72rem;">{{ (f.timestamp_iso || f.timestamp_utc || '').slice(0, 19).replace('T', ' ') }}</td>
+                                    <td><span class="badge bg-dark">{{ f.station_id }}</span></td>
+                                    <td class="text-truncate" style="max-width: 190px;" :title="f.filename">{{ f.filename }}</td>
+                                    <td>
+                                        <span v-if="sourceMode === 'local'">{{ f.duration_s ? f.duration_s.toFixed(1) + 's' : '—' }} &middot; {{ f.api_version }}</span>
+                                        <span v-else class="badge" :class="f.already_local ? 'bg-success' : 'bg-info text-dark'">{{ f.already_local ? 'Downloaded' : 'Remote Only' }}</span>
+                                    </td>
+                                    <td class="text-end" v-if="sourceMode === 'local'">
+                                        <div class="btn-group btn-group-sm">
+                                            <button @click="inspectSingleWaveform(f.id)" class="btn btn-outline-primary py-0 px-1" title="YAMNet-521 Waveform"><i class="bi bi-soundwave"></i></button>
+                                            <a :href="'/api/audio/download/' + f.id + '/'" class="btn btn-outline-dark py-0 px-1" title="Download WAV"><i class="bi bi-music-note"></i></a>
+                                            <a :href="'/api/report/holistic_pdf/?scope=file&file_id=' + encodeURIComponent(f.id)" class="btn btn-outline-danger py-0 px-1" title="Single-File Holistic PDF"><i class="bi bi-file-pdf"></i></a>
+                                        </div>
+                                    </td>
+                                    <td v-else class="text-end small text-muted">{{ f.api_version }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Panel: Single Merged Audio + Single Merged Transcript + Merged Sensor Exports -->
+            <div class="col-lg-5">
+                <div class="card mb-3">
+                    <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-layers-fill me-1"></i> Merged Audio &amp; Unified Transcript for Selection</span>
+                        <select v-model="gapMode" class="form-select form-select-sm w-auto bg-dark text-white border-0 py-0">
+                            <option value="skip">Seamless Join</option>
+                            <option value="pad">Real-Time Silence Pad</option>
+                        </select>
+                    </div>
+                    <div class="card-body">
+                        <div class="d-flex flex-wrap gap-2 mb-3">
+                            <button @click="runMergedAudioAndTranscript()" :disabled="busy || sourceMode !== 'local' || files.length === 0" class="btn btn-danger btn-sm fw-semibold flex-grow-1">
+                                <i class="bi bi-mic-fill me-1"></i> Build Merged Audio + Unified Transcript
+                            </button>
+                            <a :href="bundleUrl()" class="btn btn-success btn-sm fw-semibold">
+                                <i class="bi bi-download me-1"></i> ZIP64 Bundle
+                            </a>
+                        </div>
+
+                        <div v-if="mergedResult">
+                            <div class="small mb-2">
+                                <strong>Merged Stream:</strong> {{ mergedResult.continuous_info.packet_count }} file(s),
+                                {{ mergedResult.continuous_info.duration_formatted }} @ {{ mergedResult.continuous_info.sample_rate_hz }} Hz
+                                &bull; <strong>{{ mergedResult.transcript.diarization.speaker_count }} Speaker(s)</strong>
+                            </div>
+                            <audio controls :src="mergedWavUrl()" class="w-100 mb-2" style="height: 36px;"></audio>
+                            <div class="d-flex flex-wrap gap-1 mb-2">
+                                <a :href="mergedWavUrl(true)" class="btn btn-outline-primary btn-sm py-0">Download Merged .wav</a>
+                                <a :href="mergedTranscriptTxtUrl()" class="btn btn-outline-success btn-sm py-0">Download Merged .transcript.txt</a>
+                                <a :href="exportUrl('merged_sensors', 'parquet')" class="btn btn-outline-dark btn-sm py-0">Merged Sensors .parquet</a>
+                                <a :href="exportUrl('merged_sensors', 'csv')" class="btn btn-outline-secondary btn-sm py-0">Merged Sensors .csv</a>
+                            </div>
+                            <pre style="max-height: 250px; font-size: 0.72rem;" class="mb-0">{{ mergedResult.transcript_txt }}</pre>
+                        </div>
+                        <div v-else class="text-muted small py-3 text-center">
+                            Click <strong>Build Merged Audio + Unified Transcript</strong> to join all selected files into one continuous WAV, run YAMNet-521 sound labeling, and create a single diarized transcript tagged with source file boundaries.
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 2: Audio Waveform + RedVox ML YAMNet (521-Class) Classification Overlay -->
+    <div v-if="tab === 'waveform'">
+        <div class="card">
+            <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span><i class="bi bi-soundwave me-1"></i> Audio Waveform + RedVox ML YAMNet (521 AudioSet Classes)</span>
+                <div class="d-flex gap-2 align-items-center">
+                    <select v-model="waveformTargetFileId" @change="loadWaveformYamnet()" class="form-select form-select-sm bg-dark text-white border-secondary" style="max-width: 280px;">
+                        <option value="">Merged Audio (Selected Date Range)</option>
+                        <option v-for="f in files" :key="f.id" :value="f.id">{{ f.station_id }} &mdash; {{ f.filename }}</option>
+                    </select>
+                    <button @click="loadWaveformYamnet()" :disabled="busy" class="btn btn-danger btn-sm">Classify</button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div v-if="yamnetData">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 small">
+                        <div>
+                            <span class="badge bg-info text-dark me-1">{{ yamnetData.engine }}</span>
+                            <span class="badge bg-dark me-1">{{ yamnetData.total_yamnet_classes }} AudioSet Classes</span>
+                            <strong>Duration:</strong> {{ yamnetData.duration_s }}s @ {{ yamnetData.sample_rate_hz }} Hz
+                        </div>
+                        <div v-if="hoverBand" class="badge bg-warning text-dark">
+                            {{ hoverBand.start_s }}s–{{ hoverBand.end_s }}s: #{{ hoverBand.class_index }} {{ hoverBand.label }} ({{ Math.round(hoverBand.confidence * 100) }}%)
+                        </div>
+                    </div>
+
+                    <div class="wf-canvas-box mb-3">
+                        <canvas ref="wfCanvas" width="1100" height="240" class="w-100" style="height: 240px; display: block; cursor: crosshair;" @mousemove="onWaveformHover"></canvas>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <span v-for="b in (yamnetData.top_classes || []).slice(0, 8)" :key="b.label" class="band-chip" :style="{backgroundColor: b.color}">
+                            #{{ b.class_index }} {{ b.label }} ({{ Math.round(b.max_confidence * 100) }}%)
+                        </span>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-sm table-striped small mb-0">
+                            <thead class="table-light">
+                                <tr><th>YAMNet Index</th><th>AudioSet Class (521)</th><th>Category</th><th>Peak Confidence</th><th>Mean Confidence</th><th>Windows</th></tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="c in yamnetData.top_classes" :key="c.label">
+                                    <td class="font-monospace">#{{ c.class_index }}</td>
+                                    <td class="fw-bold">{{ c.label }}</td>
+                                    <td><span class="badge" :style="{backgroundColor: c.color}">{{ c.category }}</span></td>
+                                    <td>{{ (c.max_confidence * 100).toFixed(1) }}%</td>
+                                    <td>{{ (c.mean_confidence * 100).toFixed(1) }}%</td>
+                                    <td>{{ c.occurrences }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div v-else class="text-center py-5 text-muted small">Click <strong>Classify</strong> to render the audio waveform with overlaid YAMNet 521-class annotations.</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 3: RedPandas Master Table & Multi-Format Exports -->
+    <div v-if="tab === 'redpandas'">
+        <div class="card">
+            <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <i class="bi bi-table me-1"></i> RedPandas Master Table ({{ rpTable.row_count }} files &bull; {{ rpTable.merged_sensor_rows }} merged sensor rows)
+                    <span class="badge bg-success ms-2" v-if="rpTable.redpandas_available">RedPandas Active</span>
+                </div>
+                <div class="d-flex flex-wrap gap-1">
+                    <a :href="exportUrl('master', 'csv')" class="btn btn-outline-light btn-sm py-0">Master CSV</a>
+                    <a :href="exportUrl('master', 'xlsx')" class="btn btn-success btn-sm py-0">Master Excel (.xlsx)</a>
+                    <a :href="exportUrl('master', 'parquet')" class="btn btn-info text-dark btn-sm py-0 fw-semibold">Master Parquet</a>
+                    <a :href="exportUrl('master', 'json')" class="btn btn-warning text-dark btn-sm py-0">Master JSON</a>
+                    <span class="text-white-50 mx-1">|</span>
+                    <a :href="exportUrl('merged_sensors', 'parquet')" class="btn btn-outline-info btn-sm py-0">Merged Sensors Parquet</a>
+                    <a :href="exportUrl('merged_sensors', 'xlsx')" class="btn btn-outline-success btn-sm py-0">Merged Sensors Excel</a>
+                </div>
+            </div>
+            <div class="card-body p-2">
+                <div class="mb-2 d-flex gap-2">
+                    <input v-model="rpSearch" type="text" class="form-control form-control-sm" placeholder="Filter RedPandas master table by station, device, YAMNet class, transcript..." style="max-width: 420px;">
+                    <button @click="loadRedPandasTable()" :disabled="busy" class="btn btn-primary btn-sm">Refresh Table</button>
+                </div>
+                <div class="table-responsive" style="max-height: 480px; overflow: auto;">
+                    <table class="table table-sm table-bordered table-hover rp-table mb-0">
+                        <thead>
+                            <tr>
+                                <th>UTC Start</th><th>Station</th><th>Device</th><th>Dur(s)</th>
+                                <th>RMS dB</th><th>Freq Hz</th><th>YAMNet-521 Top</th><th>Score</th>
+                                <th>Pressure kPa</th><th>Accel |a|</th><th>Light lux</th><th>Lat / Lon</th><th>Speakers</th><th>Files</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="r in filteredRpRows" :key="r.file_id + r.packet_start_utc">
+                                <td class="font-monospace">{{ (r.packet_start_utc || '').slice(0, 19).replace('T', ' ') }}</td>
+                                <td class="fw-bold">{{ r.station_id }}</td>
+                                <td>{{ r.device }}</td>
+                                <td>{{ r.duration_s }}</td>
+                                <td>{{ r.audio_rms_db ?? '—' }}</td>
+                                <td>{{ r.dominant_freq_hz ?? '—' }}</td>
+                                <td><span class="badge bg-primary">{{ r.yamnet_top_class || '—' }}</span></td>
+                                <td>{{ r.yamnet_top_score ? Math.round(r.yamnet_top_score * 100) + '%' : '—' }}</td>
+                                <td>{{ r.pressure_mean_kpa ?? '—' }}</td>
+                                <td>{{ r.accel_mag_mean ?? '—' }}</td>
+                                <td>{{ r.light_mean_lux ?? '—' }}</td>
+                                <td>{{ r.latitude != null ? (r.latitude.toFixed(4) + ', ' + r.longitude.toFixed(4)) : '—' }}</td>
+                                <td>{{ r.speaker_count }}</td>
+                                <td>
+                                    <a :href="'/api/report/holistic_pdf/?scope=file&file_id=' + encodeURIComponent(r.file_id)" class="btn btn-outline-danger btn-sm py-0 px-1" title="Individual PDF">PDF</a>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 4: Sensor & Cross-Sensor Correlation Heatmap -->
+    <div v-if="tab === 'heatmap'">
+        <div class="card">
+            <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span><i class="bi bi-grid-3x3-gap-fill me-1"></i> Sensor &amp; Cross-Sensor Correlation Heatmap</span>
+                <div class="d-flex gap-2">
+                    <select v-model="corrOpts.mode" @change="loadCorrelationHeatmap()" class="form-select form-select-sm bg-dark text-white border-secondary">
+                        <option value="sensor">Multi-Sensor Channels</option>
+                        <option value="cross_station">Cross-Station &amp; Cross-Sensor</option>
+                    </select>
+                    <select v-model="corrOpts.method" @change="loadCorrelationHeatmap()" class="form-select form-select-sm bg-dark text-white border-secondary">
+                        <option value="pearson">Pearson (r)</option>
+                        <option value="spearman">Spearman (&rho;)</option>
+                    </select>
+                    <a :href="heatmapPngUrl()" target="_blank" class="btn btn-outline-info btn-sm">Download PNG</a>
+                </div>
+            </div>
+            <div class="card-body">
+                <div v-if="corrData && corrData.available" class="row g-4">
+                    <div class="col-lg-7 text-center">
+                        <img :src="'data:image/png;base64,' + corrData.heatmap_png_b64" class="img-fluid rounded shadow-sm" alt="Sensor Correlation Heatmap">
+                    </div>
+                    <div class="col-lg-5">
+                        <h6 class="fw-bold mb-2">Strongest Correlated Sensor Pairs ({{ corrData.sample_rows }} samples)</h6>
+                        <div class="table-responsive" style="max-height: 360px;">
+                            <table class="table table-sm table-striped small">
+                                <thead><tr><th>Channel A</th><th>Channel B</th><th>r</th><th>p-val</th><th>Strength</th></tr></thead>
+                                <tbody>
+                                    <tr v-for="p in corrData.strong_pairs" :key="p.channel_a + p.channel_b">
+                                        <td class="font-monospace">{{ p.channel_a }}</td>
+                                        <td class="font-monospace">{{ p.channel_b }}</td>
+                                        <td class="fw-bold" :class="p.r >= 0 ? 'text-danger' : 'text-primary'">{{ p.r >= 0 ? '+' : '' }}{{ p.r }}</td>
+                                        <td>{{ p.p_value ?? '—' }}</td>
+                                        <td><span class="badge" :class="p.strength === 'strong' ? 'bg-danger' : (p.strength === 'moderate' ? 'bg-warning text-dark' : 'bg-secondary')">{{ p.strength }}</span></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <h6 class="fw-bold mb-2">Interactive Correlation Matrix</h6>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-bordered mb-0">
+                                <thead>
+                                    <tr>
+                                        <th class="small">Channel</th>
+                                        <th v-for="ch in corrData.channels" :key="'h-' + ch" class="small font-monospace">{{ ch }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-for="(row, ri) in corrData.matrix" :key="'r-' + ri">
+                                        <th class="small font-monospace">{{ corrData.channels[ri] }}</th>
+                                        <td v-for="(val, ci) in row" :key="'c-' + ri + '-' + ci" class="corr-cell"
+                                            :style="corrCellStyle(val)"
+                                            :title="corrData.channels[ri] + ' vs ' + corrData.channels[ci] + ': r=' + val + ', p=' + (corrData.p_values[ri] ? corrData.p_values[ri][ci] : '—')">
+                                            {{ val === null ? '—' : val.toFixed(2) }}
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                <div v-else class="text-center py-5 text-muted small">
+                    {{ corrData ? corrData.note : 'Loading correlation heatmap...' }}
+                </div>
+            </div>
+        </div>
+    </div>
+{% endverbatim %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<script>
+const { createApp } = Vue;
+createApp({
+    data() {
+        return {
+            tab: 'files',
+            sourceMode: 'local',
+            busy: false,
+            notice: '',
+            noticeErr: false,
+            gapMode: 'skip',
+            presets: [
+                { key: '12h', label: '12 Hours' },
+                { key: '1d', label: '1 Day (24h)' },
+                { key: '3d', label: '3 Days' },
+                { key: '7d', label: '7 Days' },
+                { key: '1m', label: '1 Month' },
+                { key: 'all', label: 'All Overall' },
+                { key: 'custom', label: 'Custom Range' },
+            ],
+            query: { preset: 'all', stations: '', date: '', start: '', end: '' },
+            cloudCreds: { auth_token: '', username: '', password: '', api_type: 'API_900_1000' },
+            rangeLabel: 'All Files Overall',
+            files: [],
+            selectedIds: [],
+            selectedRemoteUrls: [],
+            mergedResult: null,
+            waveformTargetFileId: '',
+            yamnetData: null,
+            hoverBand: null,
+            rpSearch: '',
+            rpTable: { redpandas_available: false, row_count: 0, merged_sensor_rows: 0, rows: [] },
+            corrOpts: { method: 'pearson', mode: 'sensor' },
+            corrData: null,
+        };
+    },
+    computed: {
+        selectedCount() {
+            return this.sourceMode === 'local' ? this.selectedIds.length : this.selectedRemoteUrls.length;
+        },
+        filteredRpRows() {
+            const q = (this.rpSearch || '').trim().toLowerCase();
+            if (!q) return this.rpTable.rows || [];
+            return (this.rpTable.rows || []).filter(r => JSON.stringify(r).toLowerCase().includes(q));
+        },
+    },
+    mounted() {
+        // Honour incoming file_ids passed from Interactive Map Polygon/Star selection!
+        const sp = new URLSearchParams(window.location.search);
+        if (sp.get('file_ids')) {
+            this.selectedIds = sp.get('file_ids').split(',').filter(Boolean);
+        }
+        this.discoverFiles();
+    },
+    methods: {
+        msg(text, err = false) { this.notice = text; this.noticeErr = err; },
+        selectPreset(key) {
+            this.query.preset = key;
+            if (key !== 'custom') { this.query.start = ''; this.query.end = ''; }
+            if (this.sourceMode === 'local') this.discoverFiles();
+        },
+        buildSelectionParams(extra = {}) {
+            const p = new URLSearchParams();
+            if (this.sourceMode === 'local' && this.selectedIds.length > 0 && this.selectedIds.length < this.files.length) {
+                p.set('file_ids', this.selectedIds.join(','));
+            } else {
+                p.set('preset', this.query.preset);
+                if (this.query.stations) p.set('stations', this.query.stations);
+                if (this.query.date) p.set('date', this.query.date);
+                if (this.query.start) p.set('start', this.query.start);
+                if (this.query.end) p.set('end', this.query.end);
+            }
+            for (const [k, v] of Object.entries(extra)) {
+                if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
+            }
+            return p.toString();
+        },
+        pdfUrl(scope) { return '/api/report/holistic_pdf/?' + this.buildSelectionParams({ scope }); },
+        bundleUrl() { return '/api/selective/bundle/?' + this.buildSelectionParams({ gap_mode: this.gapMode }); },
+        exportUrl(dataset, format) { return '/api/redpandas/export/?' + this.buildSelectionParams({ dataset, format }); },
+        mergedWavUrl(dl = false) { return '/api/selective/merged_transcript/?' + this.buildSelectionParams({ format: 'wav', gap_mode: this.gapMode, download: dl ? '1' : '0' }); },
+        mergedTranscriptTxtUrl() { return '/api/selective/merged_transcript/?' + this.buildSelectionParams({ format: 'txt', gap_mode: this.gapMode }); },
+        heatmapPngUrl() { return '/api/analytics/correlation_heatmap/?' + this.buildSelectionParams({ method: this.corrOpts.method, mode: this.corrOpts.mode, format: 'png' }); },
+        toggleSelectAll(state) {
+            if (this.sourceMode === 'local') {
+                this.selectedIds = state ? this.files.map(f => f.id) : [];
+            } else {
+                this.selectedRemoteUrls = state ? this.files.map(f => f.signed_url) : [];
+            }
+        },
+        async discoverFiles() {
+            this.busy = true;
+            try {
+                let res;
+                if (this.sourceMode === 'remote') {
+                    res = await fetch('/api/selective/discover/', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ mode: 'remote', ...this.query, ...this.cloudCreds }),
+                    });
+                } else {
+                    const qs = new URLSearchParams({ mode: 'local', ...this.query }).toString();
+                    res = await fetch('/api/selective/discover/?' + qs);
+                }
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.error || 'Discovery failed');
+                this.files = data.files || [];
+                this.rangeLabel = data.range_label || this.query.preset;
+                if (this.sourceMode === 'local') {
+                    this.selectedIds = this.files.map(f => f.id);
+                } else {
+                    this.selectedRemoteUrls = this.files.filter(f => !f.already_local).map(f => f.signed_url);
+                }
+                this.msg(`Found ${this.files.length} file(s) in ${this.rangeLabel}.`);
+            } catch (e) {
+                this.msg(e.message, true);
+            } finally { this.busy = false; }
+        },
+        async pullSelectedRemote() {
+            this.busy = true;
+            try {
+                const res = await fetch('/api/selective/pull_remote/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ signed_urls: this.selectedRemoteUrls }),
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.error || 'Pull failed');
+                this.msg(`Pulled ${data.downloaded} selected file(s) (${data.skipped_existing} already cached). Switching to Local Catalog...`);
+                this.sourceMode = 'local';
+                await this.discoverFiles();
+            } catch (e) {
+                this.msg(e.message, true);
+            } finally { this.busy = false; }
+        },
+        async runMergedAudioAndTranscript() {
+            this.busy = true;
+            try {
+                const res = await fetch('/api/selective/merged_transcript/?' + this.buildSelectionParams({ gap_mode: this.gapMode }));
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.error || 'Merged transcription failed');
+                this.mergedResult = data;
+                this.msg(`Built merged audio (${data.continuous_info.duration_formatted}) & unified transcript across ${data.continuous_info.packet_count} file(s).`);
+            } catch (e) {
+                this.msg(e.message, true);
+            } finally { this.busy = false; }
+        },
+        inspectSingleWaveform(fileId) {
+            this.waveformTargetFileId = fileId;
+            this.tab = 'waveform';
+            this.loadWaveformYamnet();
+        },
+        async loadWaveformYamnet() {
+            this.busy = true;
+            try {
+                const qs = this.waveformTargetFileId
+                    ? ('file_id=' + encodeURIComponent(this.waveformTargetFileId))
+                    : this.buildSelectionParams();
+                const res = await fetch('/api/ml/waveform_yamnet/?' + qs);
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.error || 'YAMNet classification failed');
+                this.yamnetData = data;
+                this.$nextTick(() => this.drawWaveformCanvas());
+            } catch (e) {
+                this.msg(e.message, true);
+            } finally { this.busy = false; }
+        },
+        drawWaveformCanvas() {
+            const canvas = this.$refs.wfCanvas;
+            if (!canvas || !this.yamnetData) return;
+            const ctx = canvas.getContext('2d');
+            const W = canvas.width, H = canvas.height, mid = H / 2;
+            ctx.clearRect(0, 0, W, H);
+            ctx.fillStyle = '#0b1120';
+            ctx.fillRect(0, 0, W, H);
+
+            const dur = Math.max(0.01, this.yamnetData.duration_s || 1);
+            // Draw colored YAMNet-521 sound classification bands
+            for (const b of (this.yamnetData.bands || [])) {
+                const x0 = (b.start_s / dur) * W;
+                const x1 = (b.end_s / dur) * W;
+                ctx.fillStyle = b.color + '38';
+                ctx.fillRect(x0, 0, Math.max(2, x1 - x0), H);
+                ctx.fillStyle = b.color;
+                ctx.fillRect(x0, 0, Math.max(2, x1 - x0), 5);
+                if (x1 - x0 > 65) {
+                    ctx.fillStyle = '#f8fafc';
+                    ctx.font = 'bold 11px Segoe UI, sans-serif';
+                    ctx.fillText(b.label.slice(0, 18), x0 + 5, 20);
+                }
+            }
+            // Center axis
+            ctx.strokeStyle = '#334155';
+            ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(W, mid); ctx.stroke();
+
+            // Draw waveform amplitude envelope
+            const pos = this.yamnetData.waveform_peaks_pos || [];
+            const neg = this.yamnetData.waveform_peaks_neg || [];
+            ctx.fillStyle = '#38bdf8dd';
+            const barW = W / Math.max(1, pos.length);
+            for (let i = 0; i < pos.length; i++) {
+                const yTop = mid - pos[i] * (mid - 26);
+                const yBot = mid - neg[i] * (mid - 26);
+                ctx.fillRect(i * barW, yTop, Math.max(1.2, barW - 0.5), Math.max(1.5, yBot - yTop));
+            }
+        },
+        onWaveformHover(ev) {
+            if (!this.yamnetData || !this.$refs.wfCanvas) return;
+            const rect = this.$refs.wfCanvas.getBoundingClientRect();
+            const frac = (ev.clientX - rect.left) / Math.max(1, rect.width);
+            const t = frac * (this.yamnetData.duration_s || 0);
+            this.hoverBand = (this.yamnetData.bands || []).find(b => t >= b.start_s && t <= b.end_s) || null;
+        },
+        async loadRedPandasTable() {
+            this.busy = true;
+            try {
+                const res = await fetch('/api/redpandas/master/?' + this.buildSelectionParams());
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.error || 'Failed to build RedPandas table');
+                this.rpTable = data;
+            } catch (e) {
+                this.msg(e.message, true);
+            } finally { this.busy = false; }
+        },
+        async loadCorrelationHeatmap() {
+            this.busy = true;
+            try {
+                const res = await fetch('/api/analytics/correlation_heatmap/?' + this.buildSelectionParams(this.corrOpts));
+                const data = await res.json();
+                this.corrData = data;
+            } catch (e) {
+                this.msg(e.message, true);
+            } finally { this.busy = false; }
+        },
+        corrCellStyle(val) {
+            if (val === null || val === undefined) return { background: '#f1f5f9', color: '#94a3b8' };
+            const a = Math.min(1, Math.abs(val));
+            const bg = val >= 0
+                ? `rgba(232, 72, 85, ${(0.12 + a * 0.78).toFixed(2)})`
+                : `rgba(37, 99, 235, ${(0.12 + a * 0.78).toFixed(2)})`;
+            return { background: bg, color: a > 0.5 ? '#ffffff' : '#0f172a' };
+        },
+    },
+}).mount('#selective-app');
+</script>
+{% endblock %}

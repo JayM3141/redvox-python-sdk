@@ -309,7 +309,11 @@ class _LocalRedVoxCloudServer:
 
                 self._send_json({"error": f"Unhandled route {path_only}"}, status=404)
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        class _HighBacklogServer(ThreadingHTTPServer):
+            request_queue_size = 128
+            allow_reuse_address = True
+
+        self._server = _HighBacklogServer(("127.0.0.1", 0), Handler)
         self.port = self._server.server_address[1]
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()

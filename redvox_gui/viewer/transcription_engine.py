@@ -501,7 +501,14 @@ def transcribe_and_diarize(
         diar_engine = "disabled" if not enable_diarization else "spectral_cluster"
         diarized_segs = [dict(s, speaker="SPEAKER_01") for s in raw_segments]
         speakers = (
-            [{"speaker": "SPEAKER_01", "turn_count": len(diarized_segs), "total_speaking_s": round(sum(s["end_s"] - s["start_s"] for s in diarized_segs), 3)}]
+            [{
+                "speaker": "SPEAKER_01",
+                "turn_count": len(diarized_segs),
+                "total_speaking_s": round(sum(s["end_s"] - s["start_s"] for s in diarized_segs), 3),
+                "first_seen_s": round(float(diarized_segs[0]["start_s"]), 3),
+                "last_seen_s": round(float(diarized_segs[-1]["end_s"]), 3),
+                "mean_pitch_hz": None,
+            }]
             if diarized_segs
             else []
         )

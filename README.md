@@ -40,7 +40,15 @@ Designed for profiling the same acoustic environment across multiple concurrent 
 - **Automatic Transcription, Speaker Diarization & RedVox Sound Labeling**: Transcribes every packet (pluggable `faster-whisper` → `openai-whisper` → built-in pure-NumPy/SciPy `acoustic_vad`), clusters speakers (`SPEAKER_01`, `SPEAKER_02`, ...), attaches existing RedVox sound event annotations (native API 1000 ML `"inference"` EventStreams, custom `EventStream`s, `YAMNetClassifier`, Acoustic DSP, and `SensorEventClassifier`), and embeds complete file, date, UTC time, GPS location, audio metrics, and duration metadata in every transcript.
 - **Flexible Always-On Execution**: Runs automatically inside the standalone single container (`PassiveIngestDaemon`), via Celery Beat (`celery-beat`) in Docker Compose, or via CLI (`python manage.py run_passive_ingest`).
 
-### 4. Complete RedVox Scientific Web Workbench
+### 4. Selective Extraction Studio, RedPandas Master Table, YAMNet-521 Waveform ML, Holistic PDF & 3D Vector-Tile GIS (`/selective-studio/` & `/map/`)
+- **Selective File Discovery & Date-Range Extraction**: Browse all available local or **remote RedVox Cloud API files BEFORE downloading**, select individual files or presets (**12 Hours, 1 Day, 3 Days, 7 Days, 1 Month, All Overall, Custom UTC**), and pull only what you want.
+- **Individual + Single Merged Outputs**: Export all individual `.rdvxm`/`.wav`/sensor files PLUS a **single merged continuous `.wav`**, **single merged multi-sensor dataset**, and **single unified diarized merged audio transcript** (with source `.rdvxm` boundary markers) in one Zip64 bundle.
+- **RedPandas Master Table & Multi-Format Exports**: Live platform Master Table + Merged Sensors exportable as **CSV**, multi-sheet **Excel (`.xlsx`)**, native **Parquet (`.parquet`)**, and **JSON**.
+- **Audio Waveform + Full 521-Class YAMNet ML Overlay**: Complete 521-class AudioSet/YAMNet classification overlaid directly onto audio waveforms.
+- **Holistic Professionally Formatted PDF Reports**: 4-page branded PDF breakdown for **Overall Archive**, **Selected Date Range**, or **Individual File** (KPI cards, RedPandas table, YAMNet-521 waveform, multi-sensor traces, correlation heatmap, 3D spatial plot, and transcript).
+- **3D Spatial Visualization, Vector-Tile Map & Correlation Heatmaps (`/map/`)**: Interactive **MapLibre GL Vector Tiles**, **Plotly 3D WebGL** spatial plots, **KML/KMZ/GMZ import & export**, YAMNet/sensor event filters, **Freeform Polygon & N-Point Star spatial selection**, and **Pearson/Spearman sensor & cross-sensor correlation heatmaps**.
+
+### 5. Complete RedVox Scientific Web Workbench
 - **File Inspector, Converter, Validator & CLI Runner** (`/inspect/`, `/converter/`, `/validator/`, `/cli/`)
 - **DataWindow Builder & Signal Analysis** (`/data_window/`, `/analysis/`)
 - **Interactive GIS Map & KML/GeoJSON Spatial Filtering** (`/map/`, `/api/gis/filter/`)
@@ -62,7 +70,7 @@ docker run -d \
   -e SECRET_KEY="change-me-to-a-secure-random-key" \
   ghcr.io/jaym3141/redvox-python-sdk:latest
 ```
-Open [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/) (or [http://localhost:8000/passive-ingest/](http://localhost:8000/passive-ingest/) for the Passive Auto-Ingest & Transcription Console). Multi-architecture images (`linux/amd64` & `linux/arm64`) are automatically built, verified (**47 container tests + live HTTP & Passive Pipeline smoke test**), and published to **GHCR** (and **Docker Hub** when secrets are configured) on every commit, tag, and weekly security rebuild via [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml).
+Open [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/), [http://localhost:8000/selective-studio/](http://localhost:8000/selective-studio/), [http://localhost:8000/passive-ingest/](http://localhost:8000/passive-ingest/), or [http://localhost:8000/map/](http://localhost:8000/map/). Multi-architecture images (`linux/amd64` & `linux/arm64`) are automatically built, verified (**53 container tests + live HTTP smoke tests**), and published to **GHCR** (and **Docker Hub** when secrets are configured) on every commit, tag, and weekly security rebuild via [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml).
 
 ### Option B: Production 5-Tier Docker Compose Stack (Nginx + Gunicorn/Django + Celery + Redis + PostgreSQL)
 ```bash

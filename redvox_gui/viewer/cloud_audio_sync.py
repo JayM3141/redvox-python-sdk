@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +28,7 @@ import requests
 from .audio_engine import audio_catalog, cloud_data_dir, parse_time_param
 
 logger = logging.getLogger(__name__)
+_MKDIR_LOCK = threading.Lock()
 
 
 def resolve_cloud_credentials(request, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -328,31 +330,48 @@ def _download_signed_url(
         clean = url.split("?", 1)[0].rstrip("/")
         data_key = clean.rsplit("/", 1)[-1] or "packet.rdvxm"
 
-    data_key = data_key.lstrip("/\\")
-    target_path = (out_dir / data_key).resolve()
+    # Normalize to safe relative POSIX segments without calling Path.resolve() concurrently
+    # with mkdir() (on Windows/Python 3.13, concurrent resolve() + mkdir() can intermittently
+    # return `\\?\C:\...` vs `C:\...` causing spurious path-containment mismatches).
+    safe_parts = [
+        part for part in data_key.replace("\\", "/").split("/")
+        if part and part not in (".", "..") and ":" not in part
+    ]
+    if not safe_parts:
+        safe_parts = ["packet.rdvxm"]
+    rel_key = "/".join(safe_parts)
+
+    out_abs = os.path.abspath(str(out_dir))
+    target_abs = os.path.abspath(os.path.join(out_abs, *safe_parts))
     # Prevent path traversal outside out_dir
-    out_resolved = out_dir.resolve()
-    if out_resolved not in target_path.parents and target_path != out_resolved:
-        target_path = out_resolved / Path(data_key).name
+    if os.path.commonpath([out_abs, target_abs]) != out_abs:
+        rel_key = safe_parts[-1]
+        target_abs = os.path.join(out_abs, rel_key)
+    target_path = Path(target_abs)
 
     if target_path.exists() and target_path.stat().st_size > 0:
-        return data_key, target_path.stat().st_size, True
+        return rel_key, target_path.stat().st_size, True
 
-    target_path.parent.mkdir(parents=True, exist_ok=True)
+    import time as _time
+
+    with _MKDIR_LOCK:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
     last_err: Optional[Exception] = None
     getter = session.get if session is not None else requests.get
-    for _ in range(max(1, retries)):
+    for attempt in range(max(1, retries)):
         try:
             resp = getter(url, timeout=30)
             if resp.status_code == 200:
                 target_path.write_bytes(resp.content)
-                return data_key, len(resp.content), False
+                return rel_key, len(resp.content), False
             last_err = RuntimeError(f"HTTP {resp.status_code}")
         except Exception as e:  # noqa: BLE001
             last_err = e
+        if attempt + 1 < retries:
+            _time.sleep(0.05 * (attempt + 1))
 
-    logger.warning("Failed downloading RedVox signed URL %s: %s", data_key, last_err)
-    return data_key, 0, False
+    logger.warning("Failed downloading RedVox signed URL %s: %s", rel_key, last_err)
+    return rel_key, 0, False
 
 
 def sync_cloud_audio(

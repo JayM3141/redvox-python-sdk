@@ -83,6 +83,10 @@
                 <i class="bi bi-cpu-fill" style="color: #4ade80;"></i> Passive Auto-Ingest
                 <span class="badge rounded-pill bg-success ms-auto" style="font-size: 0.62rem;">AUTO</span>
             </a>
+            <a href="{% url 'selective_studio' %}" class="nav-link {% block nav_selective %}{% endblock %}">
+                <i class="bi bi-funnel-fill" style="color: #fbbf24;"></i> Selective &amp; RedPandas
+                <span class="badge rounded-pill bg-warning text-dark ms-auto" style="font-size: 0.60rem;">521 ML</span>
+            </a>
             <a href="{% url 'inspect' %}" class="nav-link {% block nav_inspect %}{% endblock %}">
                 <i class="bi bi-search"></i> File Inspector
             </a>

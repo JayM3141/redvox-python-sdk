@@ -29,41 +29,13 @@ class AudioClassifier:
 
 
 class YAMNetClassifier(AudioClassifier):
-    """YAMNet audio classification model integration."""
+    """YAMNet audio classification model integration (full 521 AudioSet classes)."""
     
     def __init__(self):
         super().__init__()
-        self.class_names = [
-            "Speech", "Babbling", "Speech noise", "Shout", "Cough", "Sneeze",
-            "Breathing", "Whistling", "Clapping", "Finger snapping", "Knocking",
-            "Keys jingling", "Mouse clicking", "Typing", "Keyboard typing", "Writing",
-            "Page turning", "Footsteps", "Walking/running", "Door opening/closing",
-            "Drawer open/close", "Hand washing", "Dishes", "Frying", "Blender",
-            "Running water", "Vacuum cleaner", "Alarm/bell", "Ringing telephone",
-            "Doorbell", "Alarm clock", "Siren", "Smoke alarm", "Fire alarm",
-            "Emergency vehicle", "Car horn", "Train whistle", "Boat/ship whistle",
-            "Police siren", "Civil defense siren", "Drilling", "Hammering",
-            "Chainsaw", "Lawn mower", "Leaf blower", "Power tool", "Sawing",
-            "Sandpaper", "Power drill", "Jackhammer", "Explosion", "Gunshot",
-            "Firecrackers", "Fireworks", "Bang", "Fire", "Rain", "Thunder",
-            "Wind", "Water flowing", "Ocean waves", "Rain drops", "Stream",
-            "Waterfall", "Birds singing", "Birds chirping", "Dog barking",
-            "Cat meowing", "Dog whining", "Bird flapping", "Insect buzzing",
-            "Insect chirping", "Frog croaking", "Insect flight", "Crickickets",
-            "Mosquito buzzing", "Baby crying", "Baby laughing", "Child speech",
-            "Child singing", "Child laughing", "Child crying", "Baby sneezing",
-            "Baby coughing", "Child coughing", "Baby snoring", "Child snoring",
-            "Baby cooing", "Baby wheezing", "Child giggling", "Child sobbing",
-            "Adult speech", "Adult laughing", "Adult coughing", "Adult sneezing",
-            "Adult snoring", "Adult wheezing", "Adult singing", "Female speech",
-            "Male speech", "Female singing", "Male singing", "Female laughing",
-            "Male laughing", "Female coughing", "Male coughing", "Female sneezing",
-            "Male sneezing", "Breathing noise", "Heartbeat", "Pulse", "Snoring",
-            "Asthma", "Wheezing", "Choking", "Gagging", "Hiccup", "Burping",
-            "Yawn", "Sneeze", "Cough", "Laugh", "Cry", "Groan", "Moan",
-            "Whimper", "Sob", "Whine", "Scream", "Yell", "Shout", "Cheer",
-            "Applause", "Clapping", "Cheering", "Booing", "Silence"
-        ]
+        from .yamnet_classes import YAMNET_CLASSES
+
+        self.class_names = list(YAMNET_CLASSES)
     
     def load_model(self):
         """Load YAMNet model from TensorFlow Hub."""

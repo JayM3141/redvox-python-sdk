@@ -132,6 +132,8 @@ flowchart TD
 | `/nextgen/` | `nextgen_player_view` | Next-Gen Continuous Audio & Multi-Device Array Sync Studio |
 | `/nextgen/spa/` | `nextgen_spa_view` | Standalone compiled Vue 3 + Vite 5 SPA |
 | `/passive-ingest/` | `passive_ingest_view` | **Passive Backend Auto-Ingest, Holistic Sensor DB, Transcription, Diarization & Sound Labeling Console** |
+| `/selective-studio/` | `selective_studio_view` | **Selective File Discovery & Date-Range Extraction, Merged Audio/Sensors/Transcript, RedPandas Master Table, YAMNet-521 Waveform & Holistic PDF Studio** |
+| `/map/` | `map_dashboard` | **Interactive Vector-Tile GIS Map (MapLibre GL), 3D Spatial Visualization (Plotly WebGL), KML/KMZ/GMZ Import & Export, Polygon/Star Selection & Correlation Heatmaps** |
 | `/aggregate-player/` | `nextgen_player_view` | Alias to Next-Gen Audio & Multi-Device Suite |
 | `/map/` | `map_dashboard` | Interactive GIS & Station Map |
 | `/inspect/` | `inspect` | RedVox Packet File Inspector |
@@ -183,6 +185,31 @@ Built across `models.py` (`0003_passive_ingest_models`), `holistic_processor.py`
 | `/api/passive/packets/<id>/artifact/<kind>/` | GET | Stream/download aligned `rdvxm`, `wav` (HTTP 206 Range), `sensors_json`, `transcript_json`, `transcript_txt` |
 | `/api/passive/runs/` | GET | Paginated audit log of passive ingestion poll runs |
 
+### Phase 10: Selective Extraction Studio, RedPandas Master Table, YAMNet-521 Waveform ML, Holistic PDF & 3D Vector-Tile GIS — ✅ Complete
+Built across `yamnet_classes.py`, `redpandas_engine.py`, `selective_engine.py`, `holistic_pdf_report.py`, `gis_spatial_engine.py`, `views_selective.py`, `templates/viewer/selective_studio.html`, and upgraded `templates/viewer/map.html`:
+- **Selective Discovery & Range Extraction**: Browse available remote RedVox Cloud API files BEFORE downloading (`POST /api/selective/discover/` `mode=remote`) and pull ONLY chosen files (`POST /api/selective/pull_remote/`), or browse local/synced archives across presets (`12h`, `1d`, `3d`, `7d`, `1m`, `all`, `custom`).
+- **Individual + Single Merged Audio, Merged Sensor Data & Unified Merged Transcript**: Produces both all individual `.rdvxm`/`.wav`/`.sensors.json` files AND a single merged continuous `.wav`, unified merged multi-sensor dataset, and single diarized merged transcript tagged with exact source `.rdvxm` file boundary offsets (`/api/selective/merged_transcript/`, `/api/selective/bundle/`).
+- **RedPandas Master Table & Multi-Format Exports**: Live platform Master Table + Merged Sensors exportable in **CSV**, multi-sheet **Excel (`.xlsx`)**, native **Parquet (`.parquet`)**, and **JSON** (`/api/redpandas/master/`, `/api/redpandas/export/`).
+- **Full 521-Class YAMNet AudioSet Waveform ML**: Complete 521-class AudioSet ontology overlaid directly onto interactive audio waveforms (`/api/ml/waveform_yamnet/`).
+- **Professionally Formatted Holistic PDF Reports**: Branded 4-page PDF reports for `overall`, `range`, or individual `file` scope (`/api/report/holistic_pdf/`).
+- **3D Spatial Intelligence, Vector-Tile Map, KML/KMZ/GMZ, Polygon & Star Selection & Correlation Heatmaps**: MapLibre GL vector tiles, Plotly 3D WebGL `(Lon, Lat, Alt)` + high-DPI PNG, event filters (YAMNet-521, sensor events, date ranges), freeform Polygon & N-point Star Shapely selection, full KML/KMZ/GMZ import & export, and Pearson/Spearman sensor & cross-station correlation heatmaps (`/map/`, `/api/gis/*`, `/api/analytics/correlation_heatmap/`).
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/selective/discover/` | GET/POST | Browse available remote RedVox Cloud files (no download) or local files by preset (`12h`/`1d`/`3d`/`7d`/`1m`/`all`/`custom`) |
+| `/api/selective/pull_remote/` | POST | Selectively download ONLY chosen remote RedVox Cloud `.rdvxm`/`.rdvxz` signed URLs |
+| `/api/selective/merged_transcript/` | GET/POST | Single merged continuous `.wav` + unified diarized transcript with source `.rdvxm` boundaries |
+| `/api/selective/bundle/` | GET/POST | Zip64 holistic bundle (individual `.rdvxm`/`.wav`/sensors + merged audio/sensors/transcript + RedPandas exports + heatmap + PDF) |
+| `/api/redpandas/master/` | GET/POST | Interactive RedPandas Master Table & merged sensor time-series JSON |
+| `/api/redpandas/export/` | GET/POST | Export Master Table or Merged Sensors as `csv`, multi-sheet `xlsx`, `parquet`, or `json` |
+| `/api/ml/waveform_yamnet/` | GET/POST | Audio waveform peaks + full 521-class YAMNet classification bands (single file or merged range) |
+| `/api/report/holistic_pdf/` | GET/POST | Professionally formatted 4-page holistic PDF report (`scope=overall` / `range` / `file`) |
+| `/api/analytics/correlation_heatmap/` | GET/POST | Pearson/Spearman multi-sensor & cross-station correlation matrix JSON + high-DPI PNG heatmap |
+| `/api/gis/spatial_data/` | GET/POST | Filtered GeoJSON + 3D spatial point cloud + optional 3D PNG (date, YAMNet-521, sensor event, polygon/star filters) |
+| `/api/gis/star_polygon/` | POST | Generate N-point geodesic Star polygon & spatially filter matching RedVox packets |
+| `/api/gis/kml_import/` | POST | Import `.kml`, `.kmz`, or `.gmz` overlays & spatially filter stations inside imported polygons |
+| `/api/gis/kml_export/` | GET/POST | Export filtered RedVox stations, GPS trajectories & regions as `.kml`, `.kmz`, or `.gmz` |
+
 ---
 
 ## 5. Verification, Testing & Open-Access Governance
@@ -192,7 +219,7 @@ Run the full suite via:
 ```bash
 python redvox_gui/manage.py test viewer --verbosity=2
 ```
-Covers (**47 automated tests**):
+Covers (**53 automated tests**):
 - Core Django views, DataWindow caching, CLI converter/validator integration (`viewer.tests`).
 - GIS polygon filters, HDF5/NetCDF containers, ML async endpoint, Cloud S3/GCS uploader, Dashboard sharing tokens (`viewer.tests`).
 - Catalog SQLite indexing, `2015–2026+` year selection, single & continuous HTTP 206 streaming, bulk ZIP/WAV download, multi-file upload, mocked RedVox Cloud Server session query & download sync, dual-phone & 4-corner room overlap detection, cross-correlation delay estimation, side-by-side telemetry, per-channel muting, and strictly overlapping mono/stereo/4-channel merged holistic export (`viewer.tests_audio`).

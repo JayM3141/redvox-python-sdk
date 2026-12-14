@@ -1,59 +1,497 @@
 {% extends "viewer/base.html" %}
-
-{% block title %}Interactive Map | RedVox SDK GUI{% endblock %}
+{% block title %}Interactive GIS Vector Map, 3D Spatial &amp; Heatmaps | RedVox SDK GUI{% endblock %}
 {% block nav_map %}active{% endblock %}
+{% block nav_version %}{{ sdk_version }}{% endblock %}
+{% block sdk_version %}{{ sdk_version }}{% endblock %}
 
 {% block content %}
-<div class="page-header">
-    <h3 class="fw-bold mb-0"><i class="bi bi-geo-alt-fill me-2 text-primary"></i>Interactive Map</h3>
-    <p class="text-muted mb-0 small">Geospatial visualization of RedVox station deployments and events.</p>
-</div>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<style>
+    .gis-hero {
+        background: linear-gradient(135deg, #0b132b 0%, #1c2541 60%, #134e4a 100%);
+        color: #f8fafc;
+        border-radius: 14px;
+        padding: 1.25rem 1.5rem;
+        margin-bottom: 1rem;
+    }
+    #vector-map {
+        width: 100%;
+        height: 540px;
+        border-radius: 0 0 10px 10px;
+    }
+    #spatial-3d-div {
+        width: 100%;
+        height: 520px;
+        background: #0f172a;
+        border-radius: 10px;
+    }
+</style>
 
-<div class="row g-3">
-    <div class="col-lg-9">
+<div id="gis-app">
+{% verbatim %}
+    <div class="gis-hero d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div>
+            <div class="d-flex flex-wrap gap-2 mb-1">
+                <span class="badge bg-info text-dark">VECTOR TILES (MAPLIBRE GL)</span>
+                <span class="badge bg-warning text-dark">POLYGON &amp; STAR SELECTION</span>
+                <span class="badge bg-success">KML / KMZ / GMZ IMPORT &amp; EXPORT</span>
+                <span class="badge bg-danger">3D SPATIAL + CORRELATION HEATMAP</span>
+            </div>
+            <h4 class="fw-bold mb-0">Interactive 3D Spatial Intelligence, Vector Tile Map &amp; Correlation Studio</h4>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a :href="kmlExportUrl('kml')" class="btn btn-outline-light btn-sm"><i class="bi bi-download me-1"></i> Export .KML</a>
+            <a :href="kmlExportUrl('kmz')" class="btn btn-outline-info btn-sm"><i class="bi bi-download me-1"></i> Export .KMZ</a>
+            <a :href="kmlExportUrl('gmz')" class="btn btn-outline-warning btn-sm"><i class="bi bi-download me-1"></i> Export .GMZ</a>
+            <a v-if="matchedFileIds.length" :href="'/selective-studio/?file_ids=' + encodeURIComponent(matchedFileIds.join(','))" class="btn btn-danger btn-sm fw-semibold">
+                <i class="bi bi-box-arrow-up-right me-1"></i> Extract {{ matchedFileIds.length }} Filtered File(s)
+            </a>
+        </div>
+    </div>
+
+    <!-- Filter Controls Bar -->
+    <div class="card mb-3">
+        <div class="card-body py-2">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Date Range</label>
+                    <select v-model="filters.preset" @change="loadSpatialData()" class="form-select form-select-sm">
+                        <option value="all">All Files Overall</option>
+                        <option value="12h">Last 12 Hours</option>
+                        <option value="1d">Single Day (24h)</option>
+                        <option value="3d">3-Day Period</option>
+                        <option value="7d">7-Day Period</option>
+                        <option value="1m">Full Month</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">YAMNet-521 Sound Class</label>
+                    <select v-model="filters.yamnet_class" @change="loadSpatialData()" class="form-select form-select-sm">
+                        <option value="">All 521 Classes</option>
+                        <option v-for="yc in availableYamnet" :key="yc" :value="yc">{{ yc }}</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Sensor Event Filter</label>
+                    <select v-model="filters.sensor_event" @change="loadSpatialData()" class="form-select form-select-sm">
+                        <option value="">All Sensor Events</option>
+                        <option v-for="se in availableSensorEvents" :key="se" :value="se">{{ se }}</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Station ID</label>
+                    <input v-model="filters.stations" @keyup.enter="loadSpatialData()" type="text" class="form-control form-control-sm" placeholder="All stations">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Vector Tile Style</label>
+                    <select v-model="basemapStyle" @change="switchBasemap()" class="form-select form-select-sm">
+                        <option value="liberty">OpenFreeMap Liberty (Vector)</option>
+                        <option value="positron">OpenFreeMap Positron (Vector)</option>
+                        <option value="bright">OpenFreeMap Bright (Vector)</option>
+                        <option value="osm">OSM Raster Fallback</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <button @click="loadSpatialData()" class="btn btn-primary btn-sm w-100 fw-semibold">
+                        <i class="bi bi-funnel-fill me-1"></i> Apply Filters ({{ totalPoints }})
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Mode Switcher: Interactive Vector Map | 3D Spatial View | Correlation Heatmap -->
+    <ul class="nav nav-pills mb-3 gap-2">
+        <li class="nav-item"><button class="nav-link" :class="{active: viewTab === 'map'}" @click="viewTab = 'map'; resizeMap()"><i class="bi bi-map me-1"></i> Interactive Vector-Tile Map</button></li>
+        <li class="nav-item"><button class="nav-link" :class="{active: viewTab === 'spatial3d'}" @click="viewTab = 'spatial3d'; render3D()"><i class="bi bi-box me-1"></i> 3D Spatial Visualization ({{ points3d.length }})</button></li>
+        <li class="nav-item"><button class="nav-link" :class="{active: viewTab === 'corr'}" @click="viewTab = 'corr'; loadHeatmap()"><i class="bi bi-grid-3x3-gap me-1"></i> Sensor &amp; Cross-Sensor Heatmap</button></li>
+    </ul>
+
+    <div v-if="statusMsg" class="alert alert-info py-2 px-3 small mb-3">{{ statusMsg }}</div>
+
+    <!-- TAB 1: Interactive Vector-Tile Map + Polygon / Star Selection + KML/KMZ/GMZ -->
+    <div v-show="viewTab === 'map'" class="row g-3">
+        <div class="col-lg-8">
+            <div class="card">
+                <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span>MapLibre GL Vector Tiles &mdash; {{ totalPoints }} Geolocated Point(s), {{ totalTracks }} Track(s)</span>
+                    <div class="btn-group btn-group-sm">
+                        <button @click="startPolygonMode()" class="btn" :class="drawMode === 'polygon' ? 'btn-danger' : 'btn-outline-light'">
+                            <i class="bi bi-pentagon me-1"></i> {{ drawMode === 'polygon' ? 'Click Map Vertices...' : 'Draw Polygon' }}
+                        </button>
+                        <button v-if="drawMode === 'polygon' && polyCoords.length >= 3" @click="finishPolygon()" class="btn btn-success">Apply Polygon</button>
+                        <button @click="drawMode = (drawMode === 'star' ? 'none' : 'star')" class="btn" :class="drawMode === 'star' ? 'btn-warning text-dark' : 'btn-outline-warning'">
+                            <i class="bi bi-star-fill me-1"></i> {{ drawMode === 'star' ? 'Click Star Center' : 'Star Select' }}
+                        </button>
+                        <button @click="clearSelection()" class="btn btn-outline-secondary text-white">Clear</button>
+                    </div>
+                </div>
+                <div class="card-body p-0">
+                    <div id="vector-map"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-4">
+            <!-- N-Point Star Spatial Selection Tool -->
+            <div class="card mb-3">
+                <div class="card-header bg-dark text-white"><i class="bi bi-star-fill text-warning me-1"></i> Star &amp; Polygon Selection Controls</div>
+                <div class="card-body small">
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label mb-1">Center Lat</label>
+                            <input v-model.number="starCfg.center_lat" type="number" step="0.0001" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label mb-1">Center Lon</label>
+                            <input v-model.number="starCfg.center_lon" type="number" step="0.0001" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label mb-1">Points</label>
+                            <input v-model.number="starCfg.points" type="number" min="3" max="12" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label mb-1">Outer km</label>
+                            <input v-model.number="starCfg.outer_radius_km" type="number" step="0.5" min="0.1" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label mb-1">Inner km</label>
+                            <input v-model.number="starCfg.inner_radius_km" type="number" step="0.5" min="0.05" class="form-control form-control-sm">
+                        </div>
+                    </div>
+                    <button @click="applyStarSelection()" class="btn btn-warning btn-sm w-100 fw-semibold">
+                        <i class="bi bi-star-fill me-1"></i> Generate Star Region &amp; Filter Stations
+                    </button>
+                </div>
+            </div>
+
+            <!-- KML / KMZ / GMZ Import -->
+            <div class="card mb-3">
+                <div class="card-header bg-dark text-white"><i class="bi bi-filetype-xml me-1"></i> Import KML / KMZ / GMZ</div>
+                <div class="card-body small">
+                    <input ref="kmlInput" type="file" accept=".kml,.kmz,.gmz" class="form-control form-control-sm mb-2">
+                    <button @click="uploadKml()" class="btn btn-primary btn-sm w-100 fw-semibold">
+                        <i class="bi bi-upload me-1"></i> Import &amp; Filter by KML / KMZ / GMZ
+                    </button>
+                </div>
+            </div>
+
+            <!-- Event Legend -->
+            <div class="card">
+                <div class="card-header bg-dark text-white">YAMNet-521 Category Colors</div>
+                <div class="card-body py-2 small">
+                    <div class="d-flex flex-wrap gap-1">
+                        <span v-for="(col, cat) in categoryColors" :key="cat" class="badge" :style="{backgroundColor: col}">{{ cat }}</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 2: 3D Spatial Visualization -->
+    <div v-show="viewTab === 'spatial3d'">
+        <div class="card">
+            <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span><i class="bi bi-box me-1"></i> 3D Geospatial Sensor &amp; Event Distribution (Lon &times; Lat &times; Altitude)</span>
+                <div class="d-flex gap-2">
+                    <select v-model="colorBy3d" @change="render3D()" class="form-select form-select-sm bg-dark text-white border-secondary">
+                        <option value="audio_rms_db">Color by Audio RMS (dBFS)</option>
+                        <option value="dominant_freq_hz">Color by Dominant Freq (Hz)</option>
+                        <option value="altitude_m">Color by Altitude (m)</option>
+                        <option value="pressure_mean_kpa">Color by Pressure (kPa)</option>
+                    </select>
+                    <button @click="loadServer3DPng()" class="btn btn-outline-info btn-sm">High-DPI PNG</button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div id="spatial-3d-div"></div>
+                <div v-if="server3dPng" class="mt-3 text-center">
+                    <img :src="'data:image/png;base64,' + server3dPng" class="img-fluid rounded shadow" alt="3D Spatial Plot">
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 3: Sensor & Cross-Sensor Correlation Heatmap -->
+    <div v-show="viewTab === 'corr'">
         <div class="card">
             <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
-                <span>Station Map & Time-Lapse</span>
-                <span class="badge bg-secondary">Folium/Leaflet</span>
+                <span><i class="bi bi-grid-3x3-gap me-1"></i> Spatial Selection Sensor &amp; Cross-Sensor Correlation Heatmap</span>
+                <div class="d-flex gap-2">
+                    <select v-model="corrMode" @change="loadHeatmap()" class="form-select form-select-sm bg-dark text-white border-secondary">
+                        <option value="sensor">Multi-Sensor</option>
+                        <option value="cross_station">Cross-Station</option>
+                    </select>
+                    <select v-model="corrMethod" @change="loadHeatmap()" class="form-select form-select-sm bg-dark text-white border-secondary">
+                        <option value="pearson">Pearson</option>
+                        <option value="spearman">Spearman</option>
+                    </select>
+                </div>
             </div>
-            <div class="card-body p-0">
-                <!-- Folium Map iframe/html -->
-                {{ map_html|safe }}
-            </div>
-        </div>
-    </div>
-    
-    <div class="col-lg-3">
-        <div class="card mb-3">
-            <div class="card-header bg-dark text-white">Event Colors</div>
-            <div class="card-body">
-                {% if event_colors %}
-                <ul class="list-group list-group-flush">
-                    {% for event, color in event_colors.items %}
-                    <li class="list-group-item d-flex justify-content-between align-items-center">
-                        {{ event }}
-                        <span class="badge rounded-pill" style="background-color: {{ color }};">&nbsp;&nbsp;&nbsp;</span>
-                    </li>
-                    {% endfor %}
-                </ul>
-                {% endif %}
-            </div>
-        </div>
-
-        <div class="card">
-            <div class="card-header bg-dark text-white">GIS Tools</div>
-            <div class="card-body">
-                <form action="{% url 'map_dashboard' %}" method="post" enctype="multipart/form-data">
-                    {% csrf_token %}
-                    <div class="mb-3">
-                        <label for="kml_file_input" class="form-label">Import KML/GMZ</label>
-                        <input type="file" id="kml_file_input" name="kml_file" class="form-control form-control-sm" accept=".kml,.gmz" aria-describedby="kml_help_text" required>
-                        <div id="kml_help_text" class="form-text">Server-side processing of KML files.</div>
-                    </div>
-                    <button type="submit" class="btn btn-primary btn-sm w-100" aria-label="Upload and Render KML">Upload and Render KML</button>
-                </form>
+            <div class="card-body text-center">
+                <img v-if="heatmapB64" :src="'data:image/png;base64,' + heatmapB64" class="img-fluid rounded shadow" alt="Correlation Heatmap">
+                <div v-else class="py-5 text-muted small">{{ heatmapNote || 'Select this tab to render correlation heatmap.' }}</div>
             </div>
         </div>
     </div>
+{% endverbatim %}
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script>
+const VECTOR_STYLES = {
+    liberty: 'https://tiles.openfreemap.org/styles/liberty',
+    positron: 'https://tiles.openfreemap.org/styles/positron',
+    bright: 'https://tiles.openfreemap.org/styles/bright',
+    osm: {
+        version: 8,
+        sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256 } },
+        layers: [{ id: 'osm', type: 'raster', source: 'osm' }]
+    }
+};
+
+const { createApp } = Vue;
+createApp({
+    data() {
+        return {
+            viewTab: 'map',
+            basemapStyle: 'liberty',
+            drawMode: 'none',
+            polyCoords: [],
+            activeRegion: null,
+            statusMsg: '',
+            filters: { preset: 'all', yamnet_class: '', sensor_event: '', stations: '' },
+            starCfg: { center_lat: 21.2969, center_lon: -157.8171, points: 5, outer_radius_km: 5.0, inner_radius_km: 2.2 },
+            totalPoints: 0,
+            totalTracks: 0,
+            availableYamnet: [],
+            availableSensorEvents: [],
+            categoryColors: {},
+            geojson: { type: 'FeatureCollection', features: [] },
+            points3d: [],
+            matchedFileIds: [],
+            colorBy3d: 'audio_rms_db',
+            server3dPng: '',
+            corrMode: 'sensor',
+            corrMethod: 'pearson',
+            heatmapB64: '',
+            heatmapNote: '',
+            map: null,
+        };
+    },
+    mounted() {
+        this.initMap();
+        this.loadSpatialData();
+    },
+    methods: {
+        initMap() {
+            this.map = new maplibregl.Map({
+                container: 'vector-map',
+                style: VECTOR_STYLES[this.basemapStyle],
+                center: [-157.8171, 21.2969],
+                zoom: 11,
+                pitch: 32,
+            });
+            this.map.addControl(new maplibregl.NavigationControl(), 'top-right');
+            this.map.on('load', () => this.syncMapLayers());
+            this.map.on('click', (e) => {
+                if (this.drawMode === 'polygon') {
+                    this.polyCoords.push([Number(e.lngLat.lng.toFixed(6)), Number(e.lngLat.lat.toFixed(6))]);
+                    this.statusMsg = `Polygon vertex #${this.polyCoords.length} added. Click "Apply Polygon" once you have 3+ points.`;
+                    this.updateSelectionLayer();
+                } else if (this.drawMode === 'star') {
+                    this.starCfg.center_lon = Number(e.lngLat.lng.toFixed(6));
+                    this.starCfg.center_lat = Number(e.lngLat.lat.toFixed(6));
+                    this.drawMode = 'none';
+                    this.applyStarSelection();
+                }
+            });
+        },
+        resizeMap() { this.$nextTick(() => { if (this.map) this.map.resize(); }); },
+        switchBasemap() {
+            if (!this.map) return;
+            this.map.setStyle(VECTOR_STYLES[this.basemapStyle]);
+            this.map.once('styledata', () => this.syncMapLayers());
+        },
+        syncMapLayers() {
+            if (!this.map || !this.map.isStyleLoaded()) return;
+            if (!this.map.getSource('redvox-data')) {
+                this.map.addSource('redvox-data', { type: 'geojson', data: this.geojson });
+                this.map.addLayer({
+                    id: 'redvox-tracks', type: 'line', source: 'redvox-data',
+                    filter: ['==', '$type', 'LineString'],
+                    paint: { 'line-color': '#38bdf8', 'line-width': 3 }
+                });
+                this.map.addLayer({
+                    id: 'redvox-points', type: 'circle', source: 'redvox-data',
+                    filter: ['==', '$type', 'Point'],
+                    paint: {
+                        'circle-radius': 8,
+                        'circle-color': ['coalesce', ['get', 'color'], '#e84855'],
+                        'circle-stroke-width': 2,
+                        'circle-stroke-color': '#ffffff'
+                    }
+                });
+                this.map.on('click', 'redvox-points', (e) => {
+                    const p = e.features[0].properties;
+                    new maplibregl.Popup()
+                        .setLngLat(e.lngLat)
+                        .setHTML(`<strong>Station ${p.station_id}</strong> (${p.device})<br>YAMNet-521: <b>${p.yamnet_class}</b><br>RMS: ${p.audio_rms_db} dBFS | Alt: ${p.altitude_m}m<br><small>${p.timestamp_utc}</small>`)
+                        .addTo(this.map);
+                });
+            } else {
+                this.map.getSource('redvox-data').setData(this.geojson);
+            }
+            this.updateSelectionLayer();
+        },
+        updateSelectionLayer() {
+            if (!this.map || !this.map.isStyleLoaded()) return;
+            let selGeo = { type: 'FeatureCollection', features: [] };
+            if (this.activeRegion) {
+                selGeo = this.activeRegion.type === 'FeatureCollection'
+                    ? this.activeRegion
+                    : { type: 'FeatureCollection', features: [this.activeRegion] };
+            } else if (this.polyCoords.length >= 2) {
+                const ring = [...this.polyCoords, this.polyCoords[0]];
+                selGeo = { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: {} }] };
+            }
+            if (!this.map.getSource('redvox-sel')) {
+                this.map.addSource('redvox-sel', { type: 'geojson', data: selGeo });
+                this.map.addLayer({ id: 'redvox-sel-fill', type: 'fill', source: 'redvox-sel', paint: { 'fill-color': '#e84855', 'fill-opacity': 0.22 } });
+                this.map.addLayer({ id: 'redvox-sel-line', type: 'line', source: 'redvox-sel', paint: { 'line-color': '#e84855', 'line-width': 2.5 } });
+            } else {
+                this.map.getSource('redvox-sel').setData(selGeo);
+            }
+        },
+        startPolygonMode() { this.drawMode = 'polygon'; this.polyCoords = []; this.activeRegion = null; this.statusMsg = 'Click 3+ vertices on the map, then click Apply Polygon.'; },
+        async finishPolygon() {
+            if (this.polyCoords.length < 3) return;
+            const ring = [...this.polyCoords, this.polyCoords[0]];
+            this.activeRegion = { type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: { shape: 'polygon' } };
+            this.drawMode = 'none';
+            await this.loadSpatialData();
+            this.statusMsg = `Polygon filter applied: ${this.totalPoints} matching RedVox packet(s).`;
+        },
+        async applyStarSelection() {
+            const res = await fetch('/api/gis/star_polygon/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...this.starCfg, ...this.filters }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) { this.statusMsg = data.error || 'Star filter failed'; return; }
+            this.activeRegion = data.star_feature;
+            await this.loadSpatialData();
+            this.statusMsg = `${this.starCfg.points}-point Star selection (${this.starCfg.outer_radius_km} km): ${this.totalPoints} matching RedVox packet(s).`;
+        },
+        clearSelection() {
+            this.drawMode = 'none'; this.polyCoords = []; this.activeRegion = null;
+            this.loadSpatialData();
+            this.statusMsg = 'Spatial selection cleared.';
+        },
+        async loadSpatialData() {
+            const payload = { ...this.filters };
+            if (this.activeRegion) payload.region_geojson = this.activeRegion;
+            const res = await fetch('/api/gis/spatial_data/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) return;
+            this.totalPoints = data.total_points;
+            this.totalTracks = data.total_tracks;
+            this.availableYamnet = data.available_yamnet_classes || [];
+            this.availableSensorEvents = data.available_sensor_events || [];
+            this.categoryColors = data.category_colors || {};
+            this.geojson = data.geojson;
+            this.points3d = data.points_3d || [];
+            this.matchedFileIds = data.matched_file_ids || [];
+            if (data.center && data.total_points > 0 && !this.activeRegion) {
+                this.starCfg.center_lon = data.center[0];
+                this.starCfg.center_lat = data.center[1];
+                if (this.map) this.map.flyTo({ center: data.center, zoom: 12 });
+            }
+            this.syncMapLayers();
+            if (this.viewTab === 'spatial3d') this.render3D();
+        },
+        async uploadKml() {
+            const file = this.$refs.kmlInput?.files?.[0];
+            if (!file) { this.statusMsg = 'Choose a .kml, .kmz, or .gmz file first.'; return; }
+            const fd = new FormData();
+            fd.append('file', file);
+            const res = await fetch('/api/gis/kml_import/', { method: 'POST', body: fd });
+            const data = await res.json();
+            if (!res.ok || !data.success) { this.statusMsg = data.error || 'Import failed'; return; }
+            this.activeRegion = data.imported;
+            await this.loadSpatialData();
+            this.statusMsg = `Imported ${file.name} (${data.imported.feature_count} feature(s)). Matched ${this.totalPoints} RedVox packet(s).`;
+        },
+        kmlExportUrl(fmt) {
+            const p = new URLSearchParams({ format: fmt, ...this.filters });
+            if (this.matchedFileIds.length) p.set('file_ids', this.matchedFileIds.join(','));
+            return '/api/gis/kml_export/?' + p.toString();
+        },
+        render3D() {
+            this.$nextTick(() => {
+                const el = document.getElementById('spatial-3d-div');
+                if (!el || typeof Plotly === 'undefined') return;
+                const pts = this.points3d;
+                if (!pts.length) {
+                    el.innerHTML = '<div class="text-white-50 text-center pt-5">No geolocated RedVox packets match current filters.</div>';
+                    return;
+                }
+                const trace = {
+                    type: 'scatter3d',
+                    mode: 'markers+lines',
+                    x: pts.map(p => p.longitude),
+                    y: pts.map(p => p.latitude),
+                    z: pts.map(p => p.altitude_m || 0),
+                    text: pts.map(p => `Station ${p.station_id}<br>${p.yamnet_class}<br>RMS: ${p.audio_rms_db} dB<br>${p.timestamp_utc}`),
+                    marker: {
+                        size: 7,
+                        color: pts.map(p => p[this.colorBy3d] ?? 0),
+                        colorscale: 'Plasma',
+                        colorbar: { title: this.colorBy3d, tickfont: { color: '#cbd5e1' }, titlefont: { color: '#f8fafc' } },
+                        line: { color: '#ffffff', width: 1 }
+                    },
+                    line: { color: '#38bdf8', width: 2 }
+                };
+                Plotly.newPlot(el, [trace], {
+                    paper_bgcolor: '#0f172a',
+                    plot_bgcolor: '#0f172a',
+                    margin: { l: 0, r: 0, b: 0, t: 30 },
+                    scene: {
+                        xaxis: { title: 'Longitude (°)', color: '#cbd5e1', gridcolor: '#334155' },
+                        yaxis: { title: 'Latitude (°)', color: '#cbd5e1', gridcolor: '#334155' },
+                        zaxis: { title: 'Altitude (m)', color: '#cbd5e1', gridcolor: '#334155' },
+                    },
+                    title: { text: 'Interactive 3D RedVox Spatial Deployment', font: { color: '#f8fafc', size: 14 } }
+                }, { responsive: true });
+            });
+        },
+        async loadServer3DPng() {
+            const payload = { ...this.filters, include_3d_png: true, color_by: this.colorBy3d };
+            if (this.activeRegion) payload.region_geojson = this.activeRegion;
+            const res = await fetch('/api/gis/spatial_data/', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            this.server3dPng = data.plot_3d_png_b64 || '';
+        },
+        async loadHeatmap() {
+            const p = new URLSearchParams({ method: this.corrMethod, mode: this.corrMode, preset: this.filters.preset });
+            if (this.matchedFileIds.length) p.set('file_ids', this.matchedFileIds.join(','));
+            const res = await fetch('/api/analytics/correlation_heatmap/?' + p.toString());
+            const data = await res.json();
+            this.heatmapB64 = data.heatmap_png_b64 || '';
+            this.heatmapNote = data.note || '';
+        },
+    }
+}).mount('#gis-app');
+</script>
 {% endblock %}
