@@ -1,0 +1,4 @@
+# Dependencies for Streamlit Community Cloud (https://share.streamlit.io)
+streamlit>=1.36.0
+matplotlib>=3.8,<3.12
+-e .
