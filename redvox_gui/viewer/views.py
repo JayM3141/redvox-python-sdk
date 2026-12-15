@@ -9,6 +9,7 @@ import traceback
 import subprocess
 import uuid
 from pathlib import Path
+from typing import Optional
 from datetime import datetime, timezone, timedelta
 from pprint import pformat
 
@@ -742,10 +743,29 @@ def cli_runner(request):
 
 # ─── Signal Analysis ─────────────────────────────────────────────────────────
 
+def _resolve_sample_file_path(sample_name: str) -> Optional[Path]:
+    """Safely resolve a sample filename from bundled test_data or MEDIA_ROOT/samples."""
+    safe_name = Path(sample_name).name
+    if not safe_name or safe_name != sample_name:
+        return None
+    candidates = [
+        Path(settings.MEDIA_ROOT) / 'samples' / safe_name,
+        REDVOX_REPO_ROOT / 'redvox' / 'tests' / 'test_data' / safe_name,
+    ]
+    for cand in candidates:
+        if cand.exists() and cand.is_file():
+            return cand
+    return None
+
+
 def analysis(request):
     context = {}
-    if request.method == 'POST' and request.FILES.get('file'):
-        uploaded = request.FILES['file']
+    if request.method == 'POST':
+        uploaded = request.FILES.get('file')
+        if not uploaded:
+            context['warning'] = 'Please select a .rdvxm or .rdvxz file before clicking Analyze.'
+            return render(request, 'viewer/analysis.html', context)
+
         filename = uploaded.name
         ext = Path(filename).suffix.lower()
 
@@ -767,7 +787,27 @@ def analysis(request):
             context['error'] = str(e)
             context['traceback'] = traceback.format_exc()
         finally:
-            os.unlink(tmp_path)
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+    elif request.method == 'GET' and request.GET.get('sample'):
+        sample_name = request.GET.get('sample', '').strip()
+        sample_path = _resolve_sample_file_path(sample_name)
+        if sample_path is None:
+            context['error'] = f'Sample file not found: {sample_name}'
+        else:
+            ext = sample_path.suffix.lower()
+            try:
+                if ext == '.rdvxz':
+                    context.update(_analyze_rdvxz(str(sample_path), sample_path.name))
+                elif ext == '.rdvxm':
+                    context.update(_analyze_rdvxm(str(sample_path), sample_path.name))
+                else:
+                    context['error'] = 'Signal analysis requires .rdvxz or .rdvxm files.'
+            except Exception as e:
+                context['error'] = str(e)
+                context['traceback'] = traceback.format_exc()
 
     return render(request, 'viewer/analysis.html', context)
 
@@ -874,9 +914,22 @@ def _analyze_rdvxz(path: str, filename: str) -> dict:
 
 
 def _extract_hardware_info(packet, filename: str) -> dict:
-    """Extract comprehensive hardware and device information from the packet."""
+    """Extract comprehensive hardware and device information from an API 1000 packet."""
     try:
         station_info = packet.get_station_information()
+        app_settings = station_info.get_app_settings()
+        timing = packet.get_timing_information()
+
+        def _enum_str(val):
+            return getattr(val, 'name', str(val)) if val is not None else ''
+
+        try:
+            extra_sensors = [
+                _enum_str(s) for s in app_settings.get_additional_input_sensors().get_values()
+            ]
+        except Exception:
+            extra_sensors = []
+
         hardware_info = {
             'filename': filename,
             'device_hardware': {
@@ -884,51 +937,74 @@ def _extract_hardware_info(packet, filename: str) -> dict:
                 'uuid': station_info.get_uuid(),
                 'make': station_info.get_make(),
                 'model': station_info.get_model(),
-                'os': station_info.get_os(),
+                'os': _enum_str(station_info.get_os()),
                 'os_version': station_info.get_os_version(),
                 'app_version': station_info.get_app_version(),
                 'is_private': station_info.get_is_private(),
             },
             'sensor_configuration': {
-                'audio_sampling_rate': str(station_info.get_app_settings().get_audio_sampling_rate()),
-                'audio_source_tuning': str(station_info.get_app_settings().get_audio_source_tuning()),
-                'additional_input_sensors': [str(sensor) for sensor in station_info.get_app_settings().get_additional_input_sensors().get_values()],
-                'fft_overlap': str(station_info.get_app_settings().get_fft_overlap()),
-                'samples_per_window': station_info.get_app_settings().get_samples_per_window(),
+                'audio_sampling_rate': _enum_str(app_settings.get_audio_sampling_rate()),
+                'audio_source_tuning': _enum_str(app_settings.get_audio_source_tuning()),
+                'additional_input_sensors': extra_sensors,
+                'fft_overlap': _enum_str(app_settings.get_fft_overlap()),
+                'samples_per_window': app_settings.get_samples_per_window(),
             },
             'device_state': {
-                'automatically_record': station_info.get_app_settings().get_automatically_record(),
-                'storage_space_allowance': station_info.get_app_settings().get_storage_space_allowance(),
-                'use_location_services': station_info.get_app_settings().get_use_location_services(),
-                'use_sd_card': station_info.get_app_settings().get_use_sd_card_for_data_storage(),
+                'automatically_record': app_settings.get_automatically_record(),
+                'storage_space_allowance': app_settings.get_storage_space_allowance(),
+                'use_location_services': app_settings.get_use_location_services(),
+                'use_sd_card': app_settings.get_use_sd_card_for_data_storage(),
             },
             'timing_info': {
-                'packet_start_mach_time': packet.get_timing_information().get_packet_start_mach(),
-                'packet_start_os': packet.get_timing_information().get_packet_start_os(),
-                'packet_end_mach_time': packet.get_timing_information().get_packet_end_mach(),
-                'packet_end_os': packet.get_timing_information().get_packet_end_os(),
-            }
+                'packet_start_mach_time': timing.get_packet_start_mach_timestamp(),
+                'packet_start_os': timing.get_packet_start_os_timestamp(),
+                'packet_end_mach_time': timing.get_packet_end_mach_timestamp(),
+                'packet_end_os': timing.get_packet_end_os_timestamp(),
+            },
         }
-        
+
         # Add station metrics if available
-        if station_info.has_station_metrics():
+        if hasattr(station_info, 'has_station_metrics') and station_info.has_station_metrics():
             metrics = station_info.get_station_metrics()
-            if metrics.has_timestamps():
+            if hasattr(metrics, 'get_timestamps') and metrics.get_timestamps() is not None:
                 ts = metrics.get_timestamps()
+                ts_vals = ts.get_timestamps()
                 hardware_info['performance_metrics'] = {
-                    'metrics_rate': str(metrics.get_metrics_rate()),
-                    'timestamp_count': ts.get_timestamps().__len__(),
-                    'mean_sample_rate': ts.get_mean_sample_rate(),
-                    'stdev_sample_rate': ts.get_stdev_sample_rate(),
+                    'timestamp_count': len(ts_vals),
+                    'mean_sample_rate': ts.get_mean_sample_rate() if hasattr(ts, 'get_mean_sample_rate') else None,
+                    'stdev_sample_rate': ts.get_stdev_sample_rate() if hasattr(ts, 'get_stdev_sample_rate') else None,
                 }
-        
+
         return hardware_info
     except Exception as e:
         return {'filename': filename, 'error': f'Hardware extraction failed: {str(e)}'}
 
 
+def _build_sensor_time_axis(sensor_obj, n_samples: int) -> np.ndarray:
+    """Safely compute a relative time axis (in seconds) for any RedVox API 1000 sensor."""
+    if n_samples <= 0:
+        return np.array([], dtype=np.float64)
+    if hasattr(sensor_obj, 'get_timestamps'):
+        try:
+            ts_obj = sensor_obj.get_timestamps()
+            raw_ts = np.asarray(ts_obj.get_timestamps(), dtype=np.float64)
+            if raw_ts.size == n_samples:
+                # RedVox API 1000 timestamps are in microseconds (us)
+                return (raw_ts - raw_ts[0]) / 1e6
+        except Exception:
+            pass
+    if hasattr(sensor_obj, 'get_sample_rate'):
+        try:
+            sr = float(sensor_obj.get_sample_rate() or 0.0)
+            if sr > 0:
+                return np.arange(n_samples, dtype=np.float64) / sr
+        except Exception:
+            pass
+    return np.arange(n_samples, dtype=np.float64)
+
+
 def _extract_sensor_data(sensor_obj, sensor_name: str, filename: str) -> dict:
-    """Extract and visualize data from a single sensor."""
+    """Extract and visualize data from a single API 1000 sensor safely."""
     try:
         import matplotlib
         matplotlib.use('Agg')
@@ -937,35 +1013,33 @@ def _extract_sensor_data(sensor_obj, sensor_name: str, filename: str) -> dict:
         return {'sensor_name': sensor_name, 'error': 'matplotlib not installed'}
 
     result = {'sensor_name': sensor_name}
-    
-    # Check if sensor has single value samples (like temperature, pressure, etc.)
+
+    # Single-channel sensors (audio, pressure, temperature, humidity, light, proximity, etc.)
     if hasattr(sensor_obj, 'get_samples'):
-        samples = np.array(sensor_obj.get_samples().get_values(), dtype=np.float64)
-        if len(samples) == 0:
+        samples = np.nan_to_num(np.asarray(sensor_obj.get_samples().get_values(), dtype=np.float64), copy=False)
+        if samples.size == 0:
             return {'sensor_name': sensor_name, 'error': 'No data available'}
-        
-        # Get timestamps
-        timestamps = np.array(sensor_obj.get_timestamps().get_timestamps(), dtype=np.float64)
-        if len(timestamps) == 0:
-            timestamps = np.arange(len(samples))
-        
-        # Convert to relative time in seconds
-        if len(timestamps) > 0:
-            time_axis = (timestamps - timestamps[0]) / 1e9  # Convert nanoseconds to seconds
-        else:
-            time_axis = np.arange(len(samples))
-        
+
+        time_axis = _build_sensor_time_axis(sensor_obj, samples.size)
         result['stats'] = {
-            'Num Samples': len(samples),
+            'Num Samples': int(samples.size),
             'Min Value': f'{samples.min():.4f}',
             'Max Value': f'{samples.max():.4f}',
             'Mean': f'{samples.mean():.4f}',
             'Std Dev': f'{samples.std():.4f}',
         }
-        
-        # Time series plot
+        if hasattr(sensor_obj, 'get_sample_rate'):
+            try:
+                sr = float(sensor_obj.get_sample_rate() or 0.0)
+                if sr > 0:
+                    result['stats']['Sample Rate'] = f'{sr:.2f} Hz'
+            except Exception:
+                pass
+
+        # Decimate very dense arrays (>50k points) for snappy PNG rendering
+        step = max(1, samples.size // 50000)
         fig, ax = plt.subplots(figsize=(10, 2.5))
-        ax.plot(time_axis, samples, color='#89b4fa', linewidth=0.5)
+        ax.plot(time_axis[::step], samples[::step], color='#89b4fa', linewidth=0.5)
         ax.set_xlabel('Time (s)', color='#cdd6f4')
         ax.set_ylabel(sensor_name, color='#cdd6f4')
         ax.set_title(f'{sensor_name} — {filename}', color='#cdd6f4')
@@ -976,41 +1050,31 @@ def _extract_sensor_data(sensor_obj, sensor_name: str, filename: str) -> dict:
         ax.set_facecolor('#181825')
         result['timeseries_img'] = _b64_figure(fig)
         plt.close(fig)
-        
         return result
-    
-    # Check if sensor has XYZ data (like accelerometer, gyroscope, etc.)
+
+    # XYZ 3-axis sensors (accelerometer, gyroscope, magnetometer, gravity, orientation, etc.)
     elif hasattr(sensor_obj, 'get_x_samples'):
-        x_samples = np.array(sensor_obj.get_x_samples().get_values(), dtype=np.float64)
-        y_samples = np.array(sensor_obj.get_y_samples().get_values(), dtype=np.float64)
-        z_samples = np.array(sensor_obj.get_z_samples().get_values(), dtype=np.float64)
-        
-        if len(x_samples) == 0:
+        x_samples = np.nan_to_num(np.asarray(sensor_obj.get_x_samples().get_values(), dtype=np.float64), copy=False)
+        y_samples = np.nan_to_num(np.asarray(sensor_obj.get_y_samples().get_values(), dtype=np.float64), copy=False)
+        z_samples = np.nan_to_num(np.asarray(sensor_obj.get_z_samples().get_values(), dtype=np.float64), copy=False)
+        n = min(x_samples.size, y_samples.size, z_samples.size)
+        if n == 0:
             return {'sensor_name': sensor_name, 'error': 'No data available'}
-        
-        # Get timestamps
-        timestamps = np.array(sensor_obj.get_timestamps().get_timestamps(), dtype=np.float64)
-        if len(timestamps) == 0:
-            timestamps = np.arange(len(x_samples))
-        
-        # Convert to relative time in seconds
-        if len(timestamps) > 0:
-            time_axis = (timestamps - timestamps[0]) / 1e9
-        else:
-            time_axis = np.arange(len(x_samples))
-        
+        x_samples, y_samples, z_samples = x_samples[:n], y_samples[:n], z_samples[:n]
+
+        time_axis = _build_sensor_time_axis(sensor_obj, n)
         result['stats'] = {
-            'Num Samples': len(x_samples),
+            'Num Samples': int(n),
             'X Min/Max': f'{x_samples.min():.4f} / {x_samples.max():.4f}',
             'Y Min/Max': f'{y_samples.min():.4f} / {y_samples.max():.4f}',
             'Z Min/Max': f'{z_samples.min():.4f} / {z_samples.max():.4f}',
         }
-        
-        # XYZ time series plot
+
+        step = max(1, n // 50000)
         fig, ax = plt.subplots(figsize=(10, 3))
-        ax.plot(time_axis, x_samples, color='#f38ba8', linewidth=0.5, label='X')
-        ax.plot(time_axis, y_samples, color='#a6e3a1', linewidth=0.5, label='Y')
-        ax.plot(time_axis, z_samples, color='#89b4fa', linewidth=0.5, label='Z')
+        ax.plot(time_axis[::step], x_samples[::step], color='#f38ba8', linewidth=0.5, label='X')
+        ax.plot(time_axis[::step], y_samples[::step], color='#a6e3a1', linewidth=0.5, label='Y')
+        ax.plot(time_axis[::step], z_samples[::step], color='#89b4fa', linewidth=0.5, label='Z')
         ax.set_xlabel('Time (s)', color='#cdd6f4')
         ax.set_ylabel(sensor_name, color='#cdd6f4')
         ax.set_title(f'{sensor_name} — {filename}', color='#cdd6f4')
@@ -1022,34 +1086,39 @@ def _extract_sensor_data(sensor_obj, sensor_name: str, filename: str) -> dict:
         ax.set_facecolor('#181825')
         result['xyz_timeseries_img'] = _b64_figure(fig)
         plt.close(fig)
-        
         return result
-    
-    # Check if sensor has location data
+
+    # Location (GPS) sensor
     elif hasattr(sensor_obj, 'get_latitude_samples'):
-        lat_samples = np.array(sensor_obj.get_latitude_samples().get_values(), dtype=np.float64)
-        lon_samples = np.array(sensor_obj.get_longitude_samples().get_values(), dtype=np.float64)
-        alt_samples = np.array(sensor_obj.get_altitude_samples().get_values(), dtype=np.float64)
-        
-        if len(lat_samples) == 0:
+        lat_samples = np.nan_to_num(np.asarray(sensor_obj.get_latitude_samples().get_values(), dtype=np.float64), copy=False)
+        lon_samples = np.nan_to_num(np.asarray(sensor_obj.get_longitude_samples().get_values(), dtype=np.float64), copy=False)
+        alt_samples = np.nan_to_num(np.asarray(sensor_obj.get_altitude_samples().get_values(), dtype=np.float64), copy=False)
+        n = min(lat_samples.size, lon_samples.size)
+        if n == 0:
             return {'sensor_name': sensor_name, 'error': 'No data available'}
-        
-        result['stats'] = {
-            'Num Points': len(lat_samples),
+        lat_samples, lon_samples = lat_samples[:n], lon_samples[:n]
+
+        stats_loc = {
+            'Num Points': int(n),
             'Lat Range': f'{lat_samples.min():.6f} / {lat_samples.max():.6f}',
             'Lon Range': f'{lon_samples.min():.6f} / {lon_samples.max():.6f}',
-            'Alt Range': f'{alt_samples.min():.2f} / {alt_samples.max():.2f} m',
         }
-        
-        # Location plot (latitude vs longitude)
+        has_alt = alt_samples.size == n and n > 0
+        if has_alt:
+            stats_loc['Alt Range'] = f'{alt_samples.min():.2f} / {alt_samples.max():.2f} m'
+        result['stats'] = stats_loc
+
         fig, ax = plt.subplots(figsize=(10, 3))
-        ax.scatter(lon_samples, lat_samples, c=alt_samples, cmap='viridis', s=10)
+        if has_alt:
+            sc = ax.scatter(lon_samples, lat_samples, c=alt_samples, cmap='viridis', s=18)
+            cbar = plt.colorbar(sc, ax=ax)
+            cbar.set_label('Altitude (m)', color='#cdd6f4')
+            cbar.ax.yaxis.set_tick_params(colors='#cdd6f4')
+        else:
+            ax.scatter(lon_samples, lat_samples, color='#89b4fa', s=18)
         ax.set_xlabel('Longitude', color='#cdd6f4')
         ax.set_ylabel('Latitude', color='#cdd6f4')
         ax.set_title(f'Location — {filename}', color='#cdd6f4')
-        cbar = plt.colorbar(ax.collections[0], ax=ax)
-        cbar.set_label('Altitude (m)', color='#cdd6f4')
-        cbar.ax.yaxis.set_tick_params(colors='#cdd6f4')
         ax.tick_params(colors='#cdd6f4')
         for spine in ax.spines.values():
             spine.set_color('#313244')
@@ -1057,10 +1126,27 @@ def _extract_sensor_data(sensor_obj, sensor_name: str, filename: str) -> dict:
         ax.set_facecolor('#181825')
         result['location_map_img'] = _b64_figure(fig)
         plt.close(fig)
-        
         return result
-    
-    return {'sensor_name': sensor_name, 'error': 'Unknown sensor type'}
+
+    # Compressed Audio (FLAC/Opus) or Image sensors
+    elif hasattr(sensor_obj, 'get_audio_bytes'):
+        raw = sensor_obj.get_audio_bytes() or b''
+        sr = float(sensor_obj.get_sample_rate() or 0.0) if hasattr(sensor_obj, 'get_sample_rate') else 0.0
+        codec = getattr(sensor_obj.get_audio_codec(), 'name', str(sensor_obj.get_audio_codec())) if hasattr(sensor_obj, 'get_audio_codec') else 'compressed'
+        result['stats'] = {
+            'Codec': codec,
+            'Sample Rate': f'{sr:.2f} Hz' if sr > 0 else 'N/A',
+            'Compressed Bytes': f'{len(raw):,} B',
+        }
+        return result
+
+    elif hasattr(sensor_obj, 'get_samples_bytes') or hasattr(sensor_obj, 'get_image_codec'):
+        codec = getattr(sensor_obj.get_image_codec(), 'name', str(sensor_obj.get_image_codec())) if hasattr(sensor_obj, 'get_image_codec') else 'image'
+        count = len(sensor_obj.get_samples()) if hasattr(sensor_obj, 'get_samples') else 0
+        result['stats'] = {'Codec': codec, 'Frame Count': count}
+        return result
+
+    return {'sensor_name': sensor_name, 'error': 'Unsupported sensor payload format'}
 
 
 def _analyze_rdvxm(path: str, filename: str) -> dict:
@@ -1138,8 +1224,12 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
 
     for sensor_name, has_sensor in sensor_mapping.items():
         if has_sensor():
-            sensor_obj = sensor_getters[sensor_name]()
-            sensor_data = _extract_sensor_data(sensor_obj, sensor_name.replace('_', ' ').title(), filename)
+            title_name = sensor_name.replace('_', ' ').title()
+            try:
+                sensor_obj = sensor_getters[sensor_name]()
+                sensor_data = _extract_sensor_data(sensor_obj, title_name, filename)
+            except Exception as exc:
+                sensor_data = {'sensor_name': title_name, 'error': f'Failed to extract {title_name}: {exc}'}
             result['sensors'].append(sensor_data)
 
     # If no sensors found, return error
@@ -1147,13 +1237,26 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
         result['error'] = 'No sensors found in this file'
         return result
 
-    # Perform audio analysis if audio sensor is available (for backward compatibility)
+    # Perform audio analysis if uncompressed OR compressed audio is available
+    samples = np.array([], dtype=np.float64)
+    sr = 0.0
     if sensors_obj.has_audio():
         audio = sensors_obj.get_audio()
-        samples = np.array(audio.get_samples().get_values(), dtype=np.float64)
-        sr = float(audio.get_sample_rate())
+        samples = np.nan_to_num(np.asarray(audio.get_samples().get_values(), dtype=np.float64), copy=False)
+        sr = float(audio.get_sample_rate() or 0.0)
         result['sensor_used'] = 'Audio Microphone'
+    elif sensors_obj.has_compressed_audio():
+        try:
+            from .audio_engine import extract_audio_samples
 
+            dec_samples, dec_sr = extract_audio_samples(Path(path))
+            samples = np.nan_to_num(np.asarray(dec_samples, dtype=np.float64), copy=False)
+            sr = float(dec_sr or 0.0)
+            result['sensor_used'] = 'Compressed Audio (Decoded)'
+        except Exception as exc:
+            result['warning'] = f'Compressed audio decoding failed: {exc}'
+
+    if samples.size > 0 and sr > 0:
         try:
             from scipy.io import wavfile
             out_dir = Path(settings.MEDIA_ROOT) / 'generated'
@@ -1162,19 +1265,18 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
             out_path = out_dir / out_name
 
             # Normalize to int16 for browser playback
-            if samples.size > 0:
-                peak = float(np.max(np.abs(samples)))
-                if peak > 0:
-                    pcm = (samples / peak * 32767.0).astype(np.int16)
-                else:
-                    pcm = np.zeros_like(samples, dtype=np.int16)
-                wavfile.write(str(out_path), int(sr), pcm)
-                result['audio_url'] = f"/media/generated/{out_name}"
+            peak = float(np.max(np.abs(samples)))
+            if peak > 0:
+                pcm = (samples / peak * 32767.0).astype(np.int16)
+            else:
+                pcm = np.zeros_like(samples, dtype=np.int16)
+            wavfile.write(str(out_path), max(1, int(round(sr))), pcm)
+            result['audio_url'] = f"/media/generated/{out_name}"
         except Exception:
             # Audio playback is optional; ignore failures and continue analysis.
             pass
 
-        duration = len(samples) / sr if sr > 0 else 0
+        duration = len(samples) / sr
         t = np.linspace(0, duration, len(samples))
 
         result['stats'] = {
@@ -1188,9 +1290,10 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
             'RMS': f'{np.sqrt(np.mean(samples**2)):.6f}',
         }
 
-        # Waveform
+        # Waveform (decimate dense plots >50k points for fast rendering)
+        step = max(1, len(samples) // 50000)
         fig, ax = plt.subplots(figsize=(10, 2.5))
-        ax.plot(t, samples, color='#cba6f7', linewidth=0.5)
+        ax.plot(t[::step], samples[::step], color='#cba6f7', linewidth=0.5)
         ax.set_xlabel('Time (s)', color='#cdd6f4')
         ax.set_ylabel('Amplitude', color='#cdd6f4')
         ax.set_title(f'Waveform — {filename} ({result.get("sensor_used", "audio")})', color='#cdd6f4')
@@ -1205,9 +1308,10 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
         # FFT
         if len(samples) > 1:
             fft_vals = np.abs(np.fft.rfft(samples))
-            fft_freqs = np.fft.rfftfreq(len(samples), d=1.0 / sr) if sr > 0 else np.arange(len(fft_vals))
+            fft_freqs = np.fft.rfftfreq(len(samples), d=1.0 / sr)
+            fft_step = max(1, len(fft_vals) // 40000)
             fig2, ax2 = plt.subplots(figsize=(10, 2.5))
-            ax2.semilogy(fft_freqs, fft_vals + 1e-12, color='#f38ba8', linewidth=0.8)
+            ax2.semilogy(fft_freqs[::fft_step], fft_vals[::fft_step] + 1e-12, color='#f38ba8', linewidth=0.8)
             ax2.set_xlabel('Frequency (Hz)', color='#cdd6f4')
             ax2.set_ylabel('Magnitude', color='#cdd6f4')
             ax2.set_title('FFT Spectrum', color='#cdd6f4')
@@ -1220,7 +1324,7 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
             plt.close(fig2)
 
             # Spectrogram
-            if len(samples) >= 256 and sr > 0:
+            if len(samples) >= 256:
                 fig3, ax3 = plt.subplots(figsize=(10, 3))
                 f, tt, Sxx = scipy_signal.spectrogram(samples, fs=sr, nperseg=min(256, len(samples) // 4))
                 ax3.pcolormesh(tt, f, 10 * np.log10(Sxx + 1e-12), shading='gouraud', cmap='magma')
@@ -1235,8 +1339,14 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
                 result['spectrogram_img'] = _b64_figure(fig3)
                 plt.close(fig3)
 
-            peak_idx = np.argmax(fft_vals)
+            peak_idx = int(np.argmax(fft_vals))
             result['peak_freq'] = f'{fft_freqs[peak_idx]:.2f} Hz'
+    else:
+        # Provide summary stats even for sensor-only .rdvxm packets without audio
+        result['stats'] = {
+            'Sensors Detected': len(result['sensors']),
+            'Audio Channel': 'Not Present',
+        }
 
     # Generate Cross-Sensor Heatmap
     try:

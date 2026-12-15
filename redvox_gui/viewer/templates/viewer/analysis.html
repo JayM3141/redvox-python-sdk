@@ -15,17 +15,17 @@
         <div class="card">
             <div class="card-header bg-dark text-white">Upload File</div>
             <div class="card-body">
-                <form method="post" enctype="multipart/form-data">
+                <form id="analysisUploadForm" method="post" enctype="multipart/form-data">
                     {% csrf_token %}
-                    <div class="upload-zone mb-3" onclick="document.getElementById('analysisFile').click()">
+                    <div id="analysisDropZone" class="upload-zone mb-3" onclick="document.getElementById('analysisFile').click()">
                         <i class="bi bi-graph-up fs-2 text-muted"></i>
-                        <p class="fw-semibold mt-2 mb-1 small">Click to select file</p>
+                        <p class="fw-semibold mt-2 mb-1 small">Click or drop file here</p>
                         <p class="text-muted mb-0" style="font-size:0.75rem">.rdvxz or .rdvxm</p>
                         <p id="aFileName" class="text-danger small mt-1 mb-0"></p>
                     </div>
                     <input type="file" id="analysisFile" name="file" accept=".rdvxz,.rdvxm" class="d-none"
                            onchange="document.getElementById('aFileName').textContent = this.files[0]?.name || ''">
-                    <button type="submit" class="btn btn-primary w-100">
+                    <button id="analyzeSubmitBtn" type="submit" class="btn btn-primary w-100">
                         <i class="bi bi-bar-chart me-2"></i>Analyze
                     </button>
                 </form>
@@ -106,9 +106,6 @@
             </div>
         </div>
     </div>
-            </div>
-        </div>
-    </div>
 
     <div class="col-lg-9">
         {% if error %}
@@ -125,7 +122,7 @@
         </div>
         {% endif %}
 
-        {% if stats %}
+        {% if stats or sensors or hardware_info %}
         <div class="row g-3 mb-3">
             <div class="col-12">
                 <div class="card">
@@ -154,7 +151,7 @@
                             {% endif %}
                         </div>
 
-                        {% if hardware_info %}
+                        {% if hardware_info and hardware_info.device_hardware %}
                         <hr class="my-3">
                         <div class="small text-muted fw-bold mb-2">HARDWARE INFORMATION</div>
                         <div class="row g-2">
@@ -281,7 +278,7 @@
                     </div>
                     {% endif %}
                     {% endif %}
-                    {% if not loop.last %}<hr class="border-secondary">{% endif %}
+                    {% if not forloop.last %}<hr class="border-secondary">{% endif %}
                 </div>
                 {% endfor %}
             </div>
@@ -317,7 +314,7 @@ async function processBulkDirectory() {
     resultsDiv.classList.add('d-none');
     
     try {
-        const response = await fetch('/viewer/api/bulk_process/', {
+        const response = await fetch('/api/bulk_process/', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -394,6 +391,36 @@ function getCookie(name) {
     }
     return cookieValue;
 }
+
+(function initAnalysisUpload() {
+    const form = document.getElementById('analysisUploadForm');
+    const fileInput = document.getElementById('analysisFile');
+    const dropZone = document.getElementById('analysisDropZone');
+    const fileNameEl = document.getElementById('aFileName');
+    const btn = document.getElementById('analyzeSubmitBtn');
+    if (dropZone && fileInput) {
+        ['dragenter', 'dragover'].forEach(ev => dropZone.addEventListener(ev, e => {
+            e.preventDefault();
+            dropZone.classList.add('border-primary');
+        }));
+        ['dragleave', 'drop'].forEach(ev => dropZone.addEventListener(ev, e => {
+            e.preventDefault();
+            dropZone.classList.remove('border-primary');
+        }));
+        dropZone.addEventListener('drop', e => {
+            if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+                fileInput.files = e.dataTransfer.files;
+                if (fileNameEl) fileNameEl.textContent = fileInput.files[0].name;
+            }
+        });
+    }
+    if (form && btn) {
+        form.addEventListener('submit', () => {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Analyzing...';
+        });
+    }
+})();
 </script>
 
 {% endblock %}

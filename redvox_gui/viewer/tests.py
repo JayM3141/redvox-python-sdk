@@ -372,3 +372,41 @@ class Phase6ComprehensiveTests(TestCase):
                 # Should not 500. Some might be 302 redirects depending on auth config
                 self.assertIn(response.status_code, [200, 302, 404])
 
+
+class SignalAnalysisUploadTests(SimpleTestCase):
+    def test_manual_rdvxm_upload_renders_waveform_fft_hardware_and_sensors(self):
+        td = Path(settings.REPO_ROOT) / 'redvox' / 'tests' / 'test_data'
+        rdvxm_files = sorted(td.glob('*.rdvxm'))
+        self.assertTrue(rdvxm_files, 'Expected bundled .rdvxm test files')
+
+        for pkt_path in rdvxm_files:
+            with self.subTest(filename=pkt_path.name):
+                uploaded = SimpleUploadedFile(
+                    pkt_path.name,
+                    pkt_path.read_bytes(),
+                    content_type='application/octet-stream',
+                )
+                response = self.client.post('/analysis/', {'file': uploaded})
+                self.assertEqual(response.status_code, 200)
+                body = response.content.decode('utf-8', errors='replace')
+                self.assertNotIn('alert-danger', body)
+                self.assertNotIn('No file loaded', body)
+                self.assertIn('alt="Waveform"', body)
+                self.assertIn('alt="FFT Spectrum"', body)
+                self.assertIn('HARDWARE INFORMATION', body)
+                self.assertIn('All Sensor Data', body)
+                # Ensure analysis.html has balanced <div ...> / </div> inside <main>
+                main_html = body.split('<main')[1].split('</main>')[0]
+                self.assertEqual(main_html.count('<div'), main_html.count('</div>'))
+
+    def test_sample_query_param_and_empty_post_warning(self):
+        r_sample = self.client.get('/analysis/?sample=example.rdvxm')
+        self.assertEqual(r_sample.status_code, 200)
+        self.assertContains(r_sample, 'alt="Waveform"')
+        self.assertContains(r_sample, 'HARDWARE INFORMATION')
+
+        r_empty = self.client.post('/analysis/', {})
+        self.assertEqual(r_empty.status_code, 200)
+        self.assertContains(r_empty, 'Please select a .rdvxm or .rdvxz file')
+
+
