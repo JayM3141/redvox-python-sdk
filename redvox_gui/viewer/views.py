@@ -890,11 +890,23 @@ def _analyze_rdvxz(path: str, filename: str) -> dict:
     result['fft_img'] = _b64_figure(fig2)
     plt.close(fig2)
 
-    # Spectrogram
+    # Spectrogram (memory-efficient imshow avoids Gouraud pcolormesh OOM on 48 kHz recordings)
     if len(samples) >= 256:
+        nperseg = min(1024, max(256, len(samples) // 64)) if len(samples) > 32768 else min(256, len(samples) // 4)
+        f, tt, Sxx = scipy_signal.spectrogram(samples.astype(np.float32, copy=False), fs=sr, nperseg=nperseg)
+        spec_db = (10.0 * np.log10(Sxx + 1e-12)).astype(np.float32)
+        if spec_db.shape[1] > 600:
+            col_step = max(1, spec_db.shape[1] // 600)
+            spec_db = spec_db[:, ::col_step]
         fig3, ax3 = plt.subplots(figsize=(10, 3))
-        f, tt, Sxx = scipy_signal.spectrogram(samples, fs=sr, nperseg=min(256, len(samples) // 4))
-        ax3.pcolormesh(tt, f, 10 * np.log10(Sxx + 1e-12), shading='gouraud', cmap='magma')
+        ax3.imshow(
+            spec_db,
+            aspect='auto',
+            origin='lower',
+            extent=[float(tt[0]) if tt.size else 0.0, float(tt[-1]) if tt.size else duration, float(f[0]) if f.size else 0.0, float(f[-1]) if f.size else sr / 2.0],
+            cmap='magma',
+            interpolation='bilinear',
+        )
         ax3.set_ylabel('Frequency (Hz)', color='#cdd6f4')
         ax3.set_xlabel('Time (s)', color='#cdd6f4')
         ax3.set_title('Spectrogram', color='#cdd6f4')
@@ -905,6 +917,7 @@ def _analyze_rdvxz(path: str, filename: str) -> dict:
         ax3.set_facecolor('#181825')
         result['spectrogram_img'] = _b64_figure(fig3)
         plt.close(fig3)
+        del Sxx, spec_db
 
     # Peak frequency
     peak_idx = np.argmax(fft_vals)
@@ -1225,6 +1238,25 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
     for sensor_name, has_sensor in sensor_mapping.items():
         if has_sensor():
             title_name = sensor_name.replace('_', ' ').title()
+            # Audio already gets dedicated high-res Waveform, FFT, and Spectrogram plots below;
+            # keep a lightweight stats entry here to avoid duplicate dense figure RAM on 48 kHz files.
+            if sensor_name == 'audio':
+                try:
+                    aud_obj = sensor_getters['audio']()
+                    aud_vals = np.nan_to_num(np.asarray(aud_obj.get_samples().get_values(), dtype=np.float32), copy=False)
+                    aud_sr = float(aud_obj.get_sample_rate() or 0.0)
+                    result['sensors'].append({
+                        'sensor_name': 'Audio',
+                        'stats': {
+                            'Num Samples': int(aud_vals.size),
+                            'Sample Rate': f'{aud_sr:.2f} Hz' if aud_sr > 0 else 'N/A',
+                            'Min Value': f'{float(aud_vals.min()):.4f}' if aud_vals.size else '0.0000',
+                            'Max Value': f'{float(aud_vals.max()):.4f}' if aud_vals.size else '0.0000',
+                        },
+                    })
+                except Exception as exc:
+                    result['sensors'].append({'sensor_name': 'Audio', 'error': f'Failed to extract Audio: {exc}'})
+                continue
             try:
                 sensor_obj = sensor_getters[sensor_name]()
                 sensor_data = _extract_sensor_data(sensor_obj, title_name, filename)
@@ -1238,11 +1270,11 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
         return result
 
     # Perform audio analysis if uncompressed OR compressed audio is available
-    samples = np.array([], dtype=np.float64)
+    samples = np.array([], dtype=np.float32)
     sr = 0.0
     if sensors_obj.has_audio():
         audio = sensors_obj.get_audio()
-        samples = np.nan_to_num(np.asarray(audio.get_samples().get_values(), dtype=np.float64), copy=False)
+        samples = np.nan_to_num(np.asarray(audio.get_samples().get_values(), dtype=np.float32), copy=False)
         sr = float(audio.get_sample_rate() or 0.0)
         result['sensor_used'] = 'Audio Microphone'
     elif sensors_obj.has_compressed_audio():
@@ -1250,7 +1282,7 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
             from .audio_engine import extract_audio_samples
 
             dec_samples, dec_sr = extract_audio_samples(Path(path))
-            samples = np.nan_to_num(np.asarray(dec_samples, dtype=np.float64), copy=False)
+            samples = np.nan_to_num(np.asarray(dec_samples, dtype=np.float32), copy=False)
             sr = float(dec_sr or 0.0)
             result['sensor_used'] = 'Compressed Audio (Decoded)'
         except Exception as exc:
@@ -1272,28 +1304,29 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
                 pcm = np.zeros_like(samples, dtype=np.int16)
             wavfile.write(str(out_path), max(1, int(round(sr))), pcm)
             result['audio_url'] = f"/media/generated/{out_name}"
+            del pcm
         except Exception:
             # Audio playback is optional; ignore failures and continue analysis.
             pass
 
         duration = len(samples) / sr
-        t = np.linspace(0, duration, len(samples))
+        step = max(1, len(samples) // 25000)
+        t_plot = np.linspace(0.0, duration, len(samples[::step]), dtype=np.float32)
 
         result['stats'] = {
             'Sample Rate': f'{sr:.2f} Hz',
             'Num Samples': len(samples),
             'Duration': f'{duration:.3f} s',
-            'Min Value': f'{samples.min():.4f}',
-            'Max Value': f'{samples.max():.4f}',
-            'Mean': f'{samples.mean():.6f}',
-            'Std Dev': f'{samples.std():.6f}',
-            'RMS': f'{np.sqrt(np.mean(samples**2)):.6f}',
+            'Min Value': f'{float(samples.min()):.4f}',
+            'Max Value': f'{float(samples.max()):.4f}',
+            'Mean': f'{float(samples.mean()):.6f}',
+            'Std Dev': f'{float(samples.std()):.6f}',
+            'RMS': f'{float(np.sqrt(np.mean(samples.astype(np.float64)**2))):.6f}',
         }
 
-        # Waveform (decimate dense plots >50k points for fast rendering)
-        step = max(1, len(samples) // 50000)
+        # Waveform (decimated to <=25k points for instant low-RAM rendering)
         fig, ax = plt.subplots(figsize=(10, 2.5))
-        ax.plot(t[::step], samples[::step], color='#cba6f7', linewidth=0.5)
+        ax.plot(t_plot, samples[::step], color='#cba6f7', linewidth=0.5)
         ax.set_xlabel('Time (s)', color='#cdd6f4')
         ax.set_ylabel('Amplitude', color='#cdd6f4')
         ax.set_title(f'Waveform — {filename} ({result.get("sensor_used", "audio")})', color='#cdd6f4')
@@ -1304,12 +1337,17 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
         ax.set_facecolor('#181825')
         result['waveform_img'] = _b64_figure(fig)
         plt.close(fig)
+        del t_plot
 
-        # FFT
+        # FFT (bounded window avoids OOM on multi-minute 48 kHz packets)
         if len(samples) > 1:
-            fft_vals = np.abs(np.fft.rfft(samples))
-            fft_freqs = np.fft.rfftfreq(len(samples), d=1.0 / sr)
-            fft_step = max(1, len(fft_vals) // 40000)
+            fft_input = samples[:262144]
+            fft_vals = np.abs(np.fft.rfft(fft_input)).astype(np.float32)
+            fft_freqs = np.fft.rfftfreq(len(fft_input), d=1.0 / sr).astype(np.float32)
+            peak_idx = int(np.argmax(fft_vals))
+            result['peak_freq'] = f'{float(fft_freqs[peak_idx]):.2f} Hz'
+
+            fft_step = max(1, len(fft_vals) // 20000)
             fig2, ax2 = plt.subplots(figsize=(10, 2.5))
             ax2.semilogy(fft_freqs[::fft_step], fft_vals[::fft_step] + 1e-12, color='#f38ba8', linewidth=0.8)
             ax2.set_xlabel('Frequency (Hz)', color='#cdd6f4')
@@ -1322,12 +1360,26 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
             ax2.set_facecolor('#181825')
             result['fft_img'] = _b64_figure(fig2)
             plt.close(fig2)
+            del fft_vals, fft_freqs
 
-            # Spectrogram
+            # Spectrogram (memory-efficient imshow avoids Gouraud pcolormesh OOM on 48 kHz recordings)
             if len(samples) >= 256:
+                spec_input = samples[:480000]
+                nperseg = min(1024, max(256, len(spec_input) // 64)) if len(spec_input) > 32768 else min(256, len(spec_input) // 4)
+                f, tt, Sxx = scipy_signal.spectrogram(spec_input, fs=sr, nperseg=nperseg)
+                spec_db = (10.0 * np.log10(Sxx + 1e-12)).astype(np.float32)
+                if spec_db.shape[1] > 600:
+                    col_step = max(1, spec_db.shape[1] // 600)
+                    spec_db = spec_db[:, ::col_step]
                 fig3, ax3 = plt.subplots(figsize=(10, 3))
-                f, tt, Sxx = scipy_signal.spectrogram(samples, fs=sr, nperseg=min(256, len(samples) // 4))
-                ax3.pcolormesh(tt, f, 10 * np.log10(Sxx + 1e-12), shading='gouraud', cmap='magma')
+                ax3.imshow(
+                    spec_db,
+                    aspect='auto',
+                    origin='lower',
+                    extent=[float(tt[0]) if tt.size else 0.0, float(tt[-1]) if tt.size else duration, float(f[0]) if f.size else 0.0, float(f[-1]) if f.size else sr / 2.0],
+                    cmap='magma',
+                    interpolation='bilinear',
+                )
                 ax3.set_ylabel('Frequency (Hz)', color='#cdd6f4')
                 ax3.set_xlabel('Time (s)', color='#cdd6f4')
                 ax3.set_title('Spectrogram', color='#cdd6f4')
@@ -1338,15 +1390,16 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
                 ax3.set_facecolor('#181825')
                 result['spectrogram_img'] = _b64_figure(fig3)
                 plt.close(fig3)
-
-            peak_idx = int(np.argmax(fft_vals))
-            result['peak_freq'] = f'{fft_freqs[peak_idx]:.2f} Hz'
+                del Sxx, spec_db
     else:
         # Provide summary stats even for sensor-only .rdvxm packets without audio
         result['stats'] = {
             'Sensors Detected': len(result['sensors']),
             'Audio Channel': 'Not Present',
         }
+
+    import gc
+    gc.collect()
 
     # Generate Cross-Sensor Heatmap
     try:
