@@ -31,6 +31,7 @@ ARG INSTALL_QUANTUM=0
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH="/app:/app/redvox_gui" \
+    DJANGO_SETTINGS_MODULE="redvox_gui.settings" \
     DEBUG=0 \
     PORT=8000 \
     ALLOWED_HOSTS="*" \
@@ -78,6 +79,18 @@ RUN pip install --no-cache-dir --upgrade pip \
         "onnx>=1.16.0" \
         "skl2onnx>=1.17.0" \
         "lightgbm>=4.5.0" \
+        "opentelemetry-distro>=0.48b0" \
+        "opentelemetry-exporter-otlp>=1.27.0" \
+        "opentelemetry-instrumentation-django>=0.48b0" \
+        "opentelemetry-instrumentation-sqlite3>=0.48b0" \
+        "opentelemetry-instrumentation-psycopg2>=0.48b0" \
+        "opentelemetry-instrumentation-redis>=0.48b0" \
+        "opentelemetry-instrumentation-celery>=0.48b0" \
+        "opentelemetry-instrumentation-requests>=0.48b0" \
+        "opentelemetry-instrumentation-urllib3>=0.48b0" \
+        "opentelemetry-instrumentation-urllib>=0.48b0" \
+        "opentelemetry-instrumentation-botocore>=0.48b0" \
+    && opentelemetry-bootstrap -a install \
     && if [ "$INSTALL_ASR" = "1" ]; then pip install --no-cache-dir "faster-whisper>=1.0.0"; fi \
     && if [ "$INSTALL_GPU_TRAINING" = "1" ]; then pip install --no-cache-dir "torch>=2.4.0" "torchaudio>=2.4.0" "tensorflow>=2.17.0" "tensorflow-hub>=0.16.1" "keras>=3.5.0"; fi \
     && if [ "$INSTALL_QUANTUM" = "1" ]; then pip install --no-cache-dir "qiskit>=1.2.0"; fi

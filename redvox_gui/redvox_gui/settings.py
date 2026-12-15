@@ -123,13 +123,29 @@ _default_csrf_origins = [
     'http://localhost:8000',
     'http://127.0.0.1:8080',
     'http://localhost:8080',
+    'https://*.up.railway.app',
+    'https://*.railway.app',
     'https://*.replit.dev',
     'https://*.kirk.replit.dev',
     'https://*.repl.co',
 ]
+_railway_public_domain = os.getenv('RAILWAY_PUBLIC_DOMAIN', '').strip()
+if _railway_public_domain:
+    _default_csrf_origins.append(f'https://{_railway_public_domain}')
 _extra_csrf_origins = [o.strip() for o in os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
 CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(_default_csrf_origins + _extra_csrf_origins))
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+USE_X_FORWARDED_HOST = True
+SECURE_CONTENT_TYPE_NOSNIFF = True
+
+# Enforce HTTPS cookie security automatically behind Railway TLS termination (or FORCE_HTTPS=1)
+_force_https = os.getenv('FORCE_HTTPS', '0').lower() in ('true', '1', 'yes')
+if not DEBUG and (_railway_public_domain or _force_https):
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+if _force_https and not DEBUG:
+    SECURE_SSL_REDIRECT = True
+    SECURE_REDIRECT_EXEMPT = [r'^api/info/$']
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

@@ -91,6 +91,20 @@ quantum = [
     "qiskit-machine-learning>=0.8.0",
 ]
 
+telemetry = [
+    "opentelemetry-distro>=0.48b0",
+    "opentelemetry-exporter-otlp>=1.27.0",
+    "opentelemetry-instrumentation-django>=0.48b0",
+    "opentelemetry-instrumentation-sqlite3>=0.48b0",
+    "opentelemetry-instrumentation-psycopg2>=0.48b0",
+    "opentelemetry-instrumentation-redis>=0.48b0",
+    "opentelemetry-instrumentation-celery>=0.48b0",
+    "opentelemetry-instrumentation-requests>=0.48b0",
+    "opentelemetry-instrumentation-urllib3>=0.48b0",
+    "opentelemetry-instrumentation-urllib>=0.48b0",
+    "opentelemetry-instrumentation-botocore>=0.48b0",
+]
+
 full = [
     "PySide6==6.5.0",
     "matplotlib==3.9.1",
