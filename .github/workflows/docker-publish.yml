@@ -237,6 +237,7 @@ jobs:
 
       - name: Sync README.md to Docker Hub description
         if: steps.dockerhub_check.outputs.enabled == 'true'
+        continue-on-error: true
         uses: peter-evans/dockerhub-description@v5
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
