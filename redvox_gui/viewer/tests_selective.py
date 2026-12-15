@@ -408,3 +408,16 @@ class SelectiveRedPandasYamnetGisTests(TestCase):
         self.assertEqual(imp_poly.status_code, 200)
         self.assertTrue(imp_poly.json()["imported"]["has_polygons"])
         self.assertEqual(imp_poly.json()["matched_count"], 5)  # Excludes Maui!
+
+    def test_short_and_empty_audio_waveform_yamnet_regression(self):
+        """Ensure packets with < 60 audio samples (e.g. legacy test packets) never crash waveform envelope extraction."""
+        from .yamnet_classes import classify_waveform_yamnet
+
+        short_res = classify_waveform_yamnet(np.array([0.1, -0.2, 0.3, -0.1, 0.05], dtype=np.float32), 80.0)
+        self.assertEqual(short_res["total_yamnet_classes"], 521)
+        self.assertEqual(len(short_res["waveform_peaks_pos"]), 5)
+        self.assertEqual(len(short_res["waveform_peaks_neg"]), 5)
+
+        empty_res = classify_waveform_yamnet(np.array([], dtype=np.float32), 80.0)
+        self.assertEqual(empty_res["waveform_peaks_pos"], [])
+        self.assertEqual(empty_res["waveform_peaks_neg"], [])

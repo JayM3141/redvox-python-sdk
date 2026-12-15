@@ -315,10 +315,10 @@ def classify_waveform_yamnet(
     peaks_pos: List[float] = []
     peaks_neg: List[float] = []
     if samples.size > 0:
-        n_pts = max(60, min(num_waveform_points, samples.size))
+        n_pts = max(1, min(num_waveform_points, samples.size))
         pk = float(np.max(np.abs(samples)))
         norm_s = samples / pk if pk > 0 else samples
-        chunks = np.array_split(norm_s, n_pts)
+        chunks = [c for c in np.array_split(norm_s, n_pts) if c.size > 0]
         peaks_pos = [round(float(np.max(c)), 4) for c in chunks]
         peaks_neg = [round(float(np.min(c)), 4) for c in chunks]
 

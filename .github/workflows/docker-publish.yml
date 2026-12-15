@@ -39,13 +39,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build single-arch image for verification
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
@@ -65,8 +65,10 @@ jobs:
             sh -c "python manage.py check && python manage.py test viewer --verbosity=2"
 
       - name: Boot standalone single container and verify live HTTP endpoints
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
+          trap 'echo "=== CONTAINER LOGS ON FAILURE ==="; docker logs redvox_smoke || true' ERR
           mkdir -p /tmp/redvox_ci_data
           docker run -d --name redvox_smoke \
             -p 8000:8000 \
@@ -89,16 +91,20 @@ jobs:
 
           echo "Verifying core UI & API endpoints..."
           for path in "/" "/nextgen/" "/nextgen/spa/" "/passive-ingest/" "/selective-studio/" "/ml-studio/" "/map/" "/cloud/" "/api/info/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/api/selective/discover/" "/api/redpandas/master/" "/api/gis/spatial_data/" "/api/ml-studio/status/" "/api/ml-studio/finetune/catalog/" "/api/ml-studio/plugins/" "/api/ml-studio/quantum/status/" "/swagger/"; do
-            code=$(curl -sS -o /dev/null -w "%{http_code}" "http://127.0.0.1:8000${path}")
+            code=$(curl -sS --max-time 30 -o /tmp/ci_get_body.txt -w "%{http_code}" "http://127.0.0.1:8000${path}")
             echo "GET ${path} -> HTTP ${code}"
-            [ "$code" = "200" ]
+            if [ "$code" != "200" ]; then
+              echo "FAIL body for ${path}:"
+              head -c 1000 /tmp/ci_get_body.txt || true
+              exit 1
+            fi
           done
 
           # Verify embedded Passive Ingest Daemon is actively running inside the standalone container
-          curl -fsS http://127.0.0.1:8000/api/passive/status/ | grep -q '"running": true'
+          curl -fsS --max-time 30 http://127.0.0.1:8000/api/passive/status/ | grep -q '"running": true'
 
           # Verify full Passive Ingest pipeline (holistic sensors + aligned .rdvxm/.wav + 2-speaker diarization + RedVox ML sound labeling)
-          curl -fsS -X POST http://127.0.0.1:8000/api/passive/ingest_local/ \
+          curl -fsS --max-time 60 -X POST http://127.0.0.1:8000/api/passive/ingest_local/ \
             -H "Content-Type: application/json" \
             -d '{"demo": true, "station_id": "20269901", "year": 2026}' > /tmp/passive_demo_resp.json
           grep -q '"speaker_count": 2' /tmp/passive_demo_resp.json
@@ -107,36 +113,38 @@ jobs:
 
           # Verify aligned correlated artifacts download cleanly (.rdvxm, .wav, .transcript.txt)
           PKT_ID=$(python3 -c 'import json; print(json.load(open("/tmp/passive_demo_resp.json"))["packet"]["id"])')
-          curl -fsS "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/rdvxm/" -o /tmp/ci_pkt.rdvxm && test -s /tmp/ci_pkt.rdvxm
-          curl -fsS "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/wav/" -o /tmp/ci_pkt.wav && test -s /tmp/ci_pkt.wav
-          curl -fsS "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/transcript_txt/" | grep -q "SPEAKER_02"
+          curl -fsS --max-time 30 "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/rdvxm/" -o /tmp/ci_pkt.rdvxm && test -s /tmp/ci_pkt.rdvxm
+          curl -fsS --max-time 30 "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/wav/" -o /tmp/ci_pkt.wav && test -s /tmp/ci_pkt.wav
+          curl -fsS --max-time 30 "http://127.0.0.1:8000/api/passive/packets/${PKT_ID}/artifact/transcript_txt/" | grep -q "SPEAKER_02"
 
           # Verify Selective Studio YAMNet-521 Waveform, RedPandas Export, Holistic PDF & GIS KML/Star endpoints
-          curl -fsS "http://127.0.0.1:8000/api/ml/waveform_yamnet/?preset=all" | grep -q '"total_yamnet_classes": 521'
-          curl -fsS "http://127.0.0.1:8000/api/report/holistic_pdf/?scope=overall" -o /tmp/ci_holistic.pdf && head -c 5 /tmp/ci_holistic.pdf | grep -q "%PDF-"
-          curl -fsS "http://127.0.0.1:8000/api/gis/kml_export/?preset=all&format=kml" | grep -q "<kml"
-          curl -fsS -X POST http://127.0.0.1:8000/api/gis/star_polygon/ \
+          curl -fsS --max-time 45 "http://127.0.0.1:8000/api/ml/waveform_yamnet/?preset=all" | grep -q '"total_yamnet_classes": 521'
+          curl -fsS --max-time 60 "http://127.0.0.1:8000/api/report/holistic_pdf/?scope=overall" -o /tmp/ci_holistic.pdf && head -c 5 /tmp/ci_holistic.pdf | grep -q "%PDF-"
+          curl -fsS --max-time 45 "http://127.0.0.1:8000/api/gis/kml_export/?preset=all&format=kml" | grep -q "<kml"
+          curl -fsS --max-time 30 -X POST http://127.0.0.1:8000/api/gis/star_polygon/ \
             -H "Content-Type: application/json" -d '{"center_lat":21.2969,"center_lon":-157.8171,"outer_radius_km":5,"points":5}' | grep -q '"shape": "star"'
 
-          # Verify ML Studio ONNX Runtime INT8 routing, personalized fine-tuning, voice forensics & Quantum QAOA
-          curl -fsS http://127.0.0.1:8000/api/ml-studio/status/ | grep -q '"primary_serving_runtime": "onnxruntime_int8"'
-          curl -fsS -X POST http://127.0.0.1:8000/api/ml-studio/route/ \
-            -H "Content-Type: application/json" -d '{"task": "environmental_classification", "pressure": [101.2, 101.3, 101.1]}' | grep -q '"runtime": "onnxruntime"'
-          curl -fsS -X POST http://127.0.0.1:8000/api/ml-studio/finetune/train/ \
+          # Verify ML Studio ONNX Runtime INT8 routing, multi-sensor Late-Fusion, personalized fine-tuning & Quantum QAOA
+          curl -fsS --max-time 30 http://127.0.0.1:8000/api/ml-studio/status/ | grep -q '"primary_serving_runtime": "onnxruntime_int8"'
+          curl -fsS --max-time 45 -X POST http://127.0.0.1:8000/api/ml-studio/route/ \
+            -H "Content-Type: application/json" -d '{"task": "environmental_classification", "enable_escalation": false, "pressure": [101.2, 101.3, 101.1]}' | grep -q '"runtime": "onnxruntime"'
+          curl -fsS --max-time 45 -X POST http://127.0.0.1:8000/api/ml-studio/route/ \
+            -H "Content-Type: application/json" -d '{"task": "multi_sensor_fusion", "enable_escalation": false, "pressure": [101.2, 101.3, 101.1], "accelerometer": [[0.1, 0.2, 9.8], [0.2, 0.1, 9.7]]}' | grep -q '"runtime": "onnxruntime"'
+          curl -fsS --max-time 60 -X POST http://127.0.0.1:8000/api/ml-studio/finetune/train/ \
             -H "Content-Type: application/json" -d '{"model_name":"CI Custom ONNX","preset_template":"custom_blank","custom_classes":["Drone","Ambient"],"generate_demo_training_set":true}' | grep -q '"registered_in_router": true'
-          curl -fsS -X POST http://127.0.0.1:8000/api/ml-studio/quantum/array_optimize/ \
+          curl -fsS --max-time 45 -X POST http://127.0.0.1:8000/api/ml-studio/quantum/array_optimize/ \
             -H "Content-Type: application/json" -d '{"budget_k": 3, "p_layers": 1}' | grep -q '"budget_k": 3'
 
-          curl -fsS http://127.0.0.1:8000/api/audio/catalog/ | grep -q "2026"
-          curl -fsS -X POST http://127.0.0.1:8000/api/audio/multidevice/demo_array/ \
+          curl -fsS --max-time 30 http://127.0.0.1:8000/api/audio/catalog/ | grep -q "2026"
+          curl -fsS --max-time 45 -X POST http://127.0.0.1:8000/api/audio/multidevice/demo_array/ \
             -H "Content-Type: application/json" -d '{"year": 2026}' | grep -q "20260001"
-          curl -fsS "http://127.0.0.1:8000/api/audio/multidevice/overlaps/?year=2026" | grep -q "20260004"
-          curl -fsS -X POST http://127.0.0.1:8000/api/audio/multidevice/export_merged/ \
+          curl -fsS --max-time 30 "http://127.0.0.1:8000/api/audio/multidevice/overlaps/?year=2026" | grep -q "20260004"
+          curl -fsS --max-time 45 -X POST http://127.0.0.1:8000/api/audio/multidevice/export_merged/ \
             -H "Content-Type: application/json" \
             -d '{"stations":["20260001","20260002","20260003","20260004"],"overlap_only":true,"mix_mode":"mono_mix"}' \
             -o /tmp/merged_ci.wav
           test -s /tmp/merged_ci.wav
-          echo "Standalone single-container + Passive Auto-Ingest smoke test PASSED!"
+          echo "Standalone single-container + Passive Auto-Ingest + ML Studio smoke test PASSED!"
 
       - name: Cleanup smoke container
         if: always()
@@ -158,7 +166,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Check Docker Hub credentials availability
         id: dockerhub_check
@@ -175,13 +183,13 @@ jobs:
           fi
 
       - name: Set up QEMU (for linux/arm64 multi-arch builds)
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry (GHCR)
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.GHCR_REGISTRY }}
           username: ${{ github.actor }}
@@ -189,14 +197,14 @@ jobs:
 
       - name: Log in to Docker Hub (when configured)
         if: steps.dockerhub_check.outputs.enabled == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Extract image tags & OCI metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: |
             ${{ env.GHCR_REGISTRY }}/${{ env.GHCR_IMAGE_NAME }}
@@ -214,7 +222,7 @@ jobs:
 
       - name: Build and push multi-arch unified image (linux/amd64, linux/arm64)
         id: push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
@@ -229,7 +237,7 @@ jobs:
 
       - name: Sync README.md to Docker Hub description
         if: steps.dockerhub_check.outputs.enabled == 'true'
-        uses: peter-evans/dockerhub-description@v4
+        uses: peter-evans/dockerhub-description@v5
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}

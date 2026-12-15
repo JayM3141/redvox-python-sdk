@@ -131,6 +131,6 @@ def should_autostart_daemon() -> bool:
     if any(arg in blocked_cmds for arg in sys.argv[1:3]):
         return False
     # Prevent Django runserver reloader parent process from spawning a second daemon
-    if "runserver" in sys.argv and os.environ.get("RUN_MAIN") != "true":
+    if "runserver" in sys.argv and "--noreload" not in sys.argv and os.environ.get("RUN_MAIN") != "true":
         return False
     return True
