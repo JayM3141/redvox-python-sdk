@@ -171,15 +171,15 @@ jobs:
       - name: Check Docker Hub credentials availability
         id: dockerhub_check
         env:
-          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
           DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           if [ -n "$DH_USER" ] && [ -n "$DH_TOKEN" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "repo=${DH_USER}/redvox-python-sdk" >> "$GITHUB_OUTPUT"
+            echo "Docker Hub credentials detected: enabling Docker Hub multi-arch publish."
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "repo=" >> "$GITHUB_OUTPUT"
+            echo "Docker Hub publish disabled (user_set=$([ -n "$DH_USER" ] && echo yes || echo no), token_set=$([ -n "$DH_TOKEN" ] && echo yes || echo no))."
           fi
 
       - name: Set up QEMU (for linux/arm64 multi-arch builds)
@@ -199,7 +199,7 @@ jobs:
         if: steps.dockerhub_check.outputs.enabled == 'true'
         uses: docker/login-action@v4
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Extract image tags & OCI metadata
@@ -208,7 +208,7 @@ jobs:
         with:
           images: |
             ${{ env.GHCR_REGISTRY }}/${{ env.GHCR_IMAGE_NAME }}
-            ${{ steps.dockerhub_check.outputs.enabled == 'true' && steps.dockerhub_check.outputs.repo || '' }}
+            name=${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME || 'dockerhub-disabled' }}/redvox-python-sdk,enable=${{ steps.dockerhub_check.outputs.enabled == 'true' }}
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
@@ -239,9 +239,9 @@ jobs:
         if: steps.dockerhub_check.outputs.enabled == 'true'
         uses: peter-evans/dockerhub-description@v5
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: ${{ steps.dockerhub_check.outputs.repo }}
+          repository: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}/redvox-python-sdk
           readme-filepath: ./README.md
 
       - name: Publish Job Summary
@@ -253,7 +253,7 @@ jobs:
             echo "- **Digest**: \`${{ steps.push.outputs.digest }}\`"
             echo "- **GHCR Image**: \`ghcr.io/${{ github.repository }}:latest\`"
             if [ "${{ steps.dockerhub_check.outputs.enabled }}" = "true" ]; then
-              echo "- **Docker Hub Image**: \`docker.io/${{ steps.dockerhub_check.outputs.repo }}:latest\`"
+              echo "- **Docker Hub**: Enabled & published (\`redvox-python-sdk:latest\`)."
             else
               echo "- **Docker Hub**: Skipped (add \`DOCKERHUB_USERNAME\` and \`DOCKERHUB_TOKEN\` under Repository Settings → Secrets and variables → Actions to auto-publish to Docker Hub as well)."
             fi
