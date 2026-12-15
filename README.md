@@ -72,6 +72,15 @@ docker run -d \
 ```
 Open [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/), [http://localhost:8000/selective-studio/](http://localhost:8000/selective-studio/), [http://localhost:8000/passive-ingest/](http://localhost:8000/passive-ingest/), or [http://localhost:8000/map/](http://localhost:8000/map/). Multi-architecture images (`linux/amd64` & `linux/arm64`) are automatically built, verified (**53 container tests + live HTTP smoke tests**), and published to **GHCR** (and **Docker Hub** when secrets are configured) on every commit, tag, and weekly security rebuild via [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml).
 
+### Option A: One-Click Launchers (Windows `.bat` & Single-Container Docker)
+| Launcher / File | Best For | How to Launch |
+|---|---|---|
+| **`launch_redvox_gui.bat`** | **One-click local Windows** (auto-creates `.venv`, migrates DB, starts server, opens browser) | Double-click `launch_redvox_gui.bat` |
+| **`launch_redvox_docker.bat`** | **One-click standalone Docker** (auto-starts Docker Desktop, pulls GHCR image, opens browser) | Double-click `launch_redvox_docker.bat` |
+| **`docker-deploy.bat`** | **One-click full 5-container stack** (Nginx + Django + Celery + Redis + PostgreSQL) | Double-click `docker-deploy.bat` |
+| **`docker-compose.standalone.yml`** | Cross-platform single-command standalone Docker (macOS / Linux / Windows) | `docker compose -f docker-compose.standalone.yml up -d` |
+| **`Dockerfile`** | Single-command container build or direct `docker run` | `docker run -d --name redvox -p 8000:8000 -v redvox_data:/data ghcr.io/jaym3141/redvox-python-sdk:latest` |
+
 ### Option B: Production 5-Tier Docker Compose Stack (Nginx + Gunicorn/Django + Celery + Redis + PostgreSQL)
 ```bash
 cp .env.docker.example .env

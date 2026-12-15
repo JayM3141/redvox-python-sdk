@@ -49,6 +49,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libsndfile1 \
+    libgomp1 \
     build-essential \
     libpq-dev \
     netcat-openbsd \
@@ -69,7 +70,7 @@ RUN pip install --no-cache-dir --upgrade pip \
         "whitenoise>=6.7.0" \
         "djangorestframework>=3.15.0" \
         "drf-yasg>=1.21.7" \
-        "matplotlib>=3.8,<3.10" \
+        "matplotlib>=3.8,<3.12" \
         "seaborn>=0.13.0" \
         "openpyxl>=3.1.2" \
         "scikit-learn>=1.5,<1.11" \

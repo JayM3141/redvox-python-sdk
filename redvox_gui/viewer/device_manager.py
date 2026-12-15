@@ -17,45 +17,21 @@ class DeviceManager:
         self._detect_devices()
     
     def _detect_devices(self):
-        """Detect available computing devices."""
+        """Detect available computing devices fast (<100 ms) without blocking on cold TF/PyTorch imports."""
+        import importlib.metadata
+        import importlib.util
+        import os
+        import shutil
+        import sys
+
         self.available_devices = {
             'cpu': True,
             'cuda': False,
             'mps': False,  # Apple Silicon GPU
-            'xla': False  # XLA for TPUs
+            'xla': False,  # XLA for TPUs
         }
-        
-        # Detect CUDA (NVIDIA GPU)
-        try:
-            import torch
-            if torch.cuda.is_available():
-                self.available_devices['cuda'] = True
-                self.available_devices['cuda_devices'] = torch.cuda.device_count()
-                self.available_devices['cuda_device_names'] = [
-                    torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())
-                ]
-        except ImportError:
-            pass
-        
-        # Detect MPS (Apple Silicon)
-        try:
-            import torch
-            if hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
-                self.available_devices['mps'] = True
-        except ImportError:
-            pass
-        
-        # Detect TensorFlow GPU
-        try:
-            import tensorflow as tf
-            gpus = tf.config.list_physical_devices('GPU')
-            if gpus:
-                self.available_devices['cuda'] = True
-                self.available_devices['tf_gpus'] = len(gpus)
-        except ImportError:
-            pass
 
-        # Detect ONNX Runtime Execution Providers (lightweight ~65 MB CPU/GPU production path)
+        # 1. Detect ONNX Runtime Execution Providers first (lightweight, <50 ms!)
         try:
             import onnxruntime as ort
             providers = list(ort.get_available_providers())
@@ -73,6 +49,54 @@ class DeviceManager:
         except ImportError:
             self.available_devices['onnxruntime'] = False
             self.available_devices['onnx_providers'] = []
+
+        # 2. Check PyTorch / TensorFlow availability instantaneously via metadata (no 30s cold import!)
+        has_torch = importlib.util.find_spec('torch') is not None
+        has_tf = importlib.util.find_spec('tensorflow') is not None
+        self.available_devices['torch_installed'] = has_torch
+        self.available_devices['tensorflow_installed'] = has_tf
+        if has_torch:
+            try:
+                self.available_devices['torch_version'] = importlib.metadata.version('torch')
+            except Exception:
+                pass
+        if has_tf:
+            try:
+                self.available_devices['tf_version'] = importlib.metadata.version('tensorflow')
+            except Exception:
+                pass
+
+        # Only probe live PyTorch CUDA/MPS if torch is already imported OR nvidia-smi / Apple Silicon is present
+        has_nvidia_gpu = shutil.which('nvidia-smi') is not None
+        is_apple_arm = platform.system() == 'Darwin' and platform.machine() == 'arm64'
+        if has_torch and ('torch' in sys.modules or has_nvidia_gpu or is_apple_arm):
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    self.available_devices['cuda'] = True
+                    self.available_devices['cuda_devices'] = torch.cuda.device_count()
+                    self.available_devices['cuda_device_names'] = [
+                        torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())
+                    ]
+                if hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
+                    self.available_devices['mps'] = True
+            except Exception:
+                pass
+
+        # Only probe live TensorFlow GPUs if already loaded OR on Linux with nvidia-smi (TF>=2.11 has no native Windows GPU)
+        if (
+            has_tf
+            and os.getenv('REDVOX_DISABLE_LIVE_YAMNET', '0').lower() not in ('1', 'true', 'yes')
+            and ('tensorflow' in sys.modules or (has_nvidia_gpu and platform.system() != 'Windows'))
+        ):
+            try:
+                import tensorflow as tf
+                gpus = tf.config.list_physical_devices('GPU')
+                if gpus:
+                    self.available_devices['cuda'] = True
+                    self.available_devices['tf_gpus'] = len(gpus)
+            except Exception:
+                pass
 
     def get_onnx_providers(self, prefer_gpu: bool = True) -> List[str]:
         """Return ordered ONNX Runtime Execution Providers for optimal local inference."""

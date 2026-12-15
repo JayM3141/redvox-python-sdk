@@ -54,14 +54,14 @@ if %ERRORLEVEL% neq 0 (
 )
 :DOCKER_READY
 
-:: Check docker-compose installation
-where docker compose >nul 2>nul
+:: Check docker compose plugin (v2) or legacy docker-compose (v1)
+docker compose version >nul 2>nul
 if %ERRORLEVEL% equ 0 (
-    set COMPOSE_CMD=docker compose
+    set "COMPOSE_CMD=docker compose"
 ) else (
     where docker-compose >nul 2>nul
     if %ERRORLEVEL% equ 0 (
-        set COMPOSE_CMD=docker-compose
+        set "COMPOSE_CMD=docker-compose"
     ) else (
         echo [ERROR] Neither 'docker compose' nor 'docker-compose' was found.
         pause
@@ -92,14 +92,19 @@ echo.
 echo ===============================================================================
 echo [SUCCESS] RedVox Next-Gen Web Application is running!
 echo.
-echo   - Web Application & Audio Player:  http://localhost:8080
-echo   - Next-Gen Audio Suite:            http://localhost:8080/nextgen/
-echo   - Vue 3 Vite SPA Viewer:          http://localhost:8080/nextgen/spa/
+echo   - Main Dashboard:                  http://localhost:8080/
+echo   - Next-Gen Audio ^& Array Suite:    http://localhost:8080/nextgen/
+echo   - Passive Auto-Ingest:             http://localhost:8080/passive-ingest/
+echo   - Selective Studio, RedPandas/PDF: http://localhost:8080/selective-studio/
+echo   - ML, Voice, Plugins ^& Quantum:    http://localhost:8080/ml-studio/
+echo   - 3D Vector-Tile Map ^& GIS:        http://localhost:8080/map/
+echo   - Vue 3 Vite SPA Viewer:           http://localhost:8080/nextgen/spa/
 echo   - API Audio Catalog:               http://localhost:8080/api/audio/catalog/
 echo.
 echo Useful management commands:
 echo   - View live logs:     %COMPOSE_CMD% logs -f
 echo   - Stop cluster:       %COMPOSE_CMD% down
-echo   - Restart services:   %COMPOSE_CMD% restart
+echo   - Enable GPU ML:      %COMPOSE_CMD% --profile gpu-ml up -d
 echo ===============================================================================
+start "" "http://localhost:8080/"
 pause

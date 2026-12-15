@@ -75,11 +75,13 @@ def get_quantum_backend_status() -> Dict[str, Any]:
         ],
     }
     try:
-        import qiskit
-        info["qiskit_installed"] = True
-        info["qiskit_version"] = getattr(qiskit, "__version__", "unknown")
-        info["backend_mode"] = "qiskit_statevector_circuit_simulator"
-    except ImportError:
+        import importlib.metadata
+        import importlib.util
+        if importlib.util.find_spec("qiskit") is not None:
+            info["qiskit_installed"] = True
+            info["qiskit_version"] = importlib.metadata.version("qiskit")
+            info["backend_mode"] = "qiskit_statevector_circuit_simulator"
+    except Exception:  # noqa: BLE001
         pass
     return info
 
