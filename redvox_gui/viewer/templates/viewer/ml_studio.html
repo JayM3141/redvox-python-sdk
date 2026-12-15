@@ -1,0 +1,507 @@
+{% extends "viewer/base.html" %}
+{% block title %}RedVox ML, Voice Intelligence, Plugins & Quantum Studio{% endblock %}
+{% block nav_version %}{{ redvox_version }}{% endblock %}
+{% block nav_ml_studio %}active{% endblock %}
+
+{% block content %}
+<div id="mlStudioApp">
+  <div class="page-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <div>
+      <h4 class="mb-1 fw-bold"><i class="bi bi-diagram-3-fill text-danger me-2"></i>RedVox ML, Voice Intelligence, Plugins &amp; Quantum Studio</h4>
+      <div class="text-muted small">
+        ONNX Runtime INT8 CPU Serving &bull; RAM-Budgeted LRU Pool &bull; 5-Dimension Model Router &bull; Late-Fusion &amp; Activity Graph CNNs &bull; Non-Accent Voice Forensics &amp; Unmasking &bull; Open-Ended Fine-Tuning &bull; Custom Audio Plugins &bull; Qiskit Sandbox
+      </div>
+    </div>
+    <div class="d-flex gap-2">
+      <span class="badge bg-dark py-2 px-3" v-if="status.primary_serving_runtime">
+        Runtime: <strong>{% verbatim %}{{ status.primary_serving_runtime }}{% endverbatim %}</strong>
+      </span>
+      <span class="badge bg-primary py-2 px-3" v-if="status.lru_pool">
+        LRU Pool: {% verbatim %}{{ status.lru_pool.resident_memory_mb }} / {{ status.lru_pool.max_memory_mb }} MB{% endverbatim %}
+      </span>
+      <button class="btn btn-sm btn-outline-secondary" @click="loadAll"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+    </div>
+  </div>
+
+  <!-- Navigation Tabs -->
+  <ul class="nav nav-pills mb-3 gap-1">
+    <li class="nav-item"><button class="nav-link" :class="{active: tab==='router'}" @click="tab='router'"><i class="bi bi-cpu"></i> 1. ONNX Router &amp; Models</button></li>
+    <li class="nav-item"><button class="nav-link" :class="{active: tab==='finetune'}" @click="tab='finetune'"><i class="bi bi-sliders"></i> 2. Open-Ended Fine-Tuning</button></li>
+    <li class="nav-item"><button class="nav-link" :class="{active: tab==='voice'}" @click="tab='voice'"><i class="bi bi-person-bounding-box"></i> 3. Voice Forensics &amp; Unmasking</button></li>
+    <li class="nav-item"><button class="nav-link" :class="{active: tab==='corpus'}" @click="tab='corpus'"><i class="bi bi-file-earmark-text"></i> 4. Corpus, Alignment &amp; CLAP</button></li>
+    <li class="nav-item"><button class="nav-link" :class="{active: tab==='plugins'}" @click="tab='plugins'"><i class="bi bi-plug"></i> 5. Audio Plugins &amp; MLOps Drift</button></li>
+    <li class="nav-item"><button class="nav-link" :class="{active: tab==='quantum'}" @click="tab='quantum'"><i class="bi bi-stars"></i> 6. Quantum (Qiskit) Lab</button></li>
+  </ul>
+
+  <!-- TAB 1: ONNX Runtime, Intelligent Router, Late-Fusion & Activity Graph CNNs -->
+  <div v-show="tab==='router'" class="row g-3">
+    <div class="col-lg-5">
+      <div class="card h-100">
+        <div class="card-header bg-dark text-white">5-Dimension Intelligent ML Model Router</div>
+        <div class="card-body">
+          <div class="mb-2">
+            <label class="form-label small fw-semibold">Target RedVox Audio File</label>
+            <select class="form-select form-select-sm" v-model="routerForm.file_id">
+              <option value="">-- First Catalog File / Synthetic Probe --</option>
+              <option v-for="t in tracks" :key="t.id" :value="t.id">{% verbatim %}{{ t.station_id }} | {{ t.filename }} ({{ t.sample_rate_hz }} Hz){% endverbatim %}</option>
+            </select>
+          </div>
+          <div class="mb-2">
+            <label class="form-label small fw-semibold">Routing Task / Model Family</label>
+            <select class="form-select form-select-sm" v-model="routerForm.task">
+              <option value="auto">Auto-Route (Stage-0 Gate + Bandwidth + Modality)</option>
+              <option value="audio_classification">Audio Classification (YAMNet / ONNX INT8)</option>
+              <option value="infrasound_classification">Infrasound CWT/Stockwell CNN (&lt;=800 Hz)</option>
+              <option value="multi_sensor_fusion">Gated Modality-Dropout Late-Fusion CNN (ONNX INT8)</option>
+              <option value="activity_graph">Multi-Station / Intra-Sensor Activity Graph CNN (GAT ONNX)</option>
+              <option value="environmental_classification">AdaBoost (ONNX) + LightGBM Tier-2 Environmental</option>
+            </select>
+          </div>
+          <div class="form-check form-switch mb-2 small">
+            <input class="form-check-input" type="checkbox" v-model="routerForm.include_protobuf_summary" id="pbCheck">
+            <label class="form-check-label" for="pbCheck">Verify binary RedvoxPacketM EventStream FP16 embedding roundtrip</label>
+          </div>
+          <div class="d-flex gap-2">
+            <button class="btn btn-primary btn-sm" @click="runRouter" :disabled="busy">
+              <i class="bi bi-play-fill"></i> Run Routed Inference
+            </button>
+            <button class="btn btn-outline-dark btn-sm" @click="runScientificDsp" :disabled="busy">
+              <i class="bi bi-activity"></i> Run Scientific DSP (CWT/Bispectrum/SCF/STA-LTA)
+            </button>
+          </div>
+          <div v-if="routerResult" class="mt-3">
+            <div class="alert alert-success py-2 small mb-2">
+              <strong>Top Prediction:</strong> {% verbatim %}{{ routerResult.result.top_label }}{% endverbatim %}
+              ({% verbatim %}{{ (routerResult.result.confidence * 100).toFixed(1) }}%{% endverbatim %})
+              &bull; Model: <code>{% verbatim %}{{ routerResult.result.model_id }}{% endverbatim %}</code>
+              &bull; Runtime: <code>{% verbatim %}{{ routerResult.result.runtime }}{% endverbatim %}</code>
+              &bull; {% verbatim %}{{ routerResult.result.inference_ms || 0 }}{% endverbatim %} ms
+            </div>
+            <pre class="small">{% verbatim %}{{ JSON.stringify(routerResult, null, 2) }}{% endverbatim %}</pre>
+          </div>
+          <div v-if="dspResult" class="mt-3">
+            <h6 class="small fw-bold">Scientific DSP &amp; YAMNet-1024 Embedding Diagnostics</h6>
+            <pre class="small">{% verbatim %}{{ JSON.stringify(dspResult, null, 2) }}{% endverbatim %}</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-7">
+      <div class="card mb-3">
+        <div class="card-header bg-light">Registered ONNX / ML Models &amp; RAM-Budgeted LRU Pool</div>
+        <div class="card-body p-0">
+          <div class="table-responsive">
+            <table class="table table-sm table-striped mb-0 small">
+              <thead><tr><th>Model ID</th><th>Type</th><th>Framework</th><th>Quant</th><th>Size</th><th>Status</th></tr></thead>
+              <tbody>
+                <tr v-for="m in (status.models || [])" :key="m.model_id">
+                  <td><code>{% verbatim %}{{ m.model_id }}{% endverbatim %}</code></td>
+                  <td>{% verbatim %}{{ m.model_type }}{% endverbatim %}</td>
+                  <td>{% verbatim %}{{ m.framework }}{% endverbatim %}</td>
+                  <td><span class="badge bg-info text-dark">{% verbatim %}{{ m.quantization }}{% endverbatim %}</span></td>
+                  <td>{% verbatim %}{{ m.model_size_mb }} MB{% endverbatim %}</td>
+                  <td>
+                    <span class="badge" :class="m.is_active ? 'bg-success' : 'bg-secondary'">
+                      {% verbatim %}{{ m.is_active ? 'WARM IN POOL' : 'ON DISK' }}{% endverbatim %}
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header bg-light">Hardware &amp; ONNX Execution Providers</div>
+        <div class="card-body small">
+          <div><strong>ONNX Providers:</strong> <code>{% verbatim %}{{ (status.onnx_providers || []).join(', ') }}{% endverbatim %}</code></div>
+          <div v-if="status.lru_pool" class="mt-1">
+            <strong>Pool Telemetry:</strong> Hits {% verbatim %}{{ status.lru_pool.pool_hits }}{% endverbatim %}, Misses {% verbatim %}{{ status.lru_pool.pool_misses }}{% endverbatim %}, Evictions {% verbatim %}{{ status.lru_pool.evictions }}{% endverbatim %} (Hit Rate {% verbatim %}{{ (status.lru_pool.hit_rate * 100).toFixed(1) }}%{% endverbatim %})
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: Open-Ended Granular Personalized Fine-Tuning Studio -->
+  <div v-show="tab==='finetune'" class="row g-3">
+    <div class="col-lg-6">
+      <div class="card">
+        <div class="card-header bg-dark text-white">Open-Ended Personalized Model Fine-Tuning Wizard</div>
+        <div class="card-body small">
+          <div class="row g-2 mb-2">
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Model Name</label>
+              <input class="form-control form-control-sm" v-model="ftForm.model_name">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Starting Template (Fully Overridable)</label>
+              <select class="form-select form-select-sm" v-model="ftForm.preset_template" @change="applyPreset">
+                <option v-for="(p, key) in (ftCatalog.presets || {})" :key="key" :value="key">{% verbatim %}{{ p.name }}{% endverbatim %}</option>
+              </select>
+            </div>
+          </div>
+          <div class="mb-2">
+            <label class="form-label fw-semibold">Custom Target Classes (comma-separated — define ANY scenario!)</label>
+            <input class="form-control form-control-sm" v-model="ftForm.custom_classes_str" placeholder="e.g. Drone_Rotor, Bearing_Wear, Normal_Ambient">
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Gold-Standard Model Family</label>
+              <select class="form-select form-select-sm" v-model="ftForm.model_family">
+                <option v-for="mf in (ftCatalog.model_families || [])" :key="mf.id" :value="mf.id">{% verbatim %}{{ mf.name }}{% endverbatim %}</option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Zero-Leakage Validation Split</label>
+              <select class="form-select form-select-sm" v-model="ftForm.validation_strategy">
+                <option value="chronological">Chronological TimeSeriesSplit (Zero Time Leakage)</option>
+                <option value="station_grouped">Station-Grouped GroupKFold (Zero Device Leakage)</option>
+                <option value="stratified_kfold">Stratified K-Fold</option>
+              </select>
+            </div>
+          </div>
+          <div class="mb-2">
+            <label class="form-label fw-semibold">Granular Composable Feature Blocks</label>
+            <div class="border rounded p-2 bg-light" style="max-height: 210px; overflow-y: auto;">
+              <div class="form-check" v-for="(blk, key) in (ftCatalog.feature_blocks || {})" :key="key">
+                <input class="form-check-input" type="checkbox" :value="key" v-model="ftForm.feature_blocks" :id="'fb_'+key">
+                <label class="form-check-label" :for="'fb_'+key">
+                  <strong>{% verbatim %}{{ blk.label }}{% endverbatim %}</strong> <span class="text-muted">({% verbatim %}{{ blk.dim }}d{% endverbatim %})</span>
+                </label>
+              </div>
+            </div>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-md-4">
+              <label class="form-label fw-semibold">Noise Aug SNR (dB)</label>
+              <input type="number" class="form-control form-control-sm" v-model.number="ftForm.noise_snr_db">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label fw-semibold">Mixup Alpha</label>
+              <input type="number" step="0.05" class="form-control form-control-sm" v-model.number="ftForm.mixup_alpha">
+            </div>
+            <div class="col-md-4 d-flex align-items-end">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" v-model="ftForm.quantize_int8" id="qInt8">
+                <label class="form-check-label fw-semibold" for="qInt8">Compile ONNX INT8</label>
+              </div>
+            </div>
+          </div>
+          <button class="btn btn-primary btn-sm" @click="runFinetune" :disabled="busy">
+            <i class="bi bi-rocket-takeoff-fill"></i> Train, Validate, Export ONNX INT8 &amp; Register in Router
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-6">
+      <div class="card h-100">
+        <div class="card-header bg-light">Fine-Tuning Evaluation Metrics (Macro-F1, PR-AUC, ECE, 95% CI, Feature Importances)</div>
+        <div class="card-body small">
+          <div v-if="ftResult">
+            <div class="alert alert-success py-2">
+              Compiled <code>{% verbatim %}{{ ftResult.model_id }}{% endverbatim %}</code>
+              ({% verbatim %}{{ ftResult.framework }} / {{ ftResult.quantization }}, {{ ftResult.model_size_mb }} MB{% endverbatim %})
+              &mdash; Macro-F1: <strong>{% verbatim %}{{ ftResult.metrics.macro_f1 }}{% endverbatim %}</strong>,
+              PR-AUC: <strong>{% verbatim %}{{ ftResult.metrics.pr_auc_macro }}{% endverbatim %}</strong>,
+              ECE: <strong>{% verbatim %}{{ ftResult.metrics.ece_calibration_error }}{% endverbatim %}</strong>
+            </div>
+            <pre>{% verbatim %}{{ JSON.stringify(ftResult, null, 2) }}{% endverbatim %}</pre>
+          </div>
+          <div v-else class="text-muted">Configure your custom target classes and granular feature blocks on the left, then click Train to compile an INT8 ONNX model and promote it directly into the live Model Router.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: Voice Intelligence, Non-Accent Forensics, Unmasking & Alignment -->
+  <div v-show="tab==='voice'" class="row g-3">
+    <div class="col-lg-6">
+      <div class="card mb-3">
+        <div class="card-header bg-dark text-white">Non-Accent Voice Profiling, Enrollment &amp; Unmasking</div>
+        <div class="card-body small">
+          <div class="mb-2">
+            <label class="form-label fw-semibold">Audio Sample</label>
+            <select class="form-select form-select-sm" v-model="voiceForm.file_id">
+              <option value="">-- First Catalog File --</option>
+              <option v-for="t in tracks" :key="t.id" :value="t.id">{% verbatim %}{{ t.station_id }} | {{ t.filename }}{% endverbatim %}</option>
+            </select>
+          </div>
+          <div class="mb-2">
+            <label class="form-label fw-semibold">Optional Enrollment Name (leave blank to inspect only)</label>
+            <input class="form-control form-control-sm" v-model="voiceForm.enroll_name" placeholder="e.g. Operator_Alpha">
+          </div>
+          <button class="btn btn-primary btn-sm" @click="runVoiceProfile" :disabled="busy">
+            <i class="bi bi-soundwave"></i> Extract Non-Accent Profile &amp; Run Unmasking
+          </button>
+          <div v-if="voiceResult" class="mt-3">
+            <pre>{% verbatim %}{{ JSON.stringify(voiceResult, null, 2) }}{% endverbatim %}</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-6">
+      <div class="card mb-3">
+        <div class="card-header bg-light">Side-by-Side Voice Sample Soft-DTW Alignment &amp; Calibrated LLR</div>
+        <div class="card-body small">
+          <div class="row g-2 mb-2">
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Sample A (Probe)</label>
+              <select class="form-select form-select-sm" v-model="voiceCompare.file_id_a">
+                <option value="">-- First Catalog File --</option>
+                <option v-for="t in tracks" :key="t.id" :value="t.id">{% verbatim %}{{ t.filename }}{% endverbatim %}</option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Sample B (or Match All Enrolled Profiles)</label>
+              <select class="form-select form-select-sm" v-model="voiceCompare.file_id_b">
+                <option value="">-- Match Against Enrolled Profiles --</option>
+                <option v-for="t in tracks" :key="t.id" :value="t.id">{% verbatim %}{{ t.filename }}{% endverbatim %}</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn btn-dark btn-sm" @click="runVoiceCompare" :disabled="busy">
+            <i class="bi bi-intersect"></i> Compare &amp; DTW Align
+          </button>
+          <div v-if="voiceCompareResult" class="mt-3">
+            <pre>{% verbatim %}{{ JSON.stringify(voiceCompareResult, null, 2) }}{% endverbatim %}</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 4: Transcript / Text Corpus Ingestion, Forced Alignment & CLAP Audio Search -->
+  <div v-show="tab==='corpus'" class="row g-3">
+    <div class="col-lg-5">
+      <div class="card mb-3">
+        <div class="card-header bg-dark text-white">Ingest Domain Text Corpus / Script</div>
+        <div class="card-body small">
+          <input class="form-control form-control-sm mb-2" v-model="corpusForm.title" placeholder="Document Title (e.g. Field SOP / Transcript)">
+          <input class="form-control form-control-sm mb-2" v-model="corpusForm.domain" placeholder="Domain (e.g. aviation, geophysics, forensic)">
+          <textarea class="form-control form-control-sm mb-2" rows="4" v-model="corpusForm.content" placeholder="Paste domain glossary, transcript, or reference script..."></textarea>
+          <button class="btn btn-primary btn-sm" @click="ingestCorpus" :disabled="busy">Ingest &amp; Extract ASR Hotwords</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header bg-light">Forced Audio &harr; Transcript Alignment</div>
+        <div class="card-body small">
+          <select class="form-select form-select-sm mb-2" v-model="alignForm.file_id">
+            <option value="">-- First Catalog File --</option>
+            <option v-for="t in tracks" :key="t.id" :value="t.id">{% verbatim %}{{ t.filename }}{% endverbatim %}</option>
+          </select>
+          <textarea class="form-control form-control-sm mb-2" rows="2" v-model="alignForm.text" placeholder="Reference transcript to force-align with sibilant/plosive tagging..."></textarea>
+          <button class="btn btn-dark btn-sm" @click="runForceAlign" :disabled="busy">Force-Align Words &amp; Sibilants</button>
+          <pre v-if="alignResult" class="mt-2">{% verbatim %}{{ JSON.stringify(alignResult, null, 2) }}{% endverbatim %}</pre>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-7">
+      <div class="card">
+        <div class="card-header bg-light">Hybrid Corpus Search &amp; CLAP-Style Natural-Language Audio Query</div>
+        <div class="card-body small">
+          <div class="input-group input-group-sm mb-2">
+            <input class="form-control" v-model="searchQuery" placeholder="Query text transcripts & raw audio (e.g. 'low frequency engine rumble' or 'spoken voice')">
+            <button class="btn btn-primary" @click="runCorpusSearch" :disabled="busy">Search Text + Audio</button>
+          </div>
+          <pre v-if="searchResult">{% verbatim %}{{ JSON.stringify(searchResult, null, 2) }}{% endverbatim %}</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 5: Custom Audio Plugin DAG & MLOps Drift / Active Learning -->
+  <div v-show="tab==='plugins'" class="row g-3">
+    <div class="col-lg-6">
+      <div class="card">
+        <div class="card-header bg-dark text-white">Custom Audio &amp; Feature Plugin DAG Pipeline</div>
+        <div class="card-body small">
+          <div class="mb-2">
+            <label class="form-label fw-semibold">Target RedVox Audio File</label>
+            <select class="form-select form-select-sm" v-model="pluginForm.file_id">
+              <option value="">-- First Catalog File --</option>
+              <option v-for="t in tracks" :key="t.id" :value="t.id">{% verbatim %}{{ t.filename }}{% endverbatim %}</option>
+            </select>
+          </div>
+          <div class="border rounded p-2 mb-2 bg-light">
+            <div class="form-check" v-for="p in plugins" :key="p.plugin_id">
+              <input class="form-check-input" type="checkbox" :value="p.plugin_id" v-model="pluginForm.selected_ids" :id="'pl_'+p.plugin_id">
+              <label class="form-check-label" :for="'pl_'+p.plugin_id">
+                <strong>{% verbatim %}{{ p.name }}{% endverbatim %}</strong>
+                <span class="badge bg-secondary ms-1">{% verbatim %}{{ p.kind }}{% endverbatim %}</span>
+                <div class="text-muted" style="font-size:0.75rem;">{% verbatim %}{{ p.description }}{% endverbatim %}</div>
+              </label>
+            </div>
+          </div>
+          <button class="btn btn-primary btn-sm" @click="runPlugins" :disabled="busy">Execute Plugin DAG</button>
+          <pre v-if="pluginResult" class="mt-2">{% verbatim %}{{ JSON.stringify(pluginResult, null, 2) }}{% endverbatim %}</pre>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-6">
+      <div class="card mb-3">
+        <div class="card-header bg-light d-flex justify-content-between align-items-center">
+          <span>MLOps Embedding Drift Monitor (RBF-MMD &amp; PSI)</span>
+          <button class="btn btn-sm btn-outline-danger" @click="runDriftCheck" :disabled="busy">Run Drift Check</button>
+        </div>
+        <div class="card-body small">
+          <pre v-if="driftResult">{% verbatim %}{{ JSON.stringify(driftResult, null, 2) }}{% endverbatim %}</pre>
+          <div v-else class="text-muted">Click "Run Drift Check" to evaluate embedding distribution shift (RBF-MMD) and feature stability (PSI) across catalog packets.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 6: Qiskit Quantum Computing Lab -->
+  <div v-show="tab==='quantum'" class="row g-3">
+    <div class="col-lg-6">
+      <div class="card">
+        <div class="card-header bg-dark text-white">Qiskit ZZFeatureMap Fidelity Quantum Kernel SVM vs. Classical RBF-SVM</div>
+        <div class="card-body small">
+          <div class="alert alert-info py-2">
+            Backend: <strong>{% verbatim %}{{ (status.quantum || {}).backend_mode }}{% endverbatim %}</strong>
+            (Qiskit v{% verbatim %}{{ (status.quantum || {}).qiskit_version || 'fallback' }}{% endverbatim %})
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-6">
+              <label class="form-label fw-semibold">Qubits (2–8)</label>
+              <input type="number" min="2" max="8" class="form-control form-control-sm" v-model.number="quantumForm.n_qubits">
+            </div>
+            <div class="col-6">
+              <label class="form-label fw-semibold">Entanglement Reps</label>
+              <input type="number" min="1" max="3" class="form-control form-control-sm" v-model.number="quantumForm.reps">
+            </div>
+          </div>
+          <button class="btn btn-primary btn-sm" @click="runQuantumKernel" :disabled="busy">Run Quantum vs. Classical Benchmark</button>
+          <pre v-if="qKernelResult" class="mt-2">{% verbatim %}{{ JSON.stringify(qKernelResult, null, 2) }}{% endverbatim %}</pre>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-6">
+      <div class="card">
+        <div class="card-header bg-dark text-white">Qiskit QAOA / QUBO Multi-Station Sensor Array Placement Optimizer</div>
+        <div class="card-body small">
+          <p class="text-muted mb-2">Selects the optimal <strong>k-of-N</strong> RedVox phone sites maximizing 3D acoustic TDOA triangulation aperture &amp; site quality via a variational QAOA Ising Hamiltonian circuit.</p>
+          <div class="row g-2 mb-2">
+            <div class="col-6">
+              <label class="form-label fw-semibold">Stations to Deploy (k)</label>
+              <input type="number" min="2" max="5" class="form-control form-control-sm" v-model.number="quantumForm.budget_k">
+            </div>
+            <div class="col-6">
+              <label class="form-label fw-semibold">QAOA Depth (p)</label>
+              <input type="number" min="1" max="2" class="form-control form-control-sm" v-model.number="quantumForm.p_layers">
+            </div>
+          </div>
+          <button class="btn btn-dark btn-sm" @click="runQuantumArray" :disabled="busy">Solve Sensor Placement with QAOA</button>
+          <pre v-if="qArrayResult" class="mt-2">{% verbatim %}{{ JSON.stringify(qArrayResult, null, 2) }}{% endverbatim %}</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{{ tracks|json_script:"rv-ml-tracks" }}
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<script>
+const initialTracks = JSON.parse(document.getElementById('rv-ml-tracks').textContent || '[]');
+Vue.createApp({
+  data() {
+    return {
+      tab: 'router',
+      busy: false,
+      tracks: initialTracks,
+      status: {},
+      ftCatalog: {},
+      plugins: [],
+      routerForm: { file_id: '', task: 'auto', include_protobuf_summary: true },
+      routerResult: null,
+      dspResult: null,
+      ftForm: {
+        model_name: 'My Custom RedVox Classifier',
+        preset_template: 'custom_blank',
+        custom_classes_str: 'Target_Sound_A, Target_Sound_B, Ambient',
+        model_family: 'yamnet_mlp_onnx',
+        validation_strategy: 'chronological',
+        feature_blocks: ['yamnet_1024_pooled', 'dsp_spectral_stats'],
+        noise_snr_db: 18,
+        mixup_alpha: 0.2,
+        quantize_int8: true,
+      },
+      ftResult: null,
+      voiceForm: { file_id: '', enroll_name: '' },
+      voiceResult: null,
+      voiceCompare: { file_id_a: '', file_id_b: '' },
+      voiceCompareResult: null,
+      corpusForm: { title: 'RedVox Acoustic SOP', domain: 'general', content: '' },
+      alignForm: { file_id: '', text: 'RedVox acoustic sensor array testing sibilance and speech alignment.' },
+      alignResult: null,
+      searchQuery: 'speech or low frequency rumble',
+      searchResult: null,
+      pluginForm: { file_id: '', selected_ids: ['wiener_mmse_denoiser', 'quantum_inferno_wavelets', 'bioacoustic_aci'] },
+      pluginResult: null,
+      driftResult: null,
+      quantumForm: { n_qubits: 4, reps: 2, budget_k: 3, p_layers: 1 },
+      qKernelResult: null,
+      qArrayResult: null,
+    };
+  },
+  mounted() { this.loadAll(); },
+  methods: {
+    async loadAll() {
+      const [s, fc, pl] = await Promise.all([
+        fetch('/api/ml-studio/status/').then(r => r.json()),
+        fetch('/api/ml-studio/finetune/catalog/').then(r => r.json()),
+        fetch('/api/ml-studio/plugins/').then(r => r.json()),
+      ]);
+      this.status = s;
+      this.ftCatalog = fc;
+      this.plugins = pl.plugins || [];
+    },
+    applyPreset() {
+      const p = (this.ftCatalog.presets || {})[this.ftForm.preset_template];
+      if (!p) return;
+      this.ftForm.feature_blocks = [...p.feature_blocks];
+      this.ftForm.model_family = p.recommended_model_family;
+      this.ftForm.validation_strategy = p.validation_strategy;
+      this.ftForm.custom_classes_str = (p.suggested_classes || []).join(', ');
+    },
+    async postJson(url, body) {
+      this.busy = true;
+      try {
+        const res = await fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+        return await res.json();
+      } finally { this.busy = false; }
+    },
+    async runRouter() { this.routerResult = await this.postJson('/api/ml-studio/route/', this.routerForm); await this.loadAll(); },
+    async runScientificDsp() { this.dspResult = await this.postJson('/api/ml-studio/dsp_analyze/', { file_id: this.routerForm.file_id, run_enhancement: true }); },
+    async runFinetune() {
+      const classes = this.ftForm.custom_classes_str.split(',').map(s => s.trim()).filter(Boolean);
+      this.ftResult = await this.postJson('/api/ml-studio/finetune/train/', {
+        model_name: this.ftForm.model_name,
+        preset_template: this.ftForm.preset_template,
+        model_family: this.ftForm.model_family,
+        feature_blocks: this.ftForm.feature_blocks,
+        validation_strategy: this.ftForm.validation_strategy,
+        quantize_int8: this.ftForm.quantize_int8,
+        augmentation: { noise_snr_db: this.ftForm.noise_snr_db, mixup_alpha: this.ftForm.mixup_alpha },
+        custom_classes: classes,
+        generate_demo_training_set: true,
+      });
+      await this.loadAll();
+    },
+    async runVoiceProfile() { this.voiceResult = await this.postJson('/api/ml-studio/voice/profile/', this.voiceForm); },
+    async runVoiceCompare() { this.voiceCompareResult = await this.postJson('/api/ml-studio/voice/compare/', this.voiceCompare); },
+    async ingestCorpus() { await this.postJson('/api/ml-studio/corpus/', this.corpusForm); await this.loadAll(); },
+    async runForceAlign() { this.alignResult = await this.postJson('/api/ml-studio/corpus/align/', this.alignForm); },
+    async runCorpusSearch() { this.searchResult = await this.postJson('/api/ml-studio/corpus/search/', { query: this.searchQuery, search_audio: true }); },
+    async runPlugins() {
+      const steps = this.pluginForm.selected_ids.map(id => ({ plugin_id: id, params: {} }));
+      this.pluginResult = await this.postJson('/api/ml-studio/plugins/', { file_id: this.pluginForm.file_id, steps });
+    },
+    async runDriftCheck() { this.driftResult = await this.postJson('/api/ml-studio/drift/', { model_id: 'yamnet_audio_onnx_int8' }); },
+    async runQuantumKernel() { this.qKernelResult = await this.postJson('/api/ml-studio/quantum/kernel_benchmark/', this.quantumForm); },
+    async runQuantumArray() { this.qArrayResult = await this.postJson('/api/ml-studio/quantum/array_optimize/', this.quantumForm); },
+  }
+}).mount('#mlStudioApp');
+</script>
+{% endblock %}

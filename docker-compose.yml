@@ -136,6 +136,44 @@ services:
       - redvox_net
 
   # ============================================================================
+  # Optional GPU / Heavy ML Training Celery Worker (PyTorch + TensorFlow + Keras 3)
+  # Enable with: docker compose --profile gpu-ml up -d
+  # ============================================================================
+  celery-gpu-ml:
+    profiles: ["gpu-ml"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_ASR: "1"
+        INSTALL_GPU_TRAINING: "1"
+        INSTALL_QUANTUM: "1"
+    container_name: redvox_celery_gpu_ml
+    restart: unless-stopped
+    command: celery -A redvox_gui worker --loglevel=info --concurrency=2 -Q gpu_ml,celery
+    environment:
+      - DEBUG=${DEBUG:-0}
+      - SECRET_KEY=${SECRET_KEY:-django-insecure-nextgen-redvox-key-change-in-prod}
+      - SKIP_COLLECTSTATIC=1
+      - SKIP_MIGRATE=1
+      - REDVOX_PASSIVE_INGEST_ENABLED=0
+      - REDVOX_ML_MAX_RAM_MB=${REDVOX_ML_MAX_RAM_MB:-4096}
+      - REDVOX_MEDIA_ROOT=/app/redvox_gui/media
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-redvox}:${POSTGRES_PASSWORD:-redvox_secure_pass}@db:5432/${POSTGRES_DB:-redvox_db}
+      - REDIS_URL=redis://redis:6379/1
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    volumes:
+      - media_data:/app/redvox_gui/media
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - redvox_net
+
+  # ============================================================================
   # Redis 7 (In-Memory Cache & Celery Task Queue Broker)
   # ============================================================================
   redis:

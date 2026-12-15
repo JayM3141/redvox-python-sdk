@@ -58,6 +58,39 @@ asr = [
     "faster-whisper>=1.0.0"
 ]
 
+ml-onnx = [
+    "onnxruntime>=1.19.0",
+    "onnx>=1.16.0",
+    "scikit-learn>=1.5.0",
+    "skl2onnx>=1.17.0",
+    "joblib>=1.4.0",
+]
+
+ml-training = [
+    "onnxruntime>=1.19.0",
+    "onnx>=1.16.0",
+    "scikit-learn>=1.5.0",
+    "skl2onnx>=1.17.0",
+    "lightgbm>=4.5.0",
+    "shap>=0.46.0",
+    "torch>=2.4.0",
+    "torchaudio>=2.4.0",
+    "tensorflow>=2.17.0",
+    "tensorflow-hub>=0.16.1",
+    "keras>=3.5.0",
+]
+
+ml-voice = [
+    "faster-whisper>=1.0.0",
+    "speechbrain>=1.0.0",
+    "pedalboard>=0.9.9",
+]
+
+quantum = [
+    "qiskit>=1.2.0",
+    "qiskit-machine-learning>=0.8.0",
+]
+
 full = [
     "PySide6==6.5.0",
     "matplotlib==3.9.1",

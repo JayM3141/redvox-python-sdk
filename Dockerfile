@@ -25,6 +25,8 @@ LABEL org.opencontainers.image.title="RedVox Python SDK & Next-Gen Django Web Ap
       org.opencontainers.image.licenses="Apache-2.0"
 
 ARG INSTALL_ASR=0
+ARG INSTALL_GPU_TRAINING=0
+ARG INSTALL_QUANTUM=0
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -36,6 +38,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SERVE_MEDIA=1 \
     REDVOX_PASSIVE_INGEST_ENABLED=1 \
     REDVOX_PASSIVE_POLL_SECONDS=60 \
+    REDVOX_ML_MAX_RAM_MB=512 \
     GUNICORN_WORKERS=1 \
     GUNICORN_THREADS=6 \
     GUNICORN_TIMEOUT=180
@@ -69,15 +72,21 @@ RUN pip install --no-cache-dir --upgrade pip \
         "matplotlib>=3.8,<3.10" \
         "seaborn>=0.13.0" \
         "openpyxl>=3.1.2" \
-        "scikit-learn>=1.4,<1.7" \
-    && if [ "$INSTALL_ASR" = "1" ]; then pip install --no-cache-dir "faster-whisper>=1.0.0"; fi
+        "scikit-learn>=1.5,<1.11" \
+        "onnxruntime>=1.19.0" \
+        "onnx>=1.16.0" \
+        "skl2onnx>=1.17.0" \
+        "lightgbm>=4.5.0" \
+    && if [ "$INSTALL_ASR" = "1" ]; then pip install --no-cache-dir "faster-whisper>=1.0.0"; fi \
+    && if [ "$INSTALL_GPU_TRAINING" = "1" ]; then pip install --no-cache-dir "torch>=2.4.0" "torchaudio>=2.4.0" "tensorflow>=2.17.0" "tensorflow-hub>=0.16.1" "keras>=3.5.0"; fi \
+    && if [ "$INSTALL_QUANTUM" = "1" ]; then pip install --no-cache-dir "qiskit>=1.2.0"; fi
 
 # Copy Django Web Application and compiled Vue 3 SPA assets
 COPY redvox_gui /app/redvox_gui
 COPY --from=frontend-builder /dist /app/redvox_gui/viewer/static/nextgen
 
 # Prepare persistent data mount and entrypoint
-RUN mkdir -p /data/media/audio_cache /data/media/uploads /data/media/samples /data/media/cloud /data/media/data_windows /data/media/passive_ingest /data/media/inbox /data/sessions \
+RUN mkdir -p /data/media/audio_cache /data/media/uploads /data/media/samples /data/media/cloud /data/media/data_windows /data/media/passive_ingest /data/media/inbox /data/media/ml_models /data/sessions \
     && chmod -R a+rwx /data
 
 COPY docker/entrypoint.sh /entrypoint.sh

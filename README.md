@@ -75,9 +75,10 @@ Open [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/), [http://l
 ### Option B: Production 5-Tier Docker Compose Stack (Nginx + Gunicorn/Django + Celery + Redis + PostgreSQL)
 ```bash
 cp .env.docker.example .env
-docker compose up -d   # Pulls pre-built GHCR image (or use --build for local build)
+docker compose up -d                      # Lean ONNX Runtime INT8 CPU serving stack
+docker compose --profile gpu-ml up -d     # Optional GPU / PyTorch + TensorFlow + Keras 3 + Qiskit worker
 ```
-Access the production Nginx gateway at [http://localhost:8080/nextgen/](http://localhost:8080/nextgen/). See [DOCKER_DEPLOYMENT_GUIDE.md](DOCKER_DEPLOYMENT_GUIDE.md) for full details.
+Access the production Nginx gateway at [http://localhost:8080/nextgen/](http://localhost:8080/nextgen/) and the ML, Voice & Quantum Studio at [http://localhost:8080/ml-studio/](http://localhost:8080/ml-studio/). See [DOCKER_DEPLOYMENT_GUIDE.md](DOCKER_DEPLOYMENT_GUIDE.md) for full details.
 
 ### Option C: Local Development (Python 3.11–3.13)
 ```bash

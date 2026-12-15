@@ -55,86 +55,87 @@ class YAMNetClassifier(AudioClassifier):
             return False
     
     def classify_audio(self, audio_samples: np.ndarray, sample_rate: float) -> Dict[str, float]:
-        """Classify audio using YAMNet."""
+        """Classify audio using YAMNet (ONNX/TF-Hub with polyphase 16 kHz resampling)."""
         if not self.model_loaded:
             if not self.load_model():
-                return {"error": "Model not loaded"}
-        
+                # Graceful fallback to 521-class waveform taxonomy / ONNX screener
+                from .yamnet_classes import classify_waveform_yamnet
+                wf = classify_waveform_yamnet(audio_samples, sample_rate)
+                return {c["label"]: float(c["mean_confidence"]) for c in wf.get("top_classes", [])[:5]}
+
         try:
             import tensorflow as tf
-            
-            # Convert audio to float32 and normalize
-            audio_float32 = audio_samples.astype(np.float32)
-            
-            # Resample to 16kHz if needed (YAMNet expects 16kHz)
-            if sample_rate != 16000:
-                from scipy import signal
-                num_samples = int(len(audio_float32) * 16000 / sample_rate)
-                audio_float32 = signal.resample(audio_float32, num_samples)
-            
-            # Ensure audio is mono
-            if len(audio_float32.shape) > 1:
+            from .yamnet_classes import _resample_poly_16k
+
+            audio_float32 = np.asarray(audio_samples, dtype=np.float32)
+            if audio_float32.ndim > 1:
                 audio_float32 = np.mean(audio_float32, axis=1)
-            
-            # Normalize to [-1, 1]
-            if np.max(np.abs(audio_float32)) > 0:
-                audio_float32 = audio_float32 / np.max(np.abs(audio_float32))
-            
-            # Run inference
+            audio_float32 = _resample_poly_16k(audio_float32, sample_rate)
+
+            pk = float(np.max(np.abs(audio_float32))) if audio_float32.size else 0.0
+            if pk > 0:
+                audio_float32 = audio_float32 / pk
+
             waveform = tf.constant(audio_float32, dtype=tf.float32)
             scores, embeddings, spectrogram = self.model(waveform)
-            
-            # Get top predictions
+            self.last_embeddings = embeddings.numpy()
+            self.last_spectrogram = spectrogram.numpy()
+
             scores_np = scores.numpy()
             mean_scores = np.mean(scores_np, axis=0)
-            
-            # Return top 5 classifications
             top_indices = np.argsort(mean_scores)[-5:][::-1]
-            top_classifications = {
-                self.class_names[i]: float(mean_scores[i]) 
+            return {
+                self.class_names[int(i)]: float(mean_scores[int(i)])
                 for i in top_indices
+                if int(i) < len(self.class_names)
             }
-            
-            return top_classifications
-            
         except Exception as e:
             return {"error": f"Classification failed: {str(e)}"}
 
+    def extract_embeddings(self, audio_samples: np.ndarray, sample_rate: float) -> Dict:
+        """Return retained 1024-d YAMNet embeddings, 64-bin log-mel spectrogram & FP16 bytes."""
+        from .yamnet_classes import extract_yamnet_embeddings_and_spectrogram
+        return extract_yamnet_embeddings_and_spectrogram(audio_samples, sample_rate)
+
 
 class MultiSensorClassifier:
-    """Multi-sensor classification for accelerometer, gyroscope, and other sensors."""
-    
+    """Multi-sensor classification for audio, motion (Late-Fusion CNN ONNX) & environment (AdaBoost/GBDT ONNX)."""
+
     def __init__(self):
         self.audio_classifier = YAMNetClassifier()
         self.motion_classifier = None
         self.environmental_classifier = None
-    
+
     def classify_audio(self, audio_samples: np.ndarray, sample_rate: float) -> Dict[str, float]:
-        """Classify audio data."""
         return self.audio_classifier.classify_audio(audio_samples, sample_rate)
-    
-    def classify_motion(self, accelerometer_data: Dict[str, np.ndarray], 
-                      gyroscope_data: Dict[str, np.ndarray]) -> Dict[str, float]:
-        """Classify motion patterns from accelerometer and gyroscope data."""
-        # This would use a CNN or other ML model for motion classification
-        # For now, return placeholder
-        return {
-            "walking": 0.0,
-            "running": 0.0,
-            "stationary": 0.0,
-            "error": "Motion classification not yet implemented"
-        }
-    
-    def classify_environmental(self, pressure: np.ndarray, temperature: np.ndarray,
-                             humidity: np.ndarray) -> Dict[str, float]:
-        """Classify environmental conditions."""
-        # This would use Random Forest or other ML model for environmental classification
-        # For now, return placeholder
-        return {
-            "indoor": 0.0,
-            "outdoor": 0.0,
-            "error": "Environmental classification not yet implemented"
-        }
+
+    def classify_motion(
+        self,
+        accelerometer_data: Dict[str, np.ndarray],
+        gyroscope_data: Dict[str, np.ndarray],
+    ) -> Dict[str, float]:
+        """Classify motion patterns via the ONNX INT8 Gated Late-Fusion CNN."""
+        from .ml_framework import get_ml_framework
+        res = get_ml_framework().classify_motion({
+            "accelerometer": accelerometer_data,
+            "gyroscope": gyroscope_data,
+        })
+        return res.get("all_scores", res)
+
+    def classify_environmental(
+        self,
+        pressure: np.ndarray,
+        temperature: np.ndarray,
+        humidity: np.ndarray,
+    ) -> Dict[str, float]:
+        """Classify environmental conditions via ONNX AdaBoost / LightGBM."""
+        from .ml_framework import get_ml_framework
+        res = get_ml_framework().classify_environmental({
+            "pressure": {"samples": pressure},
+            "temperature": {"samples": temperature},
+            "humidity": {"samples": humidity},
+        })
+        return res.get("all_scores", res)
     
     def classify_all_sensors(self, sensor_data: Dict) -> Dict[str, Dict[str, float]]:
         """Classify all available sensor data."""

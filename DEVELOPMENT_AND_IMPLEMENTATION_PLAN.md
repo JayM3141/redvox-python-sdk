@@ -210,6 +210,27 @@ Built across `yamnet_classes.py`, `redpandas_engine.py`, `selective_engine.py`, 
 | `/api/gis/kml_import/` | POST | Import `.kml`, `.kmz`, or `.gmz` overlays & spatially filter stations inside imported polygons |
 | `/api/gis/kml_export/` | GET/POST | Export filtered RedVox stations, GPS trajectories & regions as `.kml`, `.kmz`, or `.gmz` |
 
+### Phase 11 — Production ONNX INT8 ML Platform, Voice Intelligence, Open-Ended Fine-Tuning, Custom Audio Plugins & Quantum Qiskit Lab (`viewer/ml_framework.py`, `advanced_ml_models.py`, `scientific_dsp_engine.py`, `voice_intelligence.py`, `corpus_alignment.py`, `finetune_engine.py`, `plugin_engine.py`, `quantum_ml_engine.py`, `views_ml_studio.py`, `ml_studio.html`)
+- **Phase A (ONNX Runtime INT8 Serving, LRU Pool & 5-Dimension Intelligent Router)**: Unified ~65 MB `onnxruntime` CPU serving runtime inside the standalone Docker container (with optional `INSTALL_GPU_TRAINING=1` / `celery-gpu-ml` profile for PyTorch/TensorFlow/Keras 3 training), retained YAMNet `(T, 1024)` embeddings + `(F, 64)` log-mel spectrograms, RAM-budgeted thread-safe LRU `ModelRegistry`, 5-dimension bandwidth/modality/confidence/hardware/shadow `ModelRouter`, and real binary `RedvoxPacketM` `EventStream.byte_payload` FP16 embedding persistence.
+- **Phase B (Real Late-Fusion CNN, Activity Graph CNN, Infrasound CWT CNN & AdaBoost/LightGBM)**: Replaces all legacy placeholders with genuine INT8-quantized ONNX graphs (`late_fusion_cnn_v2_onnx_int8` with modality-dropout & sensor attributions, `activity_graph_cnn_v2_onnx_int8` with GCC-PHAT & MSC 2-hop edge-conditioned GAT, `infrasound_cwt_onnx_int8` powered by `quantum_inferno` Morse CWT + Stockwell S-transform + `obspy` STA/LTA, `adaboost_env_v2_onnx` via `skl2onnx`, and `gbdt_env_tier2` LightGBM/HistGBDT).
+- **Phase C (Voice Forensics, Unmasking, Non-Accent Biometrics & Corpus Alignment)**: 192-d speaker recognition (ECAPA-TDNN/CAM++ ONNX adapter + multi-scale spectral pooling), voice unmasking (AASIST ONNX adapter + bispectrum nonlinear coupling + pitch-vs-VTL disguise anomaly + MVDR multi-mic beamforming), accent-invariant acoustic profiling (glottal jitter/shimmer/CPPS/H1–H2, 3–12 kHz sibilance moments M1–M4, LPC formants F1–F5 & VTL, VOT/nPVI), Soft-DTW side-by-side sample alignment with calibrated LLR, `VoiceProfile` & `CorpusDocument` DB models, forced word/sibilant alignment, and CLAP-style natural-language audio search.
+- **Phase D (Open-Ended Fine-Tuning Studio, Custom Audio Plugins & MLOps Drift)**: Fully personalized fine-tuning wizard with starting templates + arbitrary custom classes, composable feature blocks, custom plugin features, gold-standard training backends (ONNX Neural Adapter, Keras 3, Logistic Probe, AdaBoost, LightGBM, IsolationForest, Quantum Kernel), strict chronological/station-grouped zero-leakage CV (Macro-F1, PR-AUC, ECE, 95% Bootstrap CI), one-click INT8 ONNX export & live router promotion, sandboxed Audio/Feature Plugin DAG (including Spotify `pedalboard` VST3 adapter), Active Learning queue, and RBF-MMD / PSI drift monitoring.
+- **Quantum Computing Lab (`quantum_ml_engine.py`)**: Real **Qiskit** `ZZFeatureMap` Fidelity Quantum Kernel SVM vs. Classical RBF-SVM benchmark and **QAOA / QUBO** combinatorial RedVox sensor-array 3D TDOA placement optimizer.
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/ml-studio/` | GET | Interactive 6-tab Vue 3 ML, Voice Intelligence, Fine-Tuning, Plugins & Quantum Studio |
+| `/api/ml-studio/status/` | GET | ONNX Runtime providers, LRU pool telemetry, registered models, drift & Qiskit status |
+| `/api/ml-studio/route/` | POST | Execute 5-dimension Intelligent Model Router (Auto / Late-Fusion / Activity Graph / Infrasound / AdaBoost) + binary protobuf roundtrip |
+| `/api/ml-studio/dsp_analyze/` | POST | Full `quantum_inferno` CWT, Stockwell, Bispectrum, Cyclostationary SCF, ObsPy STA/LTA & YAMNet-1024 diagnostics |
+| `/api/ml-studio/voice/profile/` | POST | Non-accent voice forensics (glottal/sibilance/F3–F5/VOT), unmasking analysis & speaker enrollment |
+| `/api/ml-studio/voice/compare/` | POST | Side-by-side Soft-DTW voice sample alignment & calibrated LLR scoring against enrolled profiles |
+| `/api/ml-studio/corpus/`, `/search/`, `/align/` | GET/POST | Domain text corpus ingestion, ASR hotword extraction, CLAP-style audio-text search & forced sibilant/word alignment |
+| `/api/ml-studio/finetune/catalog/`, `/train/` | GET/POST | Open-ended granular fine-tuning presets, feature composer, zero-leakage CV & INT8 ONNX router deployment |
+| `/api/ml-studio/plugins/` | GET/POST | Custom Audio/Feature Plugin catalog (JSON Schema) & deterministic DAG pipeline execution |
+| `/api/ml-studio/active_learning/`, `/drift/` | GET/POST | Active Learning human review queue & RBF-MMD / PSI MLOps drift monitor |
+| `/api/ml-studio/quantum/kernel_benchmark/`, `/array_optimize/` | POST | Qiskit `ZZFeatureMap` Quantum Kernel SVM benchmark & QAOA multi-station placement optimizer |
+
 ---
 
 ## 5. Verification, Testing & Open-Access Governance
@@ -219,11 +240,11 @@ Run the full suite via:
 ```bash
 python redvox_gui/manage.py test viewer --verbosity=2
 ```
-Covers (**53 automated tests**):
+Covers (**60+ automated tests**):
 - Core Django views, DataWindow caching, CLI converter/validator integration (`viewer.tests`).
 - GIS polygon filters, HDF5/NetCDF containers, ML async endpoint, Cloud S3/GCS uploader, Dashboard sharing tokens (`viewer.tests`).
 - Catalog SQLite indexing, `2015–2026+` year selection, single & continuous HTTP 206 streaming, bulk ZIP/WAV download, multi-file upload, mocked RedVox Cloud Server session query & download sync, dual-phone & 4-corner room overlap detection, cross-correlation delay estimation, side-by-side telemetry, per-channel muting, and strictly overlapping mono/stereo/4-channel merged holistic export (`viewer.tests_audio`).
-- Passive always-on backend service (`viewer.tests_passive`): holistic API 1000/M & API 900 sensor extraction, 1-to-1 aligned `.rdvxm`/`.wav`/`.sensors.json`/`.transcript.json`/`.transcript.txt` retention, native RedVox ML `"inference"` EventStream + custom EventStream sound labeling, 2-speaker acoustic diarization clustering across 3 turns, strict SHA-256 & watermark deduplication, online vs offline Cloud polling, local inbox watch pickup, CLI command `run_passive_ingest`, Celery Beat task, singleton daemon lifecycle, and all `/api/passive/*` APIs including HTTP 206 WAV range streaming.
+- Passive always-on backend service (`viewer.tests_passive`), real-HTTP Cloud E2E full-day 600-packet merge (`viewer.tests_cloud_e2e`), Selective Studio / RedPandas / YAMNet-521 / Holistic PDF / 3D GIS (`viewer.tests_selective`), and the full Phases A–D ML, Voice Forensics, Fine-Tuning, Plugins, Drift & Qiskit Quantum test suite (`viewer.tests_ml_platform`).
 
 ### Open-Access & Security Standards
 - Published publicly under the **Apache License 2.0** at `https://github.com/JayM3141/redvox-python-sdk`.

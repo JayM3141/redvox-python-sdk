@@ -2364,28 +2364,51 @@ def api_ml_analyze_audio(request):
         return JsonResponse({'status': 'processing'})
         
     if request.method == 'POST':
-        # Start new ML job
+        # Start new ML job using real RedVox packet audio when available via ONNX/Intelligent Router
         new_job = uuid.uuid4().hex
         cache.set(f"ml_job_{new_job}", None, timeout=3600)
-        
+        file_id = request.GET.get('file_id')
+        if not file_id:
+            if (request.content_type or '').startswith('application/json'):
+                try:
+                    if request.body:
+                        body_j = json.loads(request.body.decode('utf-8'))
+                        file_id = body_j.get('file_id')
+                except Exception:
+                    pass
+            else:
+                file_id = request.POST.get('file_id')
+
         def _run_ml():
-            from .ml_integration import MultiSensorClassifier, extract_sensor_data_for_ml
-            # Simulating data extraction
-            packet = _generate_dummy_packet()
-            
-            # Since _generate_dummy_packet might not have all proper audio samples, we mock it for now
-            # if audio extraction fails.
             import numpy as np
-            sample_audio = np.random.normal(0, 0.1, 16000 * 3) # 3 seconds of noise
-            
-            classifier = MultiSensorClassifier()
-            # This calls YAMNet
-            results = classifier.classify_audio(sample_audio, 16000.0)
-            
-            # Save to cache
+            from .audio_engine import audio_catalog, load_normalized_samples
+            from .ml_framework import get_ml_framework
+
+            samples = None
+            sr = 16000.0
+            source_file = "synthetic_fallback"
+            try:
+                meta = audio_catalog.get_metadata_by_id(file_id) if file_id else None
+                if meta is None:
+                    items = audio_catalog.all_items()
+                    meta = items[0] if items else None
+                if meta is not None:
+                    samples = load_normalized_samples(meta)
+                    sr = float(meta.sample_rate_hz or 16000.0)
+                    source_file = meta.filename
+            except Exception:
+                samples = None
+
+            if samples is None or len(samples) == 0:
+                t = np.linspace(0.0, 2.0, 32000, dtype=np.float32)
+                samples = (0.3 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+                sr = 16000.0
+
+            results = get_ml_framework().classify_audio(samples, sr)
+            results["source_file"] = source_file
             cache.set(f"ml_job_{new_job}", results, timeout=3600)
-            
-        threading.Thread(target=_run_ml).start()
+
+        threading.Thread(target=_run_ml, daemon=True).start()
         return JsonResponse({'status': 'started', 'job_id': new_job})
         
     return JsonResponse({'error': 'Invalid request'}, status=400)

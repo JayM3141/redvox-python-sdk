@@ -7,6 +7,7 @@ from . import auth_views
 from . import views_audio
 from . import views_passive
 from . import views_selective
+from . import views_ml_studio
 
 schema_view = get_schema_view(
    openapi.Info(
@@ -70,6 +71,24 @@ urlpatterns = [
     path('api/gis/star_polygon/', views_selective.api_gis_star_polygon, name='api_gis_star_polygon'),
     path('api/gis/kml_import/', views_selective.api_gis_kml_import, name='api_gis_kml_import'),
     path('api/gis/kml_export/', views_selective.api_gis_kml_export, name='api_gis_kml_export'),
+    path('ml-studio/', views_ml_studio.ml_studio_view, name='ml_studio'),
+    path('api/ml-studio/status/', views_ml_studio.api_ml_studio_status, name='api_ml_studio_status'),
+    path('api/ml-studio/route/', views_ml_studio.api_ml_studio_route, name='api_ml_studio_route'),
+    path('api/ml-studio/dsp_analyze/', views_ml_studio.api_ml_studio_dsp_analyze, name='api_ml_studio_dsp_analyze'),
+    path('api/ml-studio/voice/profile/', views_ml_studio.api_voice_profile_and_unmask, name='api_voice_profile_and_unmask'),
+    path('api/ml-studio/voice/profiles/', views_ml_studio.api_voice_profiles_list, name='api_voice_profiles_list'),
+    path('api/ml-studio/voice/compare/', views_ml_studio.api_voice_compare_align, name='api_voice_compare_align'),
+    path('api/ml-studio/corpus/', views_ml_studio.api_corpus_documents, name='api_corpus_documents'),
+    path('api/ml-studio/corpus/search/', views_ml_studio.api_corpus_search, name='api_corpus_search'),
+    path('api/ml-studio/corpus/align/', views_ml_studio.api_corpus_force_align, name='api_corpus_force_align'),
+    path('api/ml-studio/finetune/catalog/', views_ml_studio.api_finetune_catalog, name='api_finetune_catalog'),
+    path('api/ml-studio/finetune/train/', views_ml_studio.api_finetune_train, name='api_finetune_train'),
+    path('api/ml-studio/plugins/', views_ml_studio.api_plugins, name='api_plugins'),
+    path('api/ml-studio/active_learning/', views_ml_studio.api_active_learning, name='api_active_learning'),
+    path('api/ml-studio/drift/', views_ml_studio.api_ml_drift, name='api_ml_drift'),
+    path('api/ml-studio/quantum/status/', views_ml_studio.api_quantum_status, name='api_quantum_status'),
+    path('api/ml-studio/quantum/kernel_benchmark/', views_ml_studio.api_quantum_kernel_benchmark, name='api_quantum_kernel_benchmark'),
+    path('api/ml-studio/quantum/array_optimize/', views_ml_studio.api_quantum_array_optimize, name='api_quantum_array_optimize'),
     path('samples/', views.samples, name='samples'),
     path('samples/download/<str:filename>/', views.download_sample, name='download_sample'),
     path('api/info/', views.api_info, name='api_info'),

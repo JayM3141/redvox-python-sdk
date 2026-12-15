@@ -54,6 +54,42 @@ class DeviceManager:
                 self.available_devices['tf_gpus'] = len(gpus)
         except ImportError:
             pass
+
+        # Detect ONNX Runtime Execution Providers (lightweight ~65 MB CPU/GPU production path)
+        try:
+            import onnxruntime as ort
+            providers = list(ort.get_available_providers())
+            self.available_devices['onnxruntime'] = True
+            self.available_devices['onnx_version'] = getattr(ort, '__version__', 'unknown')
+            self.available_devices['onnx_providers'] = providers
+            if 'CUDAExecutionProvider' in providers:
+                self.available_devices['cuda'] = True
+            if 'CoreMLExecutionProvider' in providers:
+                self.available_devices['mps'] = True
+            if 'DmlExecutionProvider' in providers:
+                self.available_devices['directml'] = True
+            if 'OpenVINOExecutionProvider' in providers:
+                self.available_devices['openvino'] = True
+        except ImportError:
+            self.available_devices['onnxruntime'] = False
+            self.available_devices['onnx_providers'] = []
+
+    def get_onnx_providers(self, prefer_gpu: bool = True) -> List[str]:
+        """Return ordered ONNX Runtime Execution Providers for optimal local inference."""
+        avail = list(self.available_devices.get('onnx_providers', []))
+        if not avail:
+            return ['CPUExecutionProvider']
+        if not prefer_gpu:
+            return ['CPUExecutionProvider']
+        priority = [
+            'CUDAExecutionProvider',
+            'CoreMLExecutionProvider',
+            'DmlExecutionProvider',
+            'OpenVINOExecutionProvider',
+            'CPUExecutionProvider',
+        ]
+        ordered = [p for p in priority if p in avail]
+        return ordered or ['CPUExecutionProvider']
     
     def get_available_devices(self) -> Dict:
         """Get dictionary of available devices."""

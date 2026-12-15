@@ -120,3 +120,49 @@ def process_single_packet_task(file_path: str, station_id: str = None, source: s
         "was_skipped_duplicate": was_skipped,
     }
 
+
+@shared_task(name="viewer.tasks.train_custom_ml_model_task")
+def train_custom_ml_model_task(payload: dict):
+    """
+    Celery worker task (routes cleanly to optional GPU workers for Keras 3 / PyTorch
+    fine-tuning or executes on CPU workers) that compiles a personalized ONNX INT8 model
+    and hot-registers it into the live RedVox ModelRouter.
+    """
+    from .finetune_engine import train_and_deploy_custom_model
+
+    return train_and_deploy_custom_model(**payload)
+
+
+@shared_task(name="viewer.tasks.evaluate_ml_drift_task")
+def evaluate_ml_drift_task(model_id: str = "yamnet_audio_onnx_int8", max_packets: int = 20):
+    """
+    Periodic MLOps drift monitoring task comparing recent RedVox catalog embeddings
+    against historical baseline embeddings via RBF-MMD & PSI.
+    """
+    import numpy as np
+    from .analytics import MLEmbeddingDriftMonitor
+    from .audio_engine import audio_catalog, load_normalized_samples
+    from .yamnet_classes import extract_yamnet_embeddings_and_spectrogram
+
+    items = audio_catalog.all_items()[: max(4, int(max_packets))]
+    if len(items) < 4:
+        return {"status": "insufficient_packets", "count": len(items)}
+
+    embs = []
+    for meta in items:
+        try:
+            s = load_normalized_samples(meta)
+            sr = float(meta.sample_rate_hz or 16000.0)
+            res = extract_yamnet_embeddings_and_spectrogram(s, sr)
+            embs.append(res["pooled_mean"])
+        except Exception:
+            continue
+    if len(embs) < 4:
+        return {"status": "insufficient_embeddings", "count": len(embs)}
+
+    mat = np.vstack(embs)
+    mid = mat.shape[0] // 2
+    mon = MLEmbeddingDriftMonitor()
+    return mon.evaluate_drift(model_id, mat[:mid], mat[mid:], window_label="celery_rolling")
+
+

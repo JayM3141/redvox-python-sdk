@@ -455,3 +455,195 @@ class SoundEventAnnotation(models.Model):
             "speaker": self.speaker,
             "metadata": self.metadata_json,
         }
+
+
+class VoiceProfile(models.Model):
+    """
+    Enrolled speaker profile storing multi-view voice biometrics:
+    192-d speaker embedding + non-accent anatomical/articulatory invariants
+    (glottal tonality, 3-12 kHz sibilance moments, F3-F5 vocal-tract geometry, VOT/nPVI).
+    """
+
+    profile_name = models.CharField(max_length=128, unique=True, db_index=True)
+    speaker_code = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    sample_count = models.PositiveIntegerField(default=1)
+    embedding_engine = models.CharField(max_length=64, default="ecapa_spectral_192")
+    embedding_json = models.JSONField(default=list)
+    forensic_profile_json = models.JSONField(default=dict)
+    accent_invariant_vector_json = models.JSONField(default=list)
+    source_files_json = models.JSONField(default=list)
+    notes = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["profile_name"]
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "profile_name": self.profile_name,
+            "speaker_code": self.speaker_code or f"VP-{self.id:03d}",
+            "sample_count": self.sample_count,
+            "embedding_engine": self.embedding_engine,
+            "embedding_dim": len(self.embedding_json or []),
+            "forensic_profile": self.forensic_profile_json,
+            "source_files": self.source_files_json,
+            "notes": self.notes,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class CorpusDocument(models.Model):
+    """
+    Ingested text corpus, domain glossary, field report, or reference script for
+    forced audio-text alignment, ASR hotword biasing, and hybrid semantic matching.
+    """
+
+    title = models.CharField(max_length=255, db_index=True)
+    domain = models.CharField(max_length=64, default="general", db_index=True)
+    content = models.TextField()
+    hotwords_json = models.JSONField(default=list)
+    metadata_json = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "title": self.title,
+            "domain": self.domain,
+            "content_preview": self.content[:280],
+            "char_count": len(self.content),
+            "word_count": len(self.content.split()),
+            "hotwords": self.hotwords_json,
+            "metadata": self.metadata_json,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class MLModelArtifact(models.Model):
+    """
+    Versioned registry of user-personalized fine-tuned & ONNX-quantized ML models
+    with full feature-recipe lineage, validation metrics, and calibration metadata.
+    """
+
+    model_id = models.CharField(max_length=128, unique=True, db_index=True)
+    display_name = models.CharField(max_length=255)
+    preset_template = models.CharField(max_length=64, default="custom", db_index=True)
+    model_family = models.CharField(max_length=64, default="yamnet_1024_probe")
+    framework = models.CharField(max_length=32, default="onnx")
+    quantization = models.CharField(max_length=32, default="int8_dynamic")
+    artifact_relpath = models.CharField(max_length=512, blank=True, default="")
+    model_size_mb = models.FloatField(default=0.0)
+    class_labels_json = models.JSONField(default=list)
+    feature_config_json = models.JSONField(default=dict)
+    training_config_json = models.JSONField(default=dict)
+    metrics_json = models.JSONField(default=dict)
+    is_active = models.BooleanField(default=True, db_index=True)
+    is_shadow = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "model_id": self.model_id,
+            "display_name": self.display_name,
+            "preset_template": self.preset_template,
+            "model_family": self.model_family,
+            "framework": self.framework,
+            "quantization": self.quantization,
+            "artifact_relpath": self.artifact_relpath,
+            "model_size_mb": round(self.model_size_mb, 4),
+            "class_labels": self.class_labels_json,
+            "feature_config": self.feature_config_json,
+            "training_config": self.training_config_json,
+            "metrics": self.metrics_json,
+            "is_active": self.is_active,
+            "is_shadow": self.is_shadow,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ActiveLearningTask(models.Model):
+    """
+    Human-in-the-loop Active Learning queue item surfaced automatically when the
+    Intelligent Model Router encounters ambiguous or high-entropy RedVox windows.
+    """
+
+    STATUS_PENDING = "pending"
+    STATUS_VERIFIED = "verified"
+    STATUS_DISMISSED = "dismissed"
+
+    file_id = models.CharField(max_length=255, blank=True, default="", db_index=True)
+    station_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    start_s = models.FloatField(default=0.0)
+    end_s = models.FloatField(default=0.0)
+    model_id = models.CharField(max_length=128, db_index=True)
+    predicted_label = models.CharField(max_length=128)
+    confidence = models.FloatField(default=0.0)
+    entropy = models.FloatField(default=0.0)
+    verified_label = models.CharField(max_length=128, blank=True, default="")
+    status = models.CharField(max_length=24, default=STATUS_PENDING, db_index=True)
+    features_json = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "file_id": self.file_id,
+            "station_id": self.station_id,
+            "start_s": self.start_s,
+            "end_s": self.end_s,
+            "model_id": self.model_id,
+            "predicted_label": self.predicted_label,
+            "confidence": round(self.confidence, 4),
+            "entropy": round(self.entropy, 4),
+            "verified_label": self.verified_label,
+            "status": self.status,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "verified_at": self.verified_at.isoformat() if self.verified_at else None,
+        }
+
+
+class MLDriftSnapshot(models.Model):
+    """MLOps embedding drift (MMD), feature distribution shift (PSI), and calibration (ECE) log."""
+
+    model_id = models.CharField(max_length=128, db_index=True)
+    window_label = models.CharField(max_length=128, default="rolling")
+    sample_count = models.PositiveIntegerField(default=0)
+    psi_score = models.FloatField(default=0.0)
+    mmd_score = models.FloatField(default=0.0)
+    ece_score = models.FloatField(default=0.0)
+    mean_confidence = models.FloatField(default=0.0)
+    alert_triggered = models.BooleanField(default=False, db_index=True)
+    details_json = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "model_id": self.model_id,
+            "window_label": self.window_label,
+            "sample_count": self.sample_count,
+            "psi_score": round(self.psi_score, 5),
+            "mmd_score": round(self.mmd_score, 5),
+            "ece_score": round(self.ece_score, 5),
+            "mean_confidence": round(self.mean_confidence, 4),
+            "alert_triggered": self.alert_triggered,
+            "details": self.details_json,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }

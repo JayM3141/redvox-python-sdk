@@ -431,3 +431,119 @@ class AdvancedAnalytics:
                 results['drift_analysis'][sensor_name] = drift_results
         
         return results
+
+
+class MLEmbeddingDriftMonitor:
+    """
+    Phase D MLOps Drift & Calibration Monitor:
+      - **PSI (Population Stability Index)** on scalar confidence / feature distributions
+      - **MMD (Maximum Mean Discrepancy, RBF kernel)** on 1024-d YAMNet or speaker embeddings
+      - Persists ``MLDriftSnapshot`` alerts when microphone degradation, weather regime shift,
+        or novel acoustic classes push drift above operational thresholds.
+    """
+
+    def __init__(self, psi_alert_threshold: float = 0.25, mmd_alert_threshold: float = 0.15):
+        self.psi_alert_threshold = float(psi_alert_threshold)
+        self.mmd_alert_threshold = float(mmd_alert_threshold)
+
+    @staticmethod
+    def compute_psi(reference: np.ndarray, current: np.ndarray, n_bins: int = 10) -> float:
+        ref = np.asarray(reference, dtype=np.float64).ravel()
+        cur = np.asarray(current, dtype=np.float64).ravel()
+        ref = ref[np.isfinite(ref)]
+        cur = cur[np.isfinite(cur)]
+        if ref.size < 2 or cur.size < 2:
+            return 0.0
+        # Enforce >=15 observations per quantile bin so finite-sample variance never creates false PSI alerts
+        eff_bins = max(3, min(int(n_bins), max(3, min(ref.size, cur.size) // 15)))
+        # Quantile bin edges anchored on reference distribution with Laplace smoothing
+        qs = np.linspace(0.0, 1.0, eff_bins + 1)
+        edges = np.quantile(ref, qs)
+        edges[0] = -np.inf
+        edges[-1] = np.inf
+        edges = np.unique(edges)
+        if edges.size < 3:
+            return 0.0
+        c_ref = np.histogram(ref, bins=edges)[0].astype(np.float64)
+        c_cur = np.histogram(cur, bins=edges)[0].astype(np.float64)
+        k = float(c_ref.size)
+        p_ref = (c_ref + 0.5) / (ref.size + 0.5 * k)
+        p_cur = (c_cur + 0.5) / (cur.size + 0.5 * k)
+        return round(float(np.sum((p_cur - p_ref) * np.log(p_cur / p_ref))), 5)
+
+    @staticmethod
+    def compute_rbf_mmd(ref_embeddings: np.ndarray, cur_embeddings: np.ndarray) -> float:
+        """Unbiased Gretton et al. Gaussian RBF-kernel MMD estimator (zero-diagonal U-statistic)."""
+        X = np.atleast_2d(np.asarray(ref_embeddings, dtype=np.float64))
+        Y = np.atleast_2d(np.asarray(cur_embeddings, dtype=np.float64))
+        nx, ny = X.shape[0], Y.shape[0]
+        if nx < 2 or ny < 2 or X.shape[1] != Y.shape[1]:
+            return 0.0
+        Z = np.vstack([X[:64], Y[:64]])
+        sq_dists = np.sum((Z[:, None, :] - Z[None, :, :]) ** 2, axis=-1)
+        med = float(np.median(sq_dists[sq_dists > 0])) if np.any(sq_dists > 0) else 1.0
+        gamma = 1.0 / max(2.0 * med, 1e-6)
+        K_xx = np.exp(-gamma * np.sum((X[:, None, :] - X[None, :, :]) ** 2, axis=-1))
+        K_yy = np.exp(-gamma * np.sum((Y[:, None, :] - Y[None, :, :]) ** 2, axis=-1))
+        K_xy = np.exp(-gamma * np.sum((X[:, None, :] - Y[None, :, :]) ** 2, axis=-1))
+        # Exclude self-similar diagonals (K_ii == 1.0) so identical distributions have E[MMD^2] == 0!
+        term_x = (float(np.sum(K_xx)) - float(np.trace(K_xx))) / (nx * (nx - 1))
+        term_y = (float(np.sum(K_yy)) - float(np.trace(K_yy))) / (ny * (ny - 1))
+        term_xy = float(np.mean(K_xy))
+        mmd2 = max(0.0, term_x + term_y - 2.0 * term_xy)
+        return round(float(np.sqrt(mmd2)), 5)
+
+    def evaluate_drift(
+        self,
+        model_id: str,
+        ref_embeddings: np.ndarray,
+        cur_embeddings: np.ndarray,
+        ref_confidences: Optional[np.ndarray] = None,
+        cur_confidences: Optional[np.ndarray] = None,
+        window_label: str = "rolling",
+        persist: bool = True,
+    ) -> Dict:
+        mmd = self.compute_rbf_mmd(ref_embeddings, cur_embeddings)
+        if ref_confidences is not None and cur_confidences is not None:
+            psi = self.compute_psi(ref_confidences, cur_confidences)
+            mean_conf = round(float(np.mean(cur_confidences)) if len(cur_confidences) else 0.0, 4)
+        else:
+            psi = self.compute_psi(np.linalg.norm(ref_embeddings, axis=-1), np.linalg.norm(cur_embeddings, axis=-1))
+            mean_conf = 0.0
+
+        alert = bool(psi >= self.psi_alert_threshold or mmd >= self.mmd_alert_threshold)
+        details = {
+            "psi_threshold": self.psi_alert_threshold,
+            "mmd_threshold": self.mmd_alert_threshold,
+            "ref_count": int(np.atleast_2d(ref_embeddings).shape[0]),
+            "cur_count": int(np.atleast_2d(cur_embeddings).shape[0]),
+            "status": "DRIFT_ALERT" if alert else "STABLE",
+        }
+        snap_id = None
+        if persist:
+            try:
+                from .models import MLDriftSnapshot
+                snap = MLDriftSnapshot.objects.create(
+                    model_id=model_id,
+                    window_label=window_label,
+                    sample_count=details["cur_count"],
+                    psi_score=psi,
+                    mmd_score=mmd,
+                    ece_score=0.0,
+                    mean_confidence=mean_conf,
+                    alert_triggered=alert,
+                    details_json=details,
+                )
+                snap_id = snap.id
+            except Exception:
+                pass
+        return {
+            "snapshot_id": snap_id,
+            "model_id": model_id,
+            "window_label": window_label,
+            "psi_score": psi,
+            "mmd_score": mmd,
+            "mean_confidence": mean_conf,
+            "alert_triggered": alert,
+            "details": details,
+        }

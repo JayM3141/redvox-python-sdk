@@ -520,3 +520,224 @@ def classify_waveform_yamnet(
         "top_classes": top_classes[:15],
         "category_colors": CATEGORY_COLORS,
     }
+
+
+def _resample_poly_16k(samples: np.ndarray, sample_rate_hz: float) -> np.ndarray:
+    """High-quality anti-aliased polyphase resampling to 16,000 Hz (avoids FFT ringing)."""
+    from fractions import Fraction
+    from scipy import signal as sp_sig
+
+    a32 = np.nan_to_num(np.asarray(samples, dtype=np.float32), copy=False)
+    if a32.size <= 1 or sample_rate_hz <= 0 or abs(sample_rate_hz - 16000.0) <= 1.0:
+        return a32
+    frac = Fraction(16000, max(1, int(round(sample_rate_hz)))).limit_denominator(512)
+    try:
+        out = sp_sig.resample_poly(a32, frac.numerator, frac.denominator).astype(np.float32)
+    except Exception:  # noqa: BLE001
+        n_16k = max(1, int(round(a32.size * 16000.0 / sample_rate_hz)))
+        out = sp_sig.resample(a32, n_16k).astype(np.float32)
+    return np.nan_to_num(out, copy=False)
+
+
+def compute_yamnet_log_mel_spectrogram(
+    samples_16k: np.ndarray,
+    sample_rate_hz: float = 16000.0,
+    n_mels: int = 64,
+    win_ms: float = 25.0,
+    hop_ms: float = 10.0,
+    fmin: float = 125.0,
+    fmax: float = 7500.0,
+) -> np.ndarray:
+    """
+    Compute YAMNet-compatible stabilized log-mel spectrogram of shape ``(T_frames, 64)``.
+    Matches Google YAMNet's exact front-end (25 ms Hann window, 10 ms hop, 64 mel bands
+    spanning 125–7500 Hz, log(mel + 0.001)).
+    """
+    x = np.nan_to_num(np.asarray(samples_16k, dtype=np.float32), copy=False)
+    if x.size == 0 or sample_rate_hz <= 0:
+        return np.zeros((1, n_mels), dtype=np.float32)
+
+    sr = float(sample_rate_hz)
+    win_len = max(32, int(round(sr * win_ms / 1000.0)))
+    hop_len = max(16, int(round(sr * hop_ms / 1000.0)))
+    n_fft = 1 << int(np.ceil(np.log2(max(512, win_len))))
+
+    if x.size < win_len:
+        x = np.pad(x, (0, win_len - x.size))
+
+    n_frames = 1 + max(0, (x.size - win_len) // hop_len)
+    # Vectorized strided framing
+    strides = (x.strides[0] * hop_len, x.strides[0])
+    frames = np.lib.stride_tricks.as_strided(x, shape=(n_frames, win_len), strides=strides)
+    win = np.hanning(win_len).astype(np.float32)
+    mag = np.abs(np.fft.rfft(frames * win, n=n_fft, axis=1)).astype(np.float32)
+
+    freqs = np.fft.rfftfreq(n_fft, d=1.0 / sr).astype(np.float32)
+    eff_fmax = min(fmax, sr * 0.495)
+    eff_fmin = min(fmin, eff_fmax * 0.5)
+
+    def _hz_to_mel(f):
+        return 1127.0 * np.log(1.0 + f / 700.0)
+
+    def _mel_to_hz(m):
+        return 700.0 * (np.exp(m / 1127.0) - 1.0)
+
+    mel_pts = np.linspace(_hz_to_mel(eff_fmin), _hz_to_mel(eff_fmax), n_mels + 2)
+    hz_pts = _mel_to_hz(mel_pts)
+    fb = np.zeros((freqs.size, n_mels), dtype=np.float32)
+    for m in range(n_mels):
+        fl, fc, fr = hz_pts[m], hz_pts[m + 1], hz_pts[m + 2]
+        if fc > fl:
+            up = (freqs >= fl) & (freqs <= fc)
+            fb[up, m] = (freqs[up] - fl) / (fc - fl)
+        if fr > fc:
+            dn = (freqs > fc) & (freqs <= fr)
+            fb[dn, m] = (fr - freqs[dn]) / (fr - fc)
+
+    mel_spec = mag @ fb
+    return np.log(mel_spec + 1e-3).astype(np.float32)
+
+
+def _deterministic_1024_embedding_from_mel(log_mel: np.ndarray, patch_frames: int = 96, hop_frames: int = 48) -> np.ndarray:
+    """
+    Deterministic, zero-dependency 1024-d acoustic frame embedding derived from 64-bin log-mel
+    patches (matching YAMNet's exact ``(T, 1024)`` shape and 0.96s / 0.48s timing).
+    Combines patch mean, std, q25, q75, temporal delta mean/std, delta-delta mean, spectral
+    gradient mean/std, and deterministic orthogonal DCT/Hadamard projection to 1024 dims so
+    transfer probes, vector search, clustering, and drift monitors operate identically offline.
+    """
+    from scipy.fftpack import dct
+
+    n_f, n_m = log_mel.shape
+    if n_f == 0:
+        return np.zeros((1, 1024), dtype=np.float32)
+    if n_f < patch_frames:
+        pad = np.repeat(log_mel[-1:], patch_frames - n_f, axis=0)
+        log_mel = np.vstack([log_mel, pad])
+        n_f = log_mel.shape[0]
+
+    starts = list(range(0, max(1, n_f - patch_frames + 1), hop_frames))
+    out = np.zeros((len(starts), 1024), dtype=np.float32)
+    for idx, s0 in enumerate(starts):
+        patch = log_mel[s0 : s0 + patch_frames]  # (96, 64)
+        p_mean = np.mean(patch, axis=0)                          # 64
+        p_std = np.std(patch, axis=0)                            # 64
+        p_max = np.max(patch, axis=0)                            # 64
+        p_min = np.min(patch, axis=0)                            # 64
+        p_q25 = np.percentile(patch, 25, axis=0)                 # 64
+        p_q75 = np.percentile(patch, 75, axis=0)                 # 64
+        d1 = np.diff(patch, axis=0)
+        d1_mean = np.mean(d1, axis=0)                            # 64
+        d1_std = np.std(d1, axis=0)                              # 64
+        d2 = np.diff(d1, axis=0) if d1.shape[0] > 1 else d1
+        d2_std = np.std(d2, axis=0)                              # 64
+        # Sub-patch temporal quartiles (4 x 64 = 256)
+        q_chunks = np.array_split(patch, 4, axis=0)
+        q_means = np.concatenate([np.mean(c, axis=0) for c in q_chunks])  # 256
+        # Cepstral summary across time (3 x 64 = 192)
+        ceps = dct(patch, type=2, axis=1, norm="ortho")
+        c_mean = np.mean(ceps, axis=0)                           # 64
+        c_std = np.std(ceps, axis=0)                             # 64
+        c_max = np.max(np.abs(ceps), axis=0)                     # 64
+        vec = np.concatenate([
+            p_mean, p_std, p_max, p_min, p_q25, p_q75,
+            d1_mean, d1_std, d2_std,
+            q_means,
+            c_mean, c_std, c_max,
+        ]).astype(np.float32)  # 16 * 64 = 1024 exact!
+        norm = float(np.linalg.norm(vec))
+        out[idx] = vec / norm if norm > 1e-8 else vec
+    return out
+
+
+def extract_yamnet_embeddings_and_spectrogram(
+    audio_samples: np.ndarray,
+    sample_rate_hz: float,
+    prefer_onnx: bool = True,
+) -> Dict[str, Any]:
+    """
+    Extract and retain YAMNet's full outputs that legacy pipelines previously discarded:
+      - ``embeddings``: ``(T, 1024)`` float32 frame embeddings
+      - ``pooled_mean`` / ``pooled_std`` / ``pooled_max``: ``(1024,)`` clip representations
+      - ``log_mel_spectrogram``: ``(F, 64)`` float32 64-bin log-mel spectrogram
+      - ``scores``: ``(T, 521)`` float32 probabilities (when live ONNX or TF-Hub YAMNet runs)
+      - ``fp16_embedding_bytes``: compact 2,048-byte FP16 mean embedding ready for
+        ``RedvoxPacketM.EventStream.Event.byte_payload`` or vector storage.
+    """
+    a16 = _resample_poly_16k(audio_samples, sample_rate_hz)
+    pk = float(np.max(np.abs(a16))) if a16.size > 0 else 0.0
+    if pk > 0:
+        a16 = (a16 / pk).astype(np.float32)
+
+    # 1. Try local quantized/FP32 ONNX YAMNet first when present (~65 MB CPU serving path)
+    if prefer_onnx and a16.size > 0:
+        try:
+            from .ml_framework import get_ml_framework
+            fw = get_ml_framework()
+            onnx_res = fw.run_onnx_yamnet_embeddings(a16)
+            if onnx_res is not None:
+                emb = np.asarray(onnx_res["embeddings"], dtype=np.float32)
+                spec = np.asarray(onnx_res["spectrogram"], dtype=np.float32)
+                scores = np.asarray(onnx_res["scores"], dtype=np.float32)
+                mean_e = np.mean(emb, axis=0).astype(np.float32)
+                return {
+                    "embedding_source": onnx_res.get("engine", "yamnet_onnx_int8"),
+                    "sample_rate_hz": 16000.0,
+                    "num_frames": int(emb.shape[0]),
+                    "embedding_dim": int(emb.shape[1]),
+                    "embeddings": emb,
+                    "pooled_mean": mean_e,
+                    "pooled_std": np.std(emb, axis=0).astype(np.float32),
+                    "pooled_max": np.max(emb, axis=0).astype(np.float32),
+                    "log_mel_spectrogram": spec,
+                    "scores": scores,
+                    "fp16_embedding_bytes": mean_e.astype(np.float16).tobytes(),
+                }
+        except Exception as e:  # noqa: BLE001
+            logger.debug("ONNX YAMNet embedding path unavailable: %s", e)
+
+    # 2. Try live TF-Hub YAMNet if enabled & loaded
+    if a16.size > 0:
+        try:
+            from .holistic_processor import _get_yamnet_classifier
+            ym = _get_yamnet_classifier()
+            if ym is not None and ym.model is not None:
+                import tensorflow as tf
+                scores_tf, emb_tf, spec_tf = ym.model(tf.constant(a16, dtype=tf.float32))
+                emb = emb_tf.numpy().astype(np.float32)
+                spec = spec_tf.numpy().astype(np.float32)
+                scores = scores_tf.numpy().astype(np.float32)
+                mean_e = np.mean(emb, axis=0).astype(np.float32)
+                return {
+                    "embedding_source": "yamnet_tfhub_1024",
+                    "sample_rate_hz": 16000.0,
+                    "num_frames": int(emb.shape[0]),
+                    "embedding_dim": int(emb.shape[1]),
+                    "embeddings": emb,
+                    "pooled_mean": mean_e,
+                    "pooled_std": np.std(emb, axis=0).astype(np.float32),
+                    "pooled_max": np.max(emb, axis=0).astype(np.float32),
+                    "log_mel_spectrogram": spec,
+                    "scores": scores,
+                    "fp16_embedding_bytes": mean_e.astype(np.float16).tobytes(),
+                }
+        except Exception as e:  # noqa: BLE001
+            logger.debug("TF-Hub YAMNet embedding path skipped: %s", e)
+
+    # 3. Deterministic 64-bin log-mel + 1024-d acoustic patch embedding (offline/CPU guaranteed)
+    log_mel = compute_yamnet_log_mel_spectrogram(a16, sample_rate_hz=16000.0)
+    emb = _deterministic_1024_embedding_from_mel(log_mel)
+    mean_e = np.mean(emb, axis=0).astype(np.float32)
+    return {
+        "embedding_source": "logmel_patch_1024_cpu",
+        "sample_rate_hz": 16000.0,
+        "num_frames": int(emb.shape[0]),
+        "embedding_dim": int(emb.shape[1]),
+        "embeddings": emb,
+        "pooled_mean": mean_e,
+        "pooled_std": np.std(emb, axis=0).astype(np.float32),
+        "pooled_max": np.max(emb, axis=0).astype(np.float32),
+        "log_mel_spectrogram": log_mel,
+        "scores": None,
+        "fp16_embedding_bytes": mean_e.astype(np.float16).tobytes(),
+    }
