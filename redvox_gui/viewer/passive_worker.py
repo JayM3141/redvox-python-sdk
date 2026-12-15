@@ -78,6 +78,7 @@ class PassiveIngestDaemon:
     def _run_loop(self) -> None:
         from django.db import close_old_connections
         from .passive_ingest import poll_all_active_stations
+        from .telemetry import start_span
 
         # Brief initial delay so Django startup & migrations finish cleanly
         if self._stop_event.wait(timeout=3.0):
@@ -86,7 +87,16 @@ class PassiveIngestDaemon:
         while not self._stop_event.is_set():
             try:
                 close_old_connections()
-                run = poll_all_active_stations(trigger="passive_daemon", force=False)
+                with start_span(
+                    "passive_ingest.poll_cycle",
+                    kind="consumer",
+                    attributes={"passive.trigger": "passive_daemon"},
+                ) as span:
+                    run = poll_all_active_stations(trigger="passive_daemon", force=False)
+                    span.set_attribute("passive.run_id", int(run.id))
+                    span.set_attribute("passive.stations_checked", int(run.stations_checked))
+                    span.set_attribute("passive.packets_processed", int(run.packets_processed))
+                    span.set_attribute("passive.status", str(run.status))
                 self._last_run_id = run.id
                 self._last_cycle_utc = datetime.now(timezone.utc).isoformat()
                 self._cycles_completed += 1

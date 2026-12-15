@@ -810,57 +810,75 @@ def poll_all_active_stations(
     Execute one full passive backend ingestion cycle across all active monitored RedVox
     stations (plus optional local inbox watch folder) and record an ``IngestRun`` audit row.
     """
-    bootstrap_env_stations()
+    from .telemetry import start_span
 
-    run = IngestRun.objects.create(trigger=trigger, status="running")
-    qs = MonitoredStation.objects.filter(is_active=True)
-    if station_ids:
-        qs = qs.filter(station_id__in=[str(s).strip() for s in station_ids])
-    stations = list(qs)
+    with start_span(
+        "passive_ingest.poll_all_active_stations",
+        kind="internal",
+        attributes={"passive.trigger": trigger, "passive.force": bool(force)},
+    ) as cycle_span:
+        bootstrap_env_stations()
 
-    per_station_results: List[Dict[str, Any]] = []
-    online_count = 0
-    total_disc = total_proc = total_skip = total_fail = 0
-    errors: List[str] = []
+        run = IngestRun.objects.create(trigger=trigger, status="running")
+        qs = MonitoredStation.objects.filter(is_active=True)
+        if station_ids:
+            qs = qs.filter(station_id__in=[str(s).strip() for s in station_ids])
+        stations = list(qs)
 
-    for st in stations:
-        res = poll_station(st, ingest_run=run, force=force, session_creds=session_creds)
-        per_station_results.append(res)
-        if res["online"]:
-            online_count += 1
-        total_disc += res["discovered"]
-        total_proc += res["processed"]
-        total_skip += res["skipped"]
-        total_fail += res["failed"]
-        if res.get("error"):
-            errors.append(f"{st.station_id}: {res['error']}")
+        per_station_results: List[Dict[str, Any]] = []
+        online_count = 0
+        total_disc = total_proc = total_skip = total_fail = 0
+        errors: List[str] = []
 
-    inbox_stats = {"discovered": 0, "processed": 0, "skipped": 0, "failed": 0}
-    if watch_local_inbox:
-        inbox_stats = poll_local_inbox(ingest_run=run)
-        total_disc += inbox_stats["discovered"]
-        total_proc += inbox_stats["processed"]
-        total_skip += inbox_stats["skipped"]
-        total_fail += inbox_stats["failed"]
+        for st in stations:
+            with start_span(
+                "passive_ingest.poll_station",
+                kind="internal",
+                attributes={"redvox.station_id": str(st.station_id), "passive.force": bool(force)},
+            ) as st_span:
+                res = poll_station(st, ingest_run=run, force=force, session_creds=session_creds)
+                st_span.set_attribute("redvox.online", bool(res.get("online", False)))
+                st_span.set_attribute("redvox.discovered_count", int(res.get("discovered", 0)))
+                st_span.set_attribute("redvox.processed_count", int(res.get("processed", 0)))
+            per_station_results.append(res)
+            if res["online"]:
+                online_count += 1
+            total_disc += res["discovered"]
+            total_proc += res["processed"]
+            total_skip += res["skipped"]
+            total_fail += res["failed"]
+            if res.get("error"):
+                errors.append(f"{st.station_id}: {res['error']}")
 
-    if total_proc > 0:
-        try:
-            audio_catalog.scan_catalog(force=True)
-        except Exception:  # noqa: BLE001
-            pass
+        inbox_stats = {"discovered": 0, "processed": 0, "skipped": 0, "failed": 0}
+        if watch_local_inbox:
+            inbox_stats = poll_local_inbox(ingest_run=run)
+            total_disc += inbox_stats["discovered"]
+            total_proc += inbox_stats["processed"]
+            total_skip += inbox_stats["skipped"]
+            total_fail += inbox_stats["failed"]
 
-    run.stations_checked = len(stations)
-    run.stations_online = online_count
-    run.packets_discovered = total_disc
-    run.packets_processed = total_proc
-    run.packets_skipped_duplicate = total_skip
-    run.packets_failed = total_fail
-    run.details = {"stations": per_station_results, "inbox": inbox_stats}
-    run.error_message = "; ".join(errors)
-    run.status = "completed_with_errors" if (errors or total_fail > 0) else "completed"
-    run.completed_at = dj_tz.now()
-    run.save()
-    return run
+        if total_proc > 0:
+            try:
+                audio_catalog.scan_catalog(force=True)
+            except Exception:  # noqa: BLE001
+                pass
+
+        run.stations_checked = len(stations)
+        run.stations_online = online_count
+        run.packets_discovered = total_disc
+        run.packets_processed = total_proc
+        run.packets_skipped_duplicate = total_skip
+        run.packets_failed = total_fail
+        run.details = {"stations": per_station_results, "inbox": inbox_stats}
+        run.error_message = "; ".join(errors)
+        run.status = "completed_with_errors" if (errors or total_fail > 0) else "completed"
+        run.completed_at = dj_tz.now()
+        run.save()
+        cycle_span.set_attribute("passive.stations_checked", len(stations))
+        cycle_span.set_attribute("passive.packets_processed", total_proc)
+        cycle_span.set_attribute("passive.status", run.status)
+        return run
 
 
 # ---------------------------------------------------------------------------------------------

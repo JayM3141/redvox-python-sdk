@@ -61,11 +61,30 @@ if [ "${SKIP_COLLECTSTATIC:-0}" != "1" ]; then
 fi
 
 # Default "web" command binds to dynamic $PORT for standalone Docker & PaaS platforms
+export DJANGO_SETTINGS_MODULE="${DJANGO_SETTINGS_MODULE:-redvox_gui.settings}"
 if [ "$1" = "web" ] || [ -z "$1" ]; then
     APP_PORT="${PORT:-8000}"
     WORKERS="${GUNICORN_WORKERS:-1}"
     THREADS="${GUNICORN_THREADS:-6}"
     TIMEOUT="${GUNICORN_TIMEOUT:-180}"
+    # Avoid localhost:4318 export errors when running locally without an OTLP collector.
+    # On Railway, OTEL_EXPORTER_OTLP_ENDPOINT/PROTOCOL/HEADERS/SERVICE_NAME/SERVICE_VERSION
+    # are injected automatically and read untouched by the OpenTelemetry SDK.
+    if [ -z "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ] && [ -z "${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}" ] && [ -z "${OTEL_TRACES_EXPORTER:-}" ]; then
+        export OTEL_TRACES_EXPORTER="none"
+        export OTEL_METRICS_EXPORTER="${OTEL_METRICS_EXPORTER:-none}"
+        export OTEL_LOGS_EXPORTER="${OTEL_LOGS_EXPORTER:-none}"
+    fi
+    if command -v opentelemetry-instrument >/dev/null 2>&1; then
+        echo "=== Starting OpenTelemetry-Instrumented Gunicorn on 0.0.0.0:${APP_PORT} (workers=${WORKERS}, threads=${THREADS}) ==="
+        exec opentelemetry-instrument \
+            gunicorn \
+            --bind "0.0.0.0:${APP_PORT}" \
+            --workers "${WORKERS}" \
+            --threads "${THREADS}" \
+            --timeout "${TIMEOUT}" \
+            redvox_gui.wsgi:application
+    fi
     echo "=== Starting Gunicorn on 0.0.0.0:${APP_PORT} (workers=${WORKERS}, threads=${THREADS}) ==="
     exec gunicorn \
         --bind "0.0.0.0:${APP_PORT}" \

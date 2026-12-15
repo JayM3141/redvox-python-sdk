@@ -517,6 +517,15 @@ class RedVoxAudioCatalog:
 
     def scan_catalog(self, force: bool = False) -> Dict[str, Any]:
         """Scans all search directories (using the persistent index) and returns the summary."""
+        from .telemetry import start_span
+
+        with start_span("audio_catalog.scan", kind="internal", attributes={"audio.force_scan": bool(force)}) as span:
+            summary = self._scan_catalog_impl(force=force)
+            span.set_attribute("audio.item_count", int(summary.get("total_files", 0)))
+            return summary
+
+    def _scan_catalog_impl(self, force: bool = False) -> Dict[str, Any]:
+        """Internal catalog scanner executed inside the telemetry span."""
         with self._lock:
             now = time.time()
             root_key = str(media_root())

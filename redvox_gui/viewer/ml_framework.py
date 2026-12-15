@@ -961,6 +961,35 @@ class ModelRouter:
         enable_escalation: bool = True,
     ) -> Dict[str, Any]:
         """Route request through LRU pool with confidence-gated cascade and optional shadow A/B."""
+        from .telemetry import start_span
+
+        with start_span(
+            "ml.route_request",
+            kind="internal",
+            attributes={"ml.task_type": str(task_type), "ml.requested_model_id": str(model_id or "auto")},
+        ) as span:
+            res = self._route_request_impl(
+                task_type,
+                input_data,
+                model_id=model_id,
+                enable_escalation=enable_escalation,
+            )
+            if isinstance(res, dict):
+                if res.get("model_id"):
+                    span.set_attribute("ml.model_id", str(res["model_id"]))
+                if res.get("runtime"):
+                    span.set_attribute("ml.runtime", str(res["runtime"]))
+                span.set_attribute("ml.escalated", bool(res.get("escalated", False)))
+            return res
+
+    def _route_request_impl(
+        self,
+        task_type: str,
+        input_data: Dict[str, Any],
+        model_id: Optional[str] = None,
+        enable_escalation: bool = True,
+    ) -> Dict[str, Any]:
+        """Internal router implementation executed inside the telemetry span."""
         if model_id:
             candidates = [model_id]
         else:
