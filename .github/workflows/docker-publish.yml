@@ -101,9 +101,10 @@ jobs:
           done
 
           # Verify Swagger OpenAPI 3.0.3 spec contains live operations (never "No operations defined in spec!") and no Basic Auth gate
-          curl -fsS --max-time 30 http://127.0.0.1:8000/swagger.json | grep -q '"/api/analysis/interactive/"'
-          curl -fsS --max-time 30 http://127.0.0.1:8000/swagger.json | grep -q '"/api/settings/2fa/"'
-          ! curl -fsS --max-time 30 http://127.0.0.1:8000/swagger.json | grep -q '"type": "basic"'
+          curl -fsS --max-time 30 http://127.0.0.1:8000/swagger.json -o /tmp/ci_swagger.json
+          grep -q '"/api/analysis/interactive/"' /tmp/ci_swagger.json
+          grep -q '"/api/settings/2fa/"' /tmp/ci_swagger.json
+          ! grep -q '"type": "basic"' /tmp/ci_swagger.json
 
           # Verify embedded Passive Ingest Daemon is actively running inside the standalone container
           curl -fsS --max-time 30 http://127.0.0.1:8000/api/passive/status/ | grep -q '"running": true'
