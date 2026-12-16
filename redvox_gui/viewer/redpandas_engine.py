@@ -67,6 +67,13 @@ NUMERIC_SENSOR_COLUMNS: Tuple[str, ...] = (
     "altitude_m",
     "ambient_temp_c",
     "rel_humidity_pct",
+    "roll_deg",
+    "pitch_deg",
+    "yaw_deg",
+    "tilt_deg",
+    "enf_hz",
+    "enf_dev_mhz",
+    "enf_snr_db",
 )
 
 
@@ -326,6 +333,33 @@ def _extract_packet_sensor_timeseries(
         except Exception as e:  # noqa: BLE001
             logger.debug("Time-series extraction fallback note for %s: %s", file_path.name, e)
 
+    # Interpolate inferred 3D Device Orientation (Roll/Pitch/Yaw/Tilt) & ENF fluctuations onto the uniform sensor grid
+    rel_centers = centers - start_s
+    ori = extracted.get("device_orientation") or {}
+    if ori.get("available") and ori.get("t"):
+        t_o = np.asarray(ori["t"], dtype=np.float64)
+        for col_k, src_k in (
+            ("roll_deg", "roll_deg"),
+            ("pitch_deg", "pitch_deg"),
+            ("yaw_deg", "yaw_deg"),
+            ("tilt_deg", "tilt_deg"),
+        ):
+            vals_o = np.asarray(ori.get(src_k) or [], dtype=np.float64)
+            if vals_o.size == t_o.size and t_o.size >= 1:
+                cols[col_k] = np.round(np.interp(rel_centers, t_o, vals_o), 2)
+
+    enf = extracted.get("enf") or {}
+    if enf.get("available") and enf.get("t"):
+        t_e = np.asarray(enf["t"], dtype=np.float64)
+        for col_k, src_k, nd in (
+            ("enf_hz", "enf_hz", 5),
+            ("enf_dev_mhz", "deviation_mhz", 2),
+            ("enf_snr_db", "snr_db", 2),
+        ):
+            vals_e = np.asarray(enf.get(src_k) or [], dtype=np.float64)
+            if vals_e.size == t_e.size and t_e.size >= 1:
+                cols[col_k] = np.round(np.interp(rel_centers, t_e, vals_e), nd)
+
     return pd.DataFrame(cols)
 
 
@@ -435,6 +469,9 @@ def build_redpandas_master_and_merged_sensors(
                 if float(sc) >= 0.35:
                     sensor_events_flat.append(f"{stype}:{ev_lbl}({sc:.2f})")
 
+        ori_sum = (ext.get("device_orientation") or {}).get("summary") or {}
+        enf_sum = (ext.get("enf") or {}).get("summary") or {}
+
         master_rows.append({
             "file_id": meta.file_id,
             "canonical_stem": ext["canonical_stem"],
@@ -456,6 +493,21 @@ def build_redpandas_master_and_merged_sensors(
             "audio_rms_db": ext["audio_metrics"]["rms_db"],
             "audio_peak": ext["audio_metrics"]["peak"],
             "dominant_freq_hz": ext["audio_metrics"]["dominant_freq_hz"],
+            "enf_nominal_hz": enf_sum.get("nominal_hz"),
+            "enf_detected": bool(enf_sum.get("detected", False)),
+            "enf_mean_hz": enf_sum.get("mean_hz"),
+            "enf_std_mhz": enf_sum.get("std_mhz"),
+            "enf_snr_db": enf_sum.get("mean_snr_db"),
+            "enf_discontinuities": int(enf_sum.get("discontinuity_count") or 0),
+            "enf_quality": enf_sum.get("quality_grade", "Unavailable"),
+            "device_placement": ori_sum.get("dominant_placement", "Unavailable"),
+            "motion_state": ori_sum.get("motion_state", "Unknown"),
+            "roll_deg_mean": ori_sum.get("roll_deg_mean"),
+            "pitch_deg_mean": ori_sum.get("pitch_deg_mean"),
+            "yaw_deg_mean": ori_sum.get("yaw_deg_mean"),
+            "tilt_deg_mean": ori_sum.get("tilt_deg_mean"),
+            "compass_heading": ori_sum.get("compass_heading", "N/A"),
+            "handling_events": int(ori_sum.get("handling_event_count") or 0),
             "yamnet_top_class": ym_top_label,
             "yamnet_top_index": ym_top_idx,
             "yamnet_top_score": ym_top_score,
@@ -496,6 +548,8 @@ def build_redpandas_master_and_merged_sensors(
             "hardware_metadata": ext["hardware_metadata"],
             "sensors": ext["sensor_records"],
             "sensor_events": ext["sensor_events"],
+            "device_orientation_summary": ori_sum,
+            "enf_summary": enf_sum,
         })
 
         if idx < max_timeseries_files:

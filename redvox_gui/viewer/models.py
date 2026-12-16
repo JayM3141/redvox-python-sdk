@@ -647,3 +647,121 @@ class MLDriftSnapshot(models.Model):
             "details": self.details_json,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
+
+
+# ---------------------------------------------------------------------------------------------
+# Unified Persistent User Profile, Multi-Station Settings & Custom Report Metadata
+# ---------------------------------------------------------------------------------------------
+
+
+class UserAppProfile(models.Model):
+    """
+    Persistent application & RedVox Cloud profile retained across sessions/logins so users
+    never need to re-enter credentials, multiple Station IDs, preferred timestamp formats,
+    chart workspace layouts, or custom report metadata fields.
+    """
+
+    profile_key = models.CharField(max_length=64, unique=True, default="default", db_index=True)
+
+    # Persistent unified RedVox Cloud authentication
+    cloud_username = models.CharField(max_length=255, blank=True, default="")
+    cloud_password_stored = models.TextField(blank=True, default="")
+    cloud_auth_token = models.TextField(blank=True, default="")
+    cloud_host = models.CharField(max_length=255, default="redvox.io")
+    cloud_port = models.PositiveIntegerField(default=8080)
+    cloud_protocol = models.CharField(max_length=16, default="https")
+    is_connected = models.BooleanField(default=False, db_index=True)
+
+    # Multi-device RedVox Station IDs & optional location/corner labels
+    station_ids_json = models.JSONField(default=list)
+    station_labels_json = models.JSONField(default=dict)
+
+    # Dynamically discovered years & remote session summaries from the user's account/stations
+    discovered_years_json = models.JSONField(default=list)
+    discovered_sessions_json = models.JSONField(default=list)
+
+    # User-customizable date/time format (e.g. DD-MM-YYYY-HHmmss)
+    date_format = models.CharField(max_length=64, default="DD-MM-YYYY-HHmmss")
+
+    # Persistent Signal Analysis chart preferences (colorscale, layout, order, hidden, sync)
+    chart_preferences_json = models.JSONField(default=dict)
+
+    # Persistent custom report & collage text/metadata fields (analyst, project, site, notes, extra)
+    custom_report_fields_json = models.JSONField(default=dict)
+
+    # Automatic startup & cross-session transcription of station data
+    auto_transcribe_on_startup = models.BooleanField(default=True)
+    last_cloud_sync_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["profile_key"]
+
+    def __str__(self) -> str:
+        return f"UserAppProfile({self.profile_key}, user={self.cloud_username or 'guest'})"
+
+
+class EnhancedAudioTranscript(models.Model):
+    """
+    Isolated transcription & export log for manually enhanced audio produced by the
+    Standalone Audio Plugin Control Panel. Kept strictly separate from the master
+    single-source-of-truth ``AudioTranscript`` / ``ProcessedPacket`` table so the same
+    raw RedVox recordings are never duplicated in the master transcription log.
+    """
+
+    transcript_uid = models.CharField(max_length=64, unique=True, db_index=True)
+    source_filenames_json = models.JSONField(default=list)
+    station_ids_json = models.JSONField(default=list)
+    is_merged = models.BooleanField(default=False, db_index=True)
+
+    # Enhancement plugin chain provenance
+    plugins_applied_json = models.JSONField(default=list)
+    provenance_sha256 = models.CharField(max_length=64, blank=True, default="", db_index=True)
+
+    # Generated enhanced artifacts (relative to MEDIA_ROOT)
+    enhanced_wav_relpath = models.CharField(max_length=512, blank=True, default="")
+    transcript_txt_relpath = models.CharField(max_length=512, blank=True, default="")
+
+    duration_s = models.FloatField(default=0.0)
+    sample_rate_hz = models.FloatField(default=0.0)
+    engine = models.CharField(max_length=64, blank=True, default="")
+    diarization_engine = models.CharField(max_length=64, blank=True, default="")
+    full_text = models.TextField(blank=True, default="")
+    word_count = models.PositiveIntegerField(default=0)
+    speaker_count = models.PositiveIntegerField(default=0)
+    speakers_json = models.JSONField(default=list)
+    segments_json = models.JSONField(default=list)
+    sound_labels_json = models.JSONField(default=list)
+    metrics_json = models.JSONField(default=dict)
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "transcript_uid": self.transcript_uid,
+            "source_filenames": self.source_filenames_json,
+            "station_ids": self.station_ids_json,
+            "is_merged": self.is_merged,
+            "plugins_applied": self.plugins_applied_json,
+            "provenance_sha256": self.provenance_sha256,
+            "enhanced_wav_url": f"/media/{self.enhanced_wav_relpath}" if self.enhanced_wav_relpath else "",
+            "transcript_txt_url": f"/media/{self.transcript_txt_relpath}" if self.transcript_txt_relpath else "",
+            "duration_s": round(float(self.duration_s), 3),
+            "sample_rate_hz": round(float(self.sample_rate_hz), 1),
+            "engine": self.engine,
+            "diarization_engine": self.diarization_engine,
+            "full_text": self.full_text,
+            "word_count": self.word_count,
+            "speaker_count": self.speaker_count,
+            "speakers": self.speakers_json,
+            "segments": self.segments_json,
+            "sound_labels": self.sound_labels_json,
+            "metrics": self.metrics_json,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }

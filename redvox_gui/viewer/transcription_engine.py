@@ -232,16 +232,138 @@ def _extract_speaker_embedding(seg: np.ndarray, sample_rate: int) -> Tuple[np.nd
     return vec, f0, round(centroid, 1)
 
 
+def _match_clusters_to_voice_profiles(
+    samples: np.ndarray,
+    sample_rate: int,
+    out_segments: List[Dict[str, Any]],
+    summaries: List[Dict[str, Any]],
+    min_similarity: float = 0.72,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], bool]:
+    """
+    Match clustered speakers (``SPEAKER_01``, ``SPEAKER_02``, ``SPEAKER_03``, ...) against
+    enrolled ``VoiceProfile`` records in the database using 192-d speaker embeddings and
+    pitch consistency, labeling matched speakers by their tracked profile name across files.
+    """
+    try:
+        from .models import VoiceProfile
+        from .voice_intelligence import _extract_speaker_embedding_192
+
+        enrolled = list(VoiceProfile.objects.all())
+    except Exception:  # noqa: BLE001
+        return out_segments, summaries, False
+
+    if not enrolled or not summaries:
+        return out_segments, summaries, False
+
+    # Prepare normalized profile vectors
+    prof_entries: List[Tuple[Any, np.ndarray, float]] = []
+    for prof in enrolled:
+        vec = np.asarray(prof.embedding_json or [], dtype=np.float64)
+        if vec.size == 0:
+            continue
+        norm = float(np.linalg.norm(vec))
+        if norm <= 1e-8:
+            continue
+        f0_prof = float(((prof.forensic_profile_json or {}).get("tonality_glottal") or {}).get("f0_median_hz") or 0.0)
+        prof_entries.append((prof, vec / norm, f0_prof))
+
+    if not prof_entries:
+        return out_segments, summaries, False
+
+    # Build concatenated audio & 192-d embedding per clustered speaker
+    cluster_scores: List[Tuple[float, str, Any]] = []
+    for sp_summary in summaries:
+        spk_id = sp_summary["speaker"]
+        chunks = []
+        for seg in out_segments:
+            if seg.get("speaker") == spk_id:
+                s0 = max(0, int(round(float(seg["start_s"]) * sample_rate)))
+                s1 = min(samples.size, int(round(float(seg["end_s"]) * sample_rate)))
+                if s1 > s0:
+                    chunks.append(samples[s0:s1])
+        if not chunks:
+            continue
+        spk_audio = np.concatenate(chunks)
+        if spk_audio.size < 256:
+            continue
+        emb, _ = _extract_speaker_embedding_192(spk_audio, float(sample_rate))
+        emb64 = np.asarray(emb, dtype=np.float64)
+        en = float(np.linalg.norm(emb64))
+        if en <= 1e-8:
+            continue
+        emb64 = emb64 / en
+        spk_pitch = float(sp_summary.get("mean_pitch_hz") or 0.0)
+
+        for prof, pvec, pf0 in prof_entries:
+            if pvec.size != emb64.size:
+                continue
+            cos_sim = float(np.dot(emb64, pvec))
+            # Gentle pitch coherence adjustment when both pitches are known
+            if spk_pitch > 0 and pf0 > 0:
+                oct_diff = abs(math.log2(spk_pitch / pf0))
+                score = cos_sim - 0.18 * max(0.0, oct_diff - 0.25)
+            else:
+                score = cos_sim
+            if score >= min_similarity:
+                cluster_scores.append((score, spk_id, prof))
+
+    if not cluster_scores:
+        return out_segments, summaries, False
+
+    # Greedy 1-to-1 assignment (highest score first so distinct profiles track distinct speakers)
+    cluster_scores.sort(key=lambda item: -item[0])
+    assigned_spk: Dict[str, Tuple[Any, float]] = {}
+    used_profiles = set()
+    for score, spk_id, prof in cluster_scores:
+        if spk_id in assigned_spk or prof.id in used_profiles:
+            continue
+        assigned_spk[spk_id] = (prof, round(float(score), 4))
+        used_profiles.add(prof.id)
+
+    if not assigned_spk:
+        return out_segments, summaries, False
+
+    for sp_summary in summaries:
+        raw_id = sp_summary["speaker"]
+        sp_summary["raw_speaker_id"] = raw_id
+        if raw_id in assigned_spk:
+            prof, sim = assigned_spk[raw_id]
+            labeled = f"{prof.profile_name} ({raw_id})"
+            sp_summary["speaker"] = labeled
+            sp_summary["matched_profile_id"] = prof.id
+            sp_summary["matched_profile_name"] = prof.profile_name
+            sp_summary["profile_similarity"] = sim
+        else:
+            sp_summary["matched_profile_id"] = None
+            sp_summary["matched_profile_name"] = None
+            sp_summary["profile_similarity"] = None
+
+    for seg in out_segments:
+        raw_id = seg["speaker"]
+        seg["raw_speaker_id"] = raw_id
+        if raw_id in assigned_spk:
+            prof, sim = assigned_spk[raw_id]
+            seg["speaker"] = f"{prof.profile_name} ({raw_id})"
+            seg["matched_profile_id"] = prof.id
+            seg["matched_profile_name"] = prof.profile_name
+            seg["profile_similarity"] = sim
+
+    return out_segments, summaries, True
+
+
 def diarize_segments(
     samples: np.ndarray,
     sample_rate: int,
     segments: List[Dict[str, Any]],
-    max_speakers: int = 6,
+    max_speakers: int = 12,
     distance_threshold: float = 0.28,
+    match_voice_profiles: bool = True,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], str]:
     """
-    Cluster speech/voiced segments into speaker identities (``SPEAKER_01``, ``SPEAKER_02``, ...)
-    using acoustic pitch + MFCC vocal-tract embeddings and agglomerative cosine-distance clustering.
+    Cluster speech/voiced segments into speaker identities (supporting 1, 2, 3, ... up to
+    ``max_speakers`` = 12+ speakers: ``SPEAKER_01``, ``SPEAKER_02``, ``SPEAKER_03``, ...)
+    using acoustic pitch + MFCC vocal-tract embeddings and agglomerative cosine-distance clustering,
+    then automatically match and label speakers against enrolled ``VoiceProfile`` speech profiles.
 
     Returns ``(diarized_segments, speaker_summaries, diarization_engine_name)``.
     """
@@ -365,7 +487,15 @@ def diarize_segments(
             "last_seen_s": round(st["last_seen_s"], 3),
         })
 
-    return out_segments, summaries, "spectral_cluster"
+    engine_label = "spectral_cluster"
+    if match_voice_profiles and out_segments:
+        out_segments, summaries, matched_any = _match_clusters_to_voice_profiles(
+            samples, sample_rate, out_segments, summaries
+        )
+        if matched_any:
+            engine_label = "spectral_cluster+voice_profile_tracking"
+
+    return out_segments, summaries, engine_label
 
 
 # ---------------------------------------------------------------------------------------------
@@ -524,6 +654,10 @@ def transcribe_and_diarize(
             "start_utc": datetime.fromtimestamp(start_epoch_s + t0, tz=timezone.utc).isoformat(),
             "end_utc": datetime.fromtimestamp(start_epoch_s + t1, tz=timezone.utc).isoformat(),
             "speaker": seg.get("speaker", "SPEAKER_01"),
+            "raw_speaker_id": seg.get("raw_speaker_id", seg.get("speaker", "SPEAKER_01")),
+            "matched_profile_id": seg.get("matched_profile_id"),
+            "matched_profile_name": seg.get("matched_profile_name"),
+            "profile_similarity": seg.get("profile_similarity"),
             "text": seg.get("text", ""),
             "confidence": round(float(seg.get("confidence", 0.0)), 4),
             "pitch_hz": seg.get("pitch_hz"),
@@ -561,6 +695,10 @@ def transcribe_and_diarize(
             }
     sound_labels_summary = sorted(seen_lbl.values(), key=lambda x: -x["confidence"])[:12]
 
+    from .profile_settings import format_timestamp_with_pattern, get_active_date_format
+    active_date_fmt = get_active_date_format()
+    formatted_ts_display = format_timestamp_with_pattern(start_epoch_s, active_date_fmt)
+
     structured = {
         "correlation": {
             "canonical_stem": packet_metadata.get("canonical_stem", ""),
@@ -580,6 +718,8 @@ def transcribe_and_diarize(
         "timing": {
             "recorded_date": start_dt.strftime("%Y-%m-%d"),
             "recorded_time_utc": start_dt.strftime("%H:%M:%S UTC"),
+            "formatted_timestamp": formatted_ts_display,
+            "date_format": active_date_fmt,
             "start_utc_iso": start_dt.isoformat(),
             "end_utc_iso": end_dt.isoformat(),
             "packet_start_epoch_us": start_epoch_us,

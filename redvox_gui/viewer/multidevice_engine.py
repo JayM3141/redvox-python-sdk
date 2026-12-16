@@ -705,6 +705,26 @@ def extract_packet_aux_telemetry(packets: Sequence[AudioPacketMetadata]) -> Dict
             "lon": round(float(np.mean(lon_all)), 6),
             "alt_m": round(float(np.mean(alt_all)), 2) if alt_all.size else None,
         }
+
+    # Infer 3D Device Orientation & Placement for each device in a multi-phone array!
+    try:
+        from .device_orientation_engine import infer_device_orientation
+
+        ml_sd: Dict[str, Any] = {}
+        if acc_x:
+            ml_sd["accelerometer"] = {"x": np.concatenate(acc_x), "y": np.concatenate(acc_y), "z": np.concatenate(acc_z)}
+        if gyr_x:
+            ml_sd["gyroscope"] = {"x": np.concatenate(gyr_x), "y": np.concatenate(gyr_y), "z": np.concatenate(gyr_z)}
+        if mag_x:
+            ml_sd["magnetometer"] = {"x": np.concatenate(mag_x), "y": np.concatenate(mag_y), "z": np.concatenate(mag_z)}
+        if ml_sd:
+            dur_est = sum(float(getattr(m, "duration_s", 1.0) or 1.0) for m in list(packets)[:12])
+            ori = infer_device_orientation({"ml_sensor_data": ml_sd, "duration_s": max(dur_est, 1.0)}, max_points=90)
+            if ori.get("available"):
+                telemetry["device_orientation"] = ori["summary"]
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Multi-device orientation inference skipped: %s", exc)
+
     return telemetry
 
 
@@ -848,6 +868,17 @@ def extract_side_by_side_telemetry(
         native_rates = sorted({round(p.sample_rate_hz, 2) for p in st_pkts})
         aux = extract_packet_aux_telemetry(st_pkts)
 
+        # Extract per-device ENF summary for simultaneous grid verification across phones
+        enf_ch: Dict[str, Any] = {"available": False, "summary": {}}
+        try:
+            from .enf_engine import extract_enf_fluctuations
+            if samples.size >= 64 and rate >= 110:
+                enf_ch = extract_enf_fluctuations(samples, float(rate), max_points=90)
+                if enf_ch.get("available"):
+                    aux["enf"] = enf_ch["summary"]
+        except Exception:  # noqa: BLE001
+            pass
+
         # Default balanced pan across L (-0.8) .. R (+0.8) when >= 2 channels
         default_pan = 0.0 if len(selected_sids) == 1 else round(-0.8 + 1.6 * idx / (len(selected_sids) - 1), 2)
 
@@ -869,6 +900,7 @@ def extract_side_by_side_telemetry(
             "default_pan": default_pan,
             "waveform_peaks": peaks,
             "telemetry": aux,
+            "enf": enf_ch,
             "stream_url": (
                 f"/api/audio/multidevice/channel_stream/?station_id={sid}"
                 f"&start={start_epoch_s:.6f}&end={end_epoch_s:.6f}&rate={rate}"
@@ -916,6 +948,17 @@ def extract_side_by_side_telemetry(
             "end_iso": _iso(ov_e),
         }
 
+    # Cross-device ENF simultaneity verification across overlapping phones
+    cross_enf = []
+    try:
+        from .enf_engine import compute_cross_file_enf_correlation
+        cross_enf = compute_cross_file_enf_correlation([
+            {"filename": ch["default_label"], "metadata": {"station_id": ch["station_id"]}, "enf": ch.get("enf")}
+            for ch in channels_payload
+        ])
+    except Exception:  # noqa: BLE001
+        pass
+
     return {
         "start_epoch_s": round(start_epoch_s, 6),
         "end_epoch_s": round(end_epoch_s, 6),
@@ -931,6 +974,7 @@ def extract_side_by_side_telemetry(
         "strict_overlap": strict_info,
         "channels": channels_payload,
         "cross_correlation": cross_corr,
+        "cross_device_enf": cross_enf,
     }
 
 

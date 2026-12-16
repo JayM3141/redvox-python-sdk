@@ -90,7 +90,7 @@ jobs:
           [ "$(docker inspect --format='{{.State.Health.Status}}' redvox_smoke)" = "healthy" ]
 
           echo "Verifying core UI & API endpoints..."
-          for path in "/" "/nextgen/" "/nextgen/spa/" "/passive-ingest/" "/selective-studio/" "/ml-studio/" "/map/" "/cloud/" "/api/info/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/api/selective/discover/" "/api/redpandas/master/" "/api/gis/spatial_data/" "/api/ml-studio/status/" "/api/ml-studio/finetune/catalog/" "/api/ml-studio/plugins/" "/api/ml-studio/quantum/status/" "/swagger/"; do
+          for path in "/" "/nextgen/" "/nextgen/spa/" "/audio-enhancer/" "/analysis/" "/passive-ingest/" "/selective-studio/" "/ml-studio/" "/map/" "/cloud/" "/api/info/" "/api/profile/settings/" "/api/profile/available_years/" "/api/enhancer/plugins/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/api/selective/discover/" "/api/redpandas/master/" "/api/gis/spatial_data/" "/api/ml-studio/status/" "/api/ml-studio/finetune/catalog/" "/api/ml-studio/plugins/" "/api/ml-studio/quantum/status/" "/swagger/"; do
             code=$(curl -sS --max-time 30 -o /tmp/ci_get_body.txt -w "%{http_code}" "http://127.0.0.1:8000${path}")
             echo "GET ${path} -> HTTP ${code}"
             if [ "$code" != "200" ]; then

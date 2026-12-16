@@ -8,6 +8,9 @@ from . import views_audio
 from . import views_passive
 from . import views_selective
 from . import views_ml_studio
+from . import views_profile
+from . import views_enhancer
+from . import views_analysis
 
 schema_view = get_schema_view(
    openapi.Info(
@@ -28,6 +31,24 @@ urlpatterns = [
     path('validator/', views.validator, name='validator'),
     path('cli/', views.cli_runner, name='cli_runner'),
     path('analysis/', views.analysis, name='analysis'),
+    path('api/analysis/interactive/', views_analysis.api_analysis_interactive, name='api_analysis_interactive'),
+    path('api/analysis/export_zip/', views_analysis.api_analysis_export_zip, name='api_analysis_export_zip'),
+    path('api/analysis/export_collage/', views_analysis.api_analysis_export_collage, name='api_analysis_export_collage'),
+    path('api/analysis/heatmap_png/', views_analysis.api_analysis_heatmap_png, name='api_analysis_heatmap_png'),
+    path('api/analysis/orientation_png/', views_analysis.api_analysis_orientation_png, name='api_analysis_orientation_png'),
+    path('api/analysis/enf_png/', views_analysis.api_analysis_enf_png, name='api_analysis_enf_png'),
+    path('api/analysis/export_pdf/', views_analysis.api_analysis_export_pdf, name='api_analysis_export_pdf'),
+    path('audio-enhancer/', views_enhancer.audio_enhancer_view, name='audio_enhancer'),
+    path('api/enhancer/plugins/', views_enhancer.api_enhancer_plugins, name='api_enhancer_plugins'),
+    path('api/enhancer/process/', views_enhancer.api_enhancer_process, name='api_enhancer_process'),
+    path('api/enhancer/export/<str:session_uid>/<str:kind>/', views_enhancer.api_enhancer_export, name='api_enhancer_export'),
+    path('api/enhancer/transcribe/', views_enhancer.api_enhancer_transcribe, name='api_enhancer_transcribe'),
+    path('api/enhancer/transcripts/', views_enhancer.api_enhancer_transcripts, name='api_enhancer_transcripts'),
+    path('api/profile/settings/', views_profile.api_profile_settings, name='api_profile_settings'),
+    path('api/profile/login/', views_profile.api_profile_login, name='api_profile_login'),
+    path('api/profile/logout/', views_profile.api_profile_logout, name='api_profile_logout'),
+    path('api/profile/available_years/', views_profile.api_profile_available_years, name='api_profile_available_years'),
+    path('api/profile/format_timestamp/', views_profile.api_profile_format_timestamp, name='api_profile_format_timestamp'),
     path('cloud/', views.cloud, name='cloud'),
     path('nextgen/', views_audio.nextgen_player_view, name='nextgen_player'),
     path('nextgen/spa/', views_audio.nextgen_spa_view, name='nextgen_spa'),

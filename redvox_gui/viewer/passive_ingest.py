@@ -62,13 +62,19 @@ def passive_inbox_root() -> Path:
 
 def bootstrap_env_stations() -> List[MonitoredStation]:
     """
-    Optionally auto-register RedVox Station IDs configured via ``REDVOX_MONITORED_STATIONS``
-    (comma-separated) so headless Docker / server deployments start passive ingestion
-    automatically without manual UI setup.
+    Auto-register RedVox Station IDs configured via ``REDVOX_MONITORED_STATIONS`` AND
+    from the persistent ``UserAppProfile`` so saved stations & credentials resume
+    passive auto-transcription automatically across sessions and restarts.
     """
+    try:
+        from .profile_settings import sync_profile_stations_to_passive_monitor
+        sync_profile_stations_to_passive_monitor()
+    except Exception:  # noqa: BLE001
+        pass
+
     raw = os.getenv("REDVOX_MONITORED_STATIONS", "").strip()
     if not raw:
-        return []
+        return list(MonitoredStation.objects.all())
     host = os.getenv("REDVOX_CLOUD_HOST") or os.getenv("REDVOX_HOST") or "redvox.io"
     port = int(os.getenv("REDVOX_CLOUD_PORT") or os.getenv("REDVOX_PORT") or 8080)
     protocol = os.getenv("REDVOX_CLOUD_PROTOCOL") or os.getenv("REDVOX_PROTOCOL") or "https"
@@ -96,24 +102,61 @@ def bootstrap_env_stations() -> List[MonitoredStation]:
 
 
 def _resolve_station_cloud_config(station: MonitoredStation, session_creds: Optional[Dict[str, Any]] = None):
-    """Build a RedVoxConfig for a monitored station using station DB fields -> session -> env."""
+    """Build a RedVoxConfig for a monitored station using station DB fields -> UserAppProfile -> session -> env."""
     from redvox.cloud.client import cloud_client
     from redvox.cloud.config import RedVoxConfig
+    from .profile_settings import decode_secret, get_or_create_profile
 
     session_creds = session_creds or {}
-    host = station.cloud_host or session_creds.get("host") or os.getenv("REDVOX_CLOUD_HOST") or os.getenv("REDVOX_HOST") or "redvox.io"
-    port = int(station.cloud_port or session_creds.get("port") or os.getenv("REDVOX_CLOUD_PORT") or os.getenv("REDVOX_PORT") or 8080)
-    protocol = station.cloud_protocol or session_creds.get("protocol") or os.getenv("REDVOX_CLOUD_PROTOCOL") or os.getenv("REDVOX_PROTOCOL") or "https"
+    prof = get_or_create_profile()
+    prof_connected = bool(prof and prof.is_connected)
+
+    host = (
+        station.cloud_host
+        or session_creds.get("host")
+        or (prof.cloud_host if prof else None)
+        or os.getenv("REDVOX_CLOUD_HOST")
+        or os.getenv("REDVOX_HOST")
+        or "redvox.io"
+    )
+    port = int(
+        station.cloud_port
+        or session_creds.get("port")
+        or (prof.cloud_port if prof else None)
+        or os.getenv("REDVOX_CLOUD_PORT")
+        or os.getenv("REDVOX_PORT")
+        or 8080
+    )
+    protocol = (
+        station.cloud_protocol
+        or session_creds.get("protocol")
+        or (prof.cloud_protocol if prof else None)
+        or os.getenv("REDVOX_CLOUD_PROTOCOL")
+        or os.getenv("REDVOX_PROTOCOL")
+        or "https"
+    )
     auth_token = (
         station.cloud_auth_token
         or session_creds.get("auth_token")
+        or (prof.cloud_auth_token if prof_connected else None)
         or os.getenv("REDVOX_AUTH_TOKEN")
         or ""
     ).strip()
 
     if not auth_token:
-        username = (station.cloud_username or session_creds.get("username") or os.getenv("REDVOX_USERNAME") or "").strip()
-        password = (session_creds.get("password") or os.getenv("REDVOX_PASSWORD") or "").strip()
+        username = (
+            station.cloud_username
+            or session_creds.get("username")
+            or (prof.cloud_username if prof_connected else None)
+            or os.getenv("REDVOX_USERNAME")
+            or ""
+        ).strip()
+        password = (
+            session_creds.get("password")
+            or (decode_secret(prof.cloud_password_stored) if (prof_connected and prof.cloud_password_stored) else "")
+            or os.getenv("REDVOX_PASSWORD")
+            or ""
+        ).strip()
         if username and password:
             cfg = RedVoxConfig(username=username, password=password, protocol=protocol, host=host, port=port)
             with cloud_client(cfg, timeout=15.0) as client:
@@ -243,6 +286,8 @@ def process_redvox_packet_file(
         }
         for rec in extracted["sensor_records"]
     }
+    extracted["hardware_metadata"]["device_orientation_summary"] = (extracted.get("device_orientation") or {}).get("summary") or {}
+    extracted["hardware_metadata"]["enf_summary"] = (extracted.get("enf") or {}).get("summary") or {}
     sensors_payload = {
         "canonical_stem": canonical_stem,
         "sha256_hash": file_hash,
@@ -270,6 +315,8 @@ def process_redvox_packet_file(
         "hardware_metadata": extracted["hardware_metadata"],
         "sensors": extracted["sensor_records"],
         "sound_events": sound_bundle,
+        "device_orientation_summary": (extracted.get("device_orientation") or {}).get("summary") or {},
+        "enf_summary": (extracted.get("enf") or {}).get("summary") or {},
     }
     sensors_dest.write_text(json.dumps(sensors_payload, indent=2), encoding="utf-8")
     sensors_rel = sensors_dest.resolve().relative_to(m_root).as_posix()
@@ -770,11 +817,12 @@ def poll_station(
     }
 
 
-def poll_local_inbox(ingest_run: Optional[IngestRun] = None) -> Dict[str, int]:
+def poll_local_inbox(ingest_run: Optional[IngestRun] = None, include_synced_cloud_dir: bool = True, max_new_cloud: int = 40) -> Dict[str, int]:
     """
-    Passively watch ``MEDIA_ROOT/inbox/`` for dropped ``.rdvxm`` / ``.rdvxz`` packets
-    and process any unseen files automatically through the same holistic + transcription
-    pipeline.
+    Passively watch ``MEDIA_ROOT/inbox/`` (and optionally any newly synced but not-yet-transcribed
+    ``.rdvxm``/``.rdvxz`` files in ``MEDIA_ROOT/cloud/``) and process ONLY unseen files
+    automatically through the holistic + master transcription pipeline (never duplicating
+    already-processed files).
     """
     inbox = passive_inbox_root()
     discovered = processed = skipped = failed = 0
@@ -796,6 +844,36 @@ def poll_local_inbox(ingest_run: Optional[IngestRun] = None) -> Dict[str, int]:
             except Exception as e:  # noqa: BLE001
                 logger.warning("Inbox processing failed for %s: %s", fpath, e)
                 failed += 1
+
+    # Also auto-transcribe any newly synced/unprocessed Cloud files from previous or current sessions
+    if include_synced_cloud_dir:
+        cloud_dir = media_root() / "cloud"
+        if cloud_dir.exists():
+            new_cloud_count = 0
+            for ext in ("*.rdvxm", "*.rdvxz"):
+                for fpath in sorted(cloud_dir.rglob(ext)):
+                    if new_cloud_count >= max_new_cloud:
+                        break
+                    rel_dk = f"cloud/{fpath.relative_to(cloud_dir).as_posix()}"
+                    if ProcessedPacket.objects.filter(source_data_key=rel_dk).exists():
+                        continue
+                    discovered += 1
+                    try:
+                        _, was_dup = process_redvox_packet_file(
+                            fpath,
+                            monitored_station=None,
+                            ingest_run=ingest_run,
+                            source="cloud_api",
+                            source_data_key=rel_dk,
+                        )
+                        if was_dup:
+                            skipped += 1
+                        else:
+                            processed += 1
+                            new_cloud_count += 1
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning("Unprocessed cloud file auto-ingest failed for %s: %s", fpath, e)
+                        failed += 1
     return {"discovered": discovered, "processed": processed, "skipped": skipped, "failed": failed}
 
 

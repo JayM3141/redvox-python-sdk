@@ -1,24 +1,32 @@
 {% extends 'viewer/base.html' %}
-{% block title %}Cloud Connect — RedVox SDK GUI{% endblock %}
+{% block title %}Cloud Connect &amp; Interactive Multi-Language API Explorer — RedVox SDK GUI{% endblock %}
 {% block nav_cloud %}active{% endblock %}
 {% block nav_version %}{% endblock %}
 {% block sdk_version %}{% endblock %}
 
 {% block content %}
-<div class="page-header">
-    <h3 class="fw-bold mb-0"><i class="bi bi-cloud me-2 text-danger"></i>RedVox Cloud Connect</h3>
-    <p class="text-muted mb-0 small">Authenticate with the RedVox cloud API to access station data and metadata.</p>
+<div class="page-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+        <h3 class="fw-bold mb-0"><i class="bi bi-cloud me-2 text-danger"></i>RedVox Cloud Connect &amp; Interactive API Studio</h3>
+        <p class="text-muted mb-0 small">
+            Single unified login persisted across all pages &bull; Date-optional Cloud discovery &bull; Dynamic data-driven year picker &bull; Interactive Swagger UI &amp; Multi-Language SDKs.
+        </p>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="/swagger/" target="_blank" class="btn btn-sm btn-outline-dark fw-semibold"><i class="bi bi-braces-asterisk me-1"></i>Open Full Swagger UI</a>
+        <a href="/swagger.json" target="_blank" class="btn btn-sm btn-outline-primary"><i class="bi bi-filetype-json me-1"></i>OpenAPI Spec</a>
+    </div>
 </div>
 
 {% if success %}
-<div class="alert alert-success alert-dismissible fade show">
+<div class="alert alert-success alert-dismissible fade show small">
     <i class="bi bi-check-circle me-2"></i>{{ success }}
     <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
 </div>
 {% endif %}
 
 {% if error %}
-<div class="alert alert-danger alert-dismissible fade show">
+<div class="alert alert-danger alert-dismissible fade show small">
     <i class="bi bi-exclamation-triangle me-2"></i>{{ error }}
     {% if traceback %}<hr><pre class="mb-0 small">{{ traceback }}</pre>{% endif %}
     <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
@@ -26,142 +34,157 @@
 {% endif %}
 
 <div class="row g-3">
+    <!-- LEFT COLUMN: Persistent Unified Login + Date-Optional Sync -->
     <div class="col-lg-4">
         {% if not auth_token %}
         <div class="card">
-            <div class="card-header bg-dark text-white"><i class="bi bi-lock me-2"></i>Login to RedVox Cloud</div>
-            <div class="card-body">
+            <div class="card-header bg-dark text-white"><i class="bi bi-lock me-2"></i>Unified RedVox Cloud Login</div>
+            <div class="card-body small">
                 <form method="post">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="login">
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold small">Email / Username</label>
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold">Email / Username</label>
                         <input type="text" name="username" class="form-control form-control-sm"
-                               placeholder="your@email.com" required>
+                               value="{{ username }}" placeholder="your@email.com" required>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold small">Password</label>
-                        <input type="password" name="password" class="form-control form-control-sm" required>
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold">Password {% if rv_profile.has_saved_password %}<span class="text-success fw-normal">(saved in profile — leave blank to reuse)</span>{% endif %}</label>
+                        <input type="password" name="password" class="form-control form-control-sm" {% if not rv_profile.has_saved_password %}required{% endif %}>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold">Station ID(s) — Multiple Devices (optional)</label>
+                        <input type="text" name="station_ids" class="form-control form-control-sm font-monospace"
+                               value="{{ station_ids_str }}" placeholder="e.g. 1637681016, 1637681017">
+                        <div class="form-text" style="font-size:0.7rem;">Saved in your profile across sessions &amp; all pages.</div>
                     </div>
                     <hr class="my-2">
                     <div class="mb-2">
-                        <label class="form-label fw-semibold small">Server Host</label>
-                        <input type="text" name="host" class="form-control form-control-sm" value="redvox.io">
+                        <label class="form-label fw-semibold">Server Host</label>
+                        <input type="text" name="host" class="form-control form-control-sm" value="{{ host|default:'redvox.io' }}">
                     </div>
                     <div class="row g-2 mb-3">
                         <div class="col-7">
-                            <label class="form-label fw-semibold small">Protocol</label>
+                            <label class="form-label fw-semibold">Protocol</label>
                             <select name="protocol" class="form-select form-select-sm">
-                                <option value="https" selected>HTTPS</option>
-                                <option value="http">HTTP</option>
+                                <option value="https" {% if protocol != 'http' %}selected{% endif %}>HTTPS</option>
+                                <option value="http" {% if protocol == 'http' %}selected{% endif %}>HTTP</option>
                             </select>
                         </div>
                         <div class="col-5">
-                            <label class="form-label fw-semibold small">Port</label>
-                            <input type="number" name="port" class="form-control form-control-sm" value="8080">
+                            <label class="form-label fw-semibold">Port</label>
+                            <input type="number" name="port" class="form-control form-control-sm" value="{{ port|default:8080 }}">
                         </div>
                     </div>
-                    <button type="submit" class="btn btn-primary w-100">
-                        <i class="bi bi-box-arrow-in-right me-2"></i>Connect
+                    <button type="submit" class="btn btn-primary w-100 fw-semibold">
+                        <i class="bi bi-box-arrow-in-right me-2"></i>Connect &amp; Discover All Available Data
                     </button>
                 </form>
             </div>
         </div>
-
-        <div class="card mt-3">
-            <div class="card-body">
-                <h6 class="fw-bold small mb-2"><i class="bi bi-info-circle me-2 text-primary"></i>About RedVox Cloud</h6>
-                <ul class="small text-muted ps-3 mb-0">
-                    <li>Requires a RedVox account at <a href="https://redvox.io" target="_blank">redvox.io</a></li>
-                    <li>Authentication uses email/password via the RedVox API</li>
-                    <li>Default server: <code>redvox.io:8080</code></li>
-                    <li>Supports metadata queries, station stats, and data download</li>
-                </ul>
-            </div>
-        </div>
         {% else %}
         <div class="card border-success">
-            <div class="card-header bg-success text-white"><i class="bi bi-cloud-check me-2"></i>Connected</div>
-            <div class="card-body">
-                <p class="small mb-1"><strong>User:</strong> {{ username }}</p>
-                <p class="small mb-1"><strong>Host:</strong> {{ host }}</p>
-                <p class="small mb-2"><strong>Token:</strong>
-                    <code style="font-size:0.7rem">{{ auth_token|slice:":40" }}…</code>
-                </p>
-                <div class="d-flex gap-2 flex-column">
-                    <form method="post" class="d-inline">
+            <div class="card-header bg-success text-white d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-cloud-check me-2"></i>Connected (Unified Across All Pages)</span>
+                <span class="badge bg-light text-dark font-monospace">{{ date_format }}</span>
+            </div>
+            <div class="card-body small">
+                <p class="mb-1"><strong>User:</strong> {{ username|default:"Token Session" }}</p>
+                <p class="mb-1"><strong>Host:</strong> {{ host }}</p>
+                <p class="mb-2"><strong>Token:</strong> <code style="font-size:0.7rem">{{ auth_token|slice:":38" }}…</code></p>
+
+                <div class="d-flex flex-column gap-2">
+                    <!-- Date-Optional Immediate Discovery -->
+                    <form method="post">
                         {% csrf_token %}
-                        <input type="hidden" name="action" value="validate_token">
-                        <button class="btn btn-sm btn-outline-success w-100">
-                            <i class="bi bi-patch-check me-1"></i>Validate Token
-                        </button>
-                    </form>
-                    <form method="post" class="d-inline">
-                        {% csrf_token %}
-                        <input type="hidden" name="action" value="station_stats">
+                        <input type="hidden" name="action" value="discover_all">
                         <div class="mb-2">
-                            <label class="form-label fw-semibold small mb-1">Station IDs</label>
-                            <input type="text" name="station_ids" class="form-control form-control-sm"
-                                   placeholder="e.g. 1637681016 1637620010">
-                            <div class="form-text">Space or comma separated.</div>
+                            <label class="form-label fw-semibold mb-1">Saved Station IDs (Multiple Devices)</label>
+                            <input type="text" name="station_ids" class="form-control form-control-sm font-monospace"
+                                   value="{{ station_ids_str }}" placeholder="Leave blank for all account stations or enter IDs">
                         </div>
-                        <div class="row g-2 mb-2">
-                            <div class="col-6">
-                                <label class="form-label fw-semibold small mb-1">Start (epoch seconds)</label>
-                                <input type="number" name="start_ts_s" class="form-control form-control-sm"
-                                       placeholder="optional">
-                            </div>
-                            <div class="col-6">
-                                <label class="form-label fw-semibold small mb-1">End (epoch seconds)</label>
-                                <input type="number" name="end_ts_s" class="form-control form-control-sm"
-                                       placeholder="optional">
-                            </div>
-                        </div>
-                        <button class="btn btn-sm btn-outline-primary w-100">
-                            <i class="bi bi-broadcast me-1"></i>Get Station Stats
+                        <button class="btn btn-sm btn-info text-dark w-100 fw-semibold">
+                            <i class="bi bi-radar me-1"></i>Discover All Available Data (No Dates Required)
                         </button>
                     </form>
-                    <form method="post" class="d-inline border-top pt-2 mt-1">
+
+                    <div class="d-flex gap-2">
+                        <form method="post" class="flex-grow-1">
+                            {% csrf_token %}
+                            <input type="hidden" name="action" value="validate_token">
+                            <button class="btn btn-sm btn-outline-success w-100"><i class="bi bi-patch-check me-1"></i>Validate Token</button>
+                        </form>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#rvGlobalProfileModal">
+                            <i class="bi bi-gear me-1"></i>Settings
+                        </button>
+                    </div>
+
+                    <!-- Date-Optional Sync Server Audio to Player -->
+                    <form method="post" class="border-top pt-2 mt-1">
                         {% csrf_token %}
                         <input type="hidden" name="action" value="sync_audio">
-                        <div class="fw-bold small text-danger mb-1"><i class="bi bi-cloud-download me-1"></i>Sync Server Audio to Player</div>
+                        <div class="fw-bold text-danger mb-1"><i class="bi bi-cloud-download me-1"></i>Sync Server Audio to Player</div>
+                        <div class="text-muted mb-2" style="font-size:0.72rem;">Dates are optional — leave blank to pull all available data for your stations, or filter by available year / custom date format (<code>{{ date_format }}</code>).</div>
                         <div class="mb-2">
-                            <label class="form-label fw-semibold small mb-1">Station IDs (1 or multiple devices)</label>
-                            <input type="text" name="station_ids" class="form-control form-control-sm"
-                                   placeholder="e.g. 1637681016, 1637681017" required>
+                            <label class="form-label fw-semibold mb-1">Station IDs (1 or multiple devices)</label>
+                            <input type="text" name="station_ids" class="form-control form-control-sm font-monospace"
+                                   value="{{ station_ids_str }}" placeholder="e.g. 1637681016, 1637681017">
                         </div>
-                        <div class="mb-2">
-                            <label class="form-label fw-semibold small mb-1">Year (All Years incl. 2026+)</label>
-                            <select name="year" class="form-select form-select-sm">
-                                <option value="">Custom Start / End Range</option>
-                                {% for yr in selectable_years reversed %}
-                                <option value="{{ yr }}" {% if yr == 2026 %}selected{% endif %}>{{ yr }}</option>
-                                {% endfor %}
-                            </select>
+                        <div class="row g-2 mb-2">
+                            <div class="col-7">
+                                <label class="form-label fw-semibold mb-1">Available Data Year (Optional)</label>
+                                <select name="year" class="form-select form-select-sm font-monospace">
+                                    <option value="">All Available Data / Custom Dates</option>
+                                    {% for yr in selectable_years reversed %}
+                                    <option value="{{ yr }}">{{ yr }}{% if yr in data_years %} (data available){% endif %}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-5">
+                                <label class="form-label fw-semibold mb-1">Future / Any Year</label>
+                                <input type="number" name="custom_year" min="2015" max="2100" class="form-control form-control-sm font-monospace" placeholder="e.g. 2030">
+                            </div>
                         </div>
                         <div class="row g-2 mb-2">
                             <div class="col-6">
-                                <label class="form-label fw-semibold small mb-1">Start UTC (opt)</label>
-                                <input type="datetime-local" name="start_datetime" class="form-control form-control-sm">
+                                <label class="form-label fw-semibold mb-1">Start ({{ date_format }})</label>
+                                <input type="text" name="start_datetime" class="form-control form-control-sm font-monospace" placeholder="optional">
                             </div>
                             <div class="col-6">
-                                <label class="form-label fw-semibold small mb-1">End UTC (opt)</label>
-                                <input type="datetime-local" name="end_datetime" class="form-control form-control-sm">
+                                <label class="form-label fw-semibold mb-1">End ({{ date_format }})</label>
+                                <input type="text" name="end_datetime" class="form-control form-control-sm font-monospace" placeholder="optional">
                             </div>
                         </div>
-                        <button class="btn btn-sm btn-danger w-100">
+                        <button class="btn btn-sm btn-danger w-100 fw-semibold">
                             <i class="bi bi-cloud-arrow-down me-1"></i>Sync Audio to Next-Gen Player
                         </button>
                     </form>
+
+                    <!-- Station Stats (Date-Optional, supports custom date format) -->
+                    <form method="post" class="border-top pt-2 mt-1">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="station_stats">
+                        <input type="hidden" name="station_ids" value="{{ station_ids_str }}">
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="form-label fw-semibold mb-1">Stats Start (opt)</label>
+                                <input type="text" name="start_ts_s" class="form-control form-control-sm font-monospace" placeholder="{{ date_format }} or epoch">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label fw-semibold mb-1">Stats End (opt)</label>
+                                <input type="text" name="end_ts_s" class="form-control form-control-sm font-monospace" placeholder="{{ date_format }} or epoch">
+                            </div>
+                        </div>
+                        <button class="btn btn-sm btn-outline-primary w-100"><i class="bi bi-broadcast me-1"></i>Get Station Stats</button>
+                    </form>
+
                     <a href="{% url 'nextgen_player' %}" class="btn btn-sm btn-outline-dark w-100">
                         <i class="bi bi-soundwave me-1"></i>Open Next-Gen Audio &amp; Multi-Device Player
                     </a>
-                    <form method="post" class="d-inline">
+                    <form method="post">
                         {% csrf_token %}
                         <input type="hidden" name="action" value="logout">
-                        <button class="btn btn-sm btn-outline-danger w-100">
-                            <i class="bi bi-box-arrow-right me-1"></i>Disconnect
-                        </button>
+                        <button class="btn btn-sm btn-outline-danger w-100"><i class="bi bi-box-arrow-right me-1"></i>Disconnect All Pages</button>
                     </form>
                 </div>
             </div>
@@ -169,18 +192,129 @@
         {% endif %}
     </div>
 
+    <!-- RIGHT COLUMN: Discovered Sessions + Interactive Swagger Explorer & Multi-Language SDKs -->
     <div class="col-lg-8">
-        {% if station_stats_text %}
-        <div class="card mb-3">
-            <div class="card-header bg-dark text-white"><i class="bi bi-broadcast me-2"></i>Station Stats</div>
-            <div class="card-body">
-                <pre>{{ station_stats_text }}</pre>
+        {% if discovered_sessions %}
+        <div class="card mb-3 border-info">
+            <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-collection-play me-2 text-info"></i>Available Cloud Data Discovered ({{ discovered_sessions|length }} Session(s))</span>
+                <span class="badge bg-info text-dark">Years: {% for y in data_years %}{{ y }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</span>
+            </div>
+            <div class="table-responsive" style="max-height: 240px;">
+                <table class="table table-sm table-hover mb-0 small">
+                    <thead class="table-light sticky-top">
+                        <tr><th>Station ID</th><th>Device</th><th>Packets</th><th>Start ({{ date_format }})</th><th>End ({{ date_format }})</th><th>Sync</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for s in discovered_sessions %}
+                        <tr>
+                            <td><span class="badge bg-dark">{{ s.id }}</span></td>
+                            <td>{{ s.device }}</td>
+                            <td class="fw-bold">{{ s.n_pkts }}</td>
+                            <td class="font-monospace" style="font-size:0.74rem;">{{ s.start_formatted|default:s.start_dt }}</td>
+                            <td class="font-monospace" style="font-size:0.74rem;">{{ s.end_formatted|default:s.end_dt }}</td>
+                            <td>
+                                <form method="post" class="d-inline">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="sync_audio">
+                                    <input type="hidden" name="station_ids" value="{{ s.id }}">
+                                    <input type="hidden" name="start_datetime" value="{{ s.start_dt }}">
+                                    <input type="hidden" name="end_datetime" value="{{ s.end_dt }}">
+                                    <button class="btn btn-outline-danger btn-sm py-0 px-2">Sync</button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
             </div>
         </div>
         {% endif %}
 
+        {% if station_stats_text %}
+        <div class="card mb-3">
+            <div class="card-header bg-dark text-white"><i class="bi bi-broadcast me-2"></i>Station Stats</div>
+            <div class="card-body"><pre>{{ station_stats_text }}</pre></div>
+        </div>
+        {% endif %}
+
+        <!-- INTERACTIVE SWAGGER UI & MULTI-LANGUAGE SDK CODE EXPLORER -->
+        <div class="card mb-3" id="swaggerSdkApp">
+            <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span><i class="bi bi-code-slash me-2 text-warning"></i>Interactive Swagger / OpenAPI Explorer &amp; Multi-Language SDK Generator</span>
+                <div class="btn-group btn-group-sm">
+                    <button type="button" class="btn btn-warning text-dark fw-semibold" id="tabBtnMultiLang" onclick="switchApiPanel('multilang')">Multi-Language SDKs &amp; Try-It-Out</button>
+                    <button type="button" class="btn btn-outline-light" id="tabBtnSwaggerEmbed" onclick="switchApiPanel('swagger')">Full Swagger UI (/swagger/)</button>
+                </div>
+            </div>
+            <div class="card-body small">
+                <!-- Panel A: Live Interactive Endpoint Tester + 9-Language Code Generator -->
+                <div id="apiPanelMultiLang">
+                    <div class="row g-2 align-items-end mb-3 p-2 rounded bg-light border">
+                        <div class="col-md-5">
+                            <label class="form-label fw-bold mb-1">Interactive Endpoint</label>
+                            <select id="sdkEndpointSel" class="form-select form-select-sm font-monospace" onchange="onEndpointChange()">
+                                <option value="GET|/api/info/|">GET /api/info/ — Platform &amp; SDK Capabilities</option>
+                                <option value="GET|/api/profile/settings/|">GET /api/profile/settings/ — Unified Profile &amp; Date Format</option>
+                                <option value="GET|/api/profile/available_years/|">GET /api/profile/available_years/ — Data-Driven Years</option>
+                                <option value="GET|/api/audio/catalog/|">GET /api/audio/catalog/ — Indexed Audio Catalog</option>
+                                <option value="POST|/api/audio/cloud/catalog/|{&quot;station_ids&quot;:[]}">POST /api/audio/cloud/catalog/ — Discover Cloud Sessions</option>
+                                <option value="GET|/api/selective/discover/?mode=local&amp;preset=all|">GET /api/selective/discover/ — Selective File Discovery</option>
+                                <option value="GET|/api/passive/status/|">GET /api/passive/status/ — Master Auto-Transcription Status</option>
+                                <option value="GET|/api/enhancer/plugins/|">GET /api/enhancer/plugins/ — Audio Enhancement Plugin Rack</option>
+                                <option value="GET|/api/ml-studio/status/|">GET /api/ml-studio/status/ — ONNX Runtime &amp; ML Models</option>
+                                <option value="GET|/swagger.json|">GET /swagger.json — Full OpenAPI 2.0 Schema</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-bold mb-1">Optional JSON Payload (for POST)</label>
+                            <input type="text" id="sdkPayloadInput" class="form-control form-control-sm font-monospace" placeholder='{"station_ids": ["1637681016"]}' oninput="renderSdkSnippet()">
+                        </div>
+                        <div class="col-md-3">
+                            <button type="button" class="btn btn-danger btn-sm w-100 fw-semibold" onclick="executeTryItOut()">
+                                <i class="bi bi-play-fill me-1"></i>Try It Out (Live)
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Live Response Output -->
+                    <div id="tryItResponseWrap" class="d-none mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="fw-bold">Live HTTP Response: <span id="tryItStatusBadge" class="badge bg-success">200 OK</span></span>
+                            <span id="tryItLatency" class="text-muted font-monospace"></span>
+                        </div>
+                        <pre id="tryItResponsePre" style="max-height: 220px;" class="mb-0"></pre>
+                    </div>
+
+                    <!-- Language Selector Pills (Python, cURL, Node.js, R, Julia, Go, Rust, Java, C#) -->
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <ul class="nav nav-pills nav-sm gap-1" id="sdkLangTabs">
+                            <li class="nav-item"><button type="button" class="nav-link active py-1 px-2" data-lang="python" onclick="selectSdkLang('python', this)">Python</button></li>
+                            <li class="nav-item"><button type="button" class="nav-link py-1 px-2" data-lang="curl" onclick="selectSdkLang('curl', this)">cURL</button></li>
+                            <li class="nav-item"><button type="button" class="nav-link py-1 px-2" data-lang="nodejs" onclick="selectSdkLang('nodejs', this)">Node.js</button></li>
+                            <li class="nav-item"><button type="button" class="nav-link py-1 px-2" data-lang="r" onclick="selectSdkLang('r', this)">R</button></li>
+                            <li class="nav-item"><button type="button" class="nav-link py-1 px-2" data-lang="julia" onclick="selectSdkLang('julia', this)">Julia</button></li>
+                            <li class="nav-item"><button type="button" class="nav-link py-1 px-2" data-lang="go" onclick="selectSdkLang('go', this)">Go</button></li>
+                            <li class="nav-item"><button type="button" class="nav-link py-1 px-2" data-lang="rust" onclick="selectSdkLang('rust', this)">Rust</button></li>
+                            <li class="nav-item"><button type="button" class="nav-link py-1 px-2" data-lang="java" onclick="selectSdkLang('java', this)">Java</button></li>
+                            <li class="nav-item"><button type="button" class="nav-link py-1 px-2" data-lang="csharp" onclick="selectSdkLang('csharp', this)">C#</button></li>
+                        </ul>
+                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" onclick="copySdkSnippet()">
+                            <i class="bi bi-clipboard me-1"></i>Copy Code
+                        </button>
+                    </div>
+                    <pre id="sdkCodePre" style="max-height: 360px;"></pre>
+                </div>
+
+                <!-- Panel B: Embedded Full Interactive Swagger UI -->
+                <div id="apiPanelSwagger" class="d-none">
+                    <iframe src="/swagger/" title="RedVox OpenAPI Swagger UI" style="width:100%; height:620px; border:1px solid #cbd5e1; border-radius:8px; background:#fff;"></iframe>
+                </div>
+            </div>
+        </div>
+
         <div class="card">
-            <div class="card-header bg-dark text-white"><i class="bi bi-book me-2"></i>Cloud API Reference</div>
+            <div class="card-header bg-dark text-white"><i class="bi bi-book me-2"></i>RedVox Cloud Client Methods Reference</div>
             <div class="card-body p-0">
                 <table class="table table-sm table-hover mb-0">
                     <thead class="table-light">
@@ -189,53 +323,235 @@
                     <tbody class="small">
                         <tr><td><code>authenticate_user</code></td><td>Log in with email and password, receive auth token</td></tr>
                         <tr><td><code>validate_own_auth_token</code></td><td>Check if your current token is still valid</td></tr>
-                        <tr><td><code>refresh_own_auth_token</code></td><td>Refresh an expiring auth token</td></tr>
-                        <tr><td><code>health_check</code></td><td>Verify server is reachable and operational</td></tr>
+                        <tr><td><code>request_session_models</code></td><td>Discover all available recording sessions &amp; years (no date prerequisite)</td></tr>
                         <tr><td><code>request_station_stats</code></td><td>Get statistics for all accessible stations</td></tr>
-                        <tr><td><code>request_station_statuses</code></td><td>Get status of accessible stations</td></tr>
-                        <tr><td><code>request_metadata</code></td><td>Request metadata for API 900 data</td></tr>
-                        <tr><td><code>request_metadata_m</code></td><td>Request metadata for API 1000/M data</td></tr>
-                        <tr><td><code>request_data_range</code></td><td>Request data for a time range and station list</td></tr>
-                        <tr><td><code>request_timing_metadata</code></td><td>Request timing/synchronization metadata</td></tr>
-                        <tr><td><code>request_session_model</code></td><td>Get session model for a station</td></tr>
+                        <tr><td><code>request_station_statuses</code></td><td>Get live online status of accessible stations</td></tr>
+                        <tr><td><code>request_data_range</code></td><td>Retrieve signed URLs for `.rdvxm` / `.rdvxz` data downloads</td></tr>
                     </tbody>
                 </table>
             </div>
         </div>
-
-        <div class="card mt-3">
-            <div class="card-header bg-dark text-white"><i class="bi bi-code-slash me-2"></i>Python SDK Usage</div>
-            <div class="card-body">
-                <pre style="max-height:250px">from redvox.cloud.config import RedVoxConfig
-from redvox.cloud.client import CloudClient
-
-# Connect to RedVox cloud
-config = RedVoxConfig(
-    username="your@email.com",
-    password="your_password",
-    protocol="https",
-    host="redvox.io",
-    port=8080,
-)
-client = CloudClient(config)
-
-# Authenticate
-auth = client.authenticate_user("your@email.com", "your_password")
-if auth.is_success():
-    print(f"Token: {auth.auth_token}")
-
-# Request station stats
-start_ts_s = 1608508800
-end_ts_s = 1608512400
-station_ids = ["1637681016"]
-stats = client.request_station_stats(start_ts_s, end_ts_s, station_ids)
-
-# Request data range (for time-based queries)
-# See redvox.cloud.data_client for DataRangeReq usage
-
-client.close()</pre>
-            </div>
-        </div>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let currentSdkLang = 'python';
+
+function switchApiPanel(mode) {
+    const ml = document.getElementById('apiPanelMultiLang');
+    const sw = document.getElementById('apiPanelSwagger');
+    const b1 = document.getElementById('tabBtnMultiLang');
+    const b2 = document.getElementById('tabBtnSwaggerEmbed');
+    if (mode === 'swagger') {
+        ml.classList.add('d-none'); sw.classList.remove('d-none');
+        b2.className = 'btn btn-warning text-dark fw-semibold';
+        b1.className = 'btn btn-outline-light';
+    } else {
+        sw.classList.add('d-none'); ml.classList.remove('d-none');
+        b1.className = 'btn btn-warning text-dark fw-semibold';
+        b2.className = 'btn btn-outline-light';
+    }
+}
+
+function getEndpointSpec() {
+    const raw = (document.getElementById('sdkEndpointSel')?.value || 'GET|/api/info/|').split('|');
+    const method = raw[0] || 'GET';
+    const path = raw[1] || '/api/info/';
+    const body = document.getElementById('sdkPayloadInput')?.value?.trim() || raw[2] || '';
+    const origin = window.location.origin;
+    const prof = (window.RedVoxProfile && window.RedVoxProfile.get()) || {};
+    return {
+        method, path, body,
+        fullUrl: origin + path,
+        host: prof.cloud_host || 'redvox.io',
+        port: prof.cloud_port || 8080,
+        protocol: prof.cloud_protocol || 'https',
+        username: prof.cloud_username || 'your@email.com',
+        stations: (prof.station_ids && prof.station_ids.length) ? prof.station_ids : ['1637681016']
+    };
+}
+
+function onEndpointChange() {
+    const raw = (document.getElementById('sdkEndpointSel')?.value || '').split('|');
+    const inp = document.getElementById('sdkPayloadInput');
+    if (inp) inp.value = raw[2] || '';
+    renderSdkSnippet();
+}
+
+function selectSdkLang(lang, btn) {
+    currentSdkLang = lang;
+    document.querySelectorAll('#sdkLangTabs .nav-link').forEach(el => el.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    renderSdkSnippet();
+}
+
+function renderSdkSnippet() {
+    const s = getEndpointSpec();
+    const bodyJson = s.body || JSON.stringify({ station_ids: s.stations });
+    const stPy = JSON.stringify(s.stations);
+    let code = '';
+
+    if (currentSdkLang === 'python') {
+        code = `# 1) RedVox Native Python SDK (Date-optional session discovery + data sync)
+from redvox.cloud.config import RedVoxConfig
+from redvox.cloud.client import cloud_client
+
+cfg = RedVoxConfig(
+    username="${s.username}",
+    password="YOUR_PASSWORD",
+    protocol="${s.protocol}",
+    host="${s.host}",
+    port=${s.port},
+)
+with cloud_client(cfg) as client:
+    # Discover ALL available sessions & years without requiring dates first
+    sessions = client.request_session_models(id_uuids=${stPy})
+    print(f"Found {len(sessions.sessions)} session(s)")
+
+# 2) RedVox GUI REST API via Python requests
+import requests
+resp = requests.${s.method.toLowerCase()}(
+    "${s.fullUrl}"${s.method === 'POST' ? `,\n    json=${bodyJson}` : ''}
+)
+print(resp.status_code, resp.json())`;
+    } else if (currentSdkLang === 'curl') {
+        code = s.method === 'POST'
+            ? `curl -X POST "${s.fullUrl}" \\\n  -H "Content-Type: application/json" \\\n  -d '${bodyJson}'`
+            : `curl -sS -X GET "${s.fullUrl}" \\\n  -H "Accept: application/json"`;
+    } else if (currentSdkLang === 'nodejs') {
+        code = `// Node.js 18+ native fetch (ESM)
+const response = await fetch("${s.fullUrl}", {
+  method: "${s.method}",
+  headers: { "Content-Type": "application/json", "Accept": "application/json" }${s.method === 'POST' ? `,\n  body: JSON.stringify(${bodyJson})` : ''}
+});
+const data = await response.json();
+console.log(data);`;
+    } else if (currentSdkLang === 'r') {
+        code = `# R (httr2 + jsonlite)
+library(httr2)
+library(jsonlite)
+
+req <- request("${s.fullUrl}") |>
+  req_method("${s.method}") |>
+  req_headers(Accept = "application/json")${s.method === 'POST' ? ` |>\n  req_body_raw('${bodyJson}', type = "application/json")` : ''}
+
+resp <- req_perform(req)
+data <- resp_body_json(resp)
+str(data)`;
+    } else if (currentSdkLang === 'julia') {
+        code = `# Julia (HTTP.jl + JSON3)
+using HTTP, JSON3
+
+${s.method === 'POST'
+    ? `payload = """${bodyJson}"""\nresp = HTTP.post("${s.fullUrl}", ["Content-Type" => "application/json"], payload)`
+    : `resp = HTTP.get("${s.fullUrl}", ["Accept" => "application/json"])`}
+data = JSON3.read(String(resp.body))
+println(data)`;
+    } else if (currentSdkLang === 'go') {
+        code = `// Go (net/http)
+package main
+
+import (
+    "bytes"
+    "fmt"
+    "io"
+    "net/http"
+)
+
+func main() {
+    ${s.method === 'POST' ? `body := bytes.NewBufferString(\`${bodyJson}\`)\n    req, _ := http.NewRequest("POST", "${s.fullUrl}", body)\n    req.Header.Set("Content-Type", "application/json")` : `req, _ := http.NewRequest("GET", "${s.fullUrl}", nil)`}
+    resp, err := http.DefaultClient.Do(req)
+    if err != nil { panic(err) }
+    defer resp.Body.Close()
+    out, _ := io.ReadAll(resp.Body)
+    fmt.Println(string(out))
+}`;
+    } else if (currentSdkLang === 'rust') {
+        code = `// Rust (reqwest + tokio)
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = reqwest::Client::new();
+    let res = client.${s.method.to_lowercase()}("${s.fullUrl}")${s.method === 'POST' ? `\n        .header("Content-Type", "application/json")\n        .body(r#"${bodyJson}"#)` : ''}
+        .send()
+        .await?
+        .text()
+        .await?;
+    println!("{}", res);
+    Ok(())
+}`;
+    } else if (currentSdkLang === 'java') {
+        code = `// Java 11+ (java.net.http.HttpClient)
+import java.net.URI;
+import java.net.http.*;
+
+public class RedVoxApiClient {
+    public static void main(String[] args) throws Exception {
+        HttpClient client = HttpClient.newHttpClient();
+        HttpRequest req = HttpRequest.newBuilder()
+            .uri(URI.create("${s.fullUrl}"))
+            .header("Content-Type", "application/json")
+            .${s.method === 'POST' ? `POST(HttpRequest.BodyPublishers.ofString(${JSON.stringify(bodyJson)}))` : 'GET()'}
+            .build();
+        HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
+        System.out.println(resp.body());
+    }
+}`;
+    } else if (currentSdkLang === 'csharp') {
+        code = `// C# (.NET 8 HttpClient)
+using System.Net.Http;
+using System.Text;
+
+using var client = new HttpClient();
+${s.method === 'POST'
+    ? `var content = new StringContent(${JSON.stringify(bodyJson)}, Encoding.UTF8, "application/json");\nvar resp = await client.PostAsync("${s.fullUrl}", content);`
+    : `var resp = await client.GetAsync("${s.fullUrl}");`}
+Console.WriteLine(await resp.Content.ReadAsStringAsync());`;
+    }
+
+    const pre = document.getElementById('sdkCodePre');
+    if (pre) pre.textContent = code;
+}
+
+async function executeTryItOut() {
+    const s = getEndpointSpec();
+    const wrap = document.getElementById('tryItResponseWrap');
+    const badge = document.getElementById('tryItStatusBadge');
+    const lat = document.getElementById('tryItLatency');
+    const pre = document.getElementById('tryItResponsePre');
+    wrap.classList.remove('d-none');
+    pre.textContent = 'Executing request...';
+    const t0 = performance.now();
+    try {
+        const opts = { method: s.method, headers: { 'Accept': 'application/json' } };
+        if (s.method === 'POST') {
+            opts.headers['Content-Type'] = 'application/json';
+            opts.body = s.body || '{}';
+        }
+        const resp = await fetch(s.path, opts);
+        const dt = Math.round(performance.now() - t0);
+        badge.textContent = `${resp.status} ${resp.statusText}`;
+        badge.className = 'badge ' + (resp.ok ? 'bg-success' : 'bg-danger');
+        lat.textContent = `${dt} ms`;
+        const txt = await resp.text();
+        try { pre.textContent = JSON.stringify(JSON.parse(txt), null, 2).slice(0, 8000); }
+        catch (_) { pre.textContent = txt.slice(0, 4000); }
+    } catch (err) {
+        badge.textContent = 'ERROR';
+        badge.className = 'badge bg-danger';
+        pre.textContent = String(err);
+    }
+}
+
+function copySdkSnippet() {
+    const pre = document.getElementById('sdkCodePre');
+    if (pre && navigator.clipboard) navigator.clipboard.writeText(pre.textContent);
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    renderSdkSnippet();
+    window.addEventListener('redvox-profile-updated', renderSdkSnippet);
+});
+</script>
 {% endblock %}

@@ -261,6 +261,11 @@ class AudioPacketMetadata:
         )
 
     def to_dict(self) -> Dict[str, Any]:
+        try:
+            from .profile_settings import format_timestamp_with_pattern
+            display_dt = format_timestamp_with_pattern(self.epoch_s)
+        except Exception:  # noqa: BLE001
+            display_dt = self.dt.strftime("%b %d, %Y %H:%M:%S UTC")
         return {
             "id": self.file_id,
             "filename": self.filename,
@@ -275,7 +280,7 @@ class AudioPacketMetadata:
             "timestamp_iso": self.dt.isoformat(),
             "formatted_date": self.dt.strftime("%Y-%m-%d"),
             "formatted_time": self.dt.strftime("%H:%M:%S UTC"),
-            "display_datetime": self.dt.strftime("%b %d, %Y %H:%M:%S UTC"),
+            "display_datetime": display_dt,
             "year": self.year,
             "month": self.month,
             "day": self.day,
@@ -854,6 +859,68 @@ def load_normalized_samples(meta: AudioPacketMetadata) -> np.ndarray:
     arr = np.nan_to_num(arr, copy=False)
     _SAMPLE_CACHE.put(key, arr)
     return arr
+
+
+def extract_audio_samples(file_path: Path) -> Tuple[np.ndarray, float]:
+    """
+    Extract raw float32 audio samples and sample rate (Hz) directly from a `.rdvxm` or `.rdvxz`
+    packet path (handling uncompressed API 1000 audio, compressed API 1000 audio via ffmpeg
+    fallback, and API 900 microphone sensors).
+    """
+    fp = Path(file_path)
+    ext = fp.suffix.lower()
+    if ext == ".rdvxm":
+        from redvox.api1000.wrapped_redvox_packet.wrapped_packet import WrappedRedvoxPacketM
+
+        p = WrappedRedvoxPacketM.from_compressed_path(str(fp))
+        s = p.get_sensors()
+        if s.has_audio():
+            aud = s.get_audio()
+            arr = np.nan_to_num(np.asarray(aud.get_samples().get_values(), dtype=np.float32), copy=False)
+            return arr, float(aud.get_sample_rate() or 0.0)
+        if s.has_compressed_audio():
+            ca = s.get_compressed_audio()
+            sr = float(ca.get_sample_rate() or 0.0)
+            raw_bytes = bytes(ca.get_audio_bytes() or b"")
+            if raw_bytes:
+                import subprocess
+                import tempfile
+
+                with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as tf_in:
+                    tf_in.write(raw_bytes)
+                    in_path = Path(tf_in.name)
+                out_path = in_path.with_suffix(".wav")
+                try:
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-i", str(in_path), "-ac", "1", str(out_path)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=True,
+                        timeout=20,
+                    )
+                    w_sr, w_pcm = wavfile.read(str(out_path))
+                    if w_pcm.dtype == np.int16:
+                        arr = w_pcm.astype(np.float32) / 32768.0
+                    else:
+                        arr = w_pcm.astype(np.float32)
+                    return np.nan_to_num(arr, copy=False), float(w_sr or sr)
+                finally:
+                    for tmp_p in (in_path, out_path):
+                        try:
+                            if tmp_p.exists():
+                                tmp_p.unlink()
+                        except OSError:
+                            pass
+        return np.zeros(0, dtype=np.float32), 0.0
+    if ext == ".rdvxz":
+        from redvox.api900 import reader
+
+        p = reader.read_rdvxz_file(str(fp))
+        if p.has_microphone_sensor():
+            mic = p.microphone_sensor()
+            arr = np.nan_to_num(np.asarray(mic.payload_values(), dtype=np.float32) / API900_FULL_SCALE, copy=False)
+            return arr, float(mic.sample_rate_hz() or 0.0)
+    return np.zeros(0, dtype=np.float32), 0.0
 
 
 def resample_audio(samples: np.ndarray, src_rate: float, dst_rate: float) -> np.ndarray:

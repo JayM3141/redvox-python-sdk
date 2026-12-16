@@ -257,10 +257,20 @@ def api_audio_catalog(request):
         items = audio_catalog.all_items()
         summary = audio_catalog.get_summary()
 
+    from .profile_settings import compute_data_driven_years, get_or_create_profile, serialize_profile
+
+    prof = get_or_create_profile()
+    prof_data = serialize_profile(prof)
+    years_info = compute_data_driven_years(station_ids=prof_data.get("station_ids") or None)
+
     overlaps = find_aligned_windows(items, min_devices=2)
     summary["overlap_windows_count"] = len(overlaps)
-    summary["cloud_authenticated"] = bool(request.session.get("rv_auth_token"))
-    summary["cloud_username"] = request.session.get("rv_username", "")
+    summary["data_years"] = years_info["data_years"]
+    summary["dynamic_years"] = years_info["selectable_years"]
+    summary["saved_station_ids"] = prof_data.get("station_ids", [])
+    summary["date_format"] = prof_data.get("date_format", "DD-MM-YYYY-HHmmss")
+    summary["cloud_authenticated"] = bool(request.session.get("rv_auth_token") or prof_data.get("is_connected"))
+    summary["cloud_username"] = request.session.get("rv_username") or prof_data.get("cloud_username", "")
     return JsonResponse({"success": True, **summary})
 
 

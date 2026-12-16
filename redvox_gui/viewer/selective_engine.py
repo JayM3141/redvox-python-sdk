@@ -124,19 +124,48 @@ def discover_remote_cloud_files(
     from redvox.cloud.client import chunk_time_range, cloud_client
     from redvox.cloud.data_api import DataRangeReqType
 
-    clean_stations = [str(s).strip() for s in station_ids if str(s).strip()]
+    from .profile_settings import get_or_create_profile, parse_station_ids
+
+    clean_stations = parse_station_ids(station_ids)
     if not clean_stations:
-        raise ValueError("Provide at least one RedVox Station ID to discover remote files.")
+        prof = get_or_create_profile()
+        if prof is not None:
+            clean_stations = parse_station_ids(prof.station_ids_json)
+    if not clean_stations:
+        raise ValueError("Provide at least one RedVox Station ID (or save Station IDs in your Profile) to discover remote files.")
 
     start_s, end_s, range_label = resolve_date_range(
         preset=preset, start=start, end=end, date=date, year=year, month=month, day=day
     )
     if start_s is None or end_s is None:
-        # For "all" against remote Cloud API, query the last 30 days unless explicit year/bounds given
+        # Dates are NOT a prerequisite: discover exact session bounds across ALL available data first!
+        disc_min: Optional[float] = None
+        disc_max: Optional[float] = None
+        try:
+            with cloud_client(cfg, timeout=20.0) as disc_client:
+                sess_resp = disc_client.request_session_models(id_uuids=clean_stations)
+                for s_obj in (getattr(sess_resp, "sessions", None) or []):
+                    timing = getattr(s_obj, "timing", None)
+                    if timing is not None:
+                        try:
+                            t0 = timing.first_data_dt().timestamp()
+                            t1 = timing.last_data_dt().timestamp()
+                            disc_min = t0 if disc_min is None else min(disc_min, t0)
+                            disc_max = t1 if disc_max is None else max(disc_max, t1)
+                        except Exception:  # noqa: BLE001
+                            pass
+        except Exception:  # noqa: BLE001
+            pass
+
         now_s = datetime.now(timezone.utc).timestamp()
-        start_s = start_s if start_s is not None else now_s - 30 * 86400
-        end_s = end_s if end_s is not None else now_s
-        range_label = "Remote Cloud Discovery (Last 30 Days)"
+        if disc_min is not None and disc_max is not None:
+            start_s = start_s if start_s is not None else disc_min
+            end_s = end_s if end_s is not None else (disc_max + 60.0)
+            range_label = "All Available Cloud Data"
+        else:
+            start_s = start_s if start_s is not None else now_s - 30 * 86400
+            end_s = end_s if end_s is not None else now_s
+            range_label = "Remote Cloud Discovery (Last 30 Days)"
 
     req_type_map = {
         "API_900": DataRangeReqType.API_900,

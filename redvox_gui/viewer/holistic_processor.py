@@ -613,6 +613,22 @@ def extract_holistic_packet_data(file_path: Path) -> Dict[str, Any]:
 
     extracted["sensor_events"] = sensor_events
     extracted["audio_metrics"] = _audio_metrics(extracted["audio_samples"], extracted["sample_rate_hz"])
+
+    # Attach 3D Device Orientation & Placement Inference + Electric Network Frequency (ENF) analysis
+    try:
+        from .device_orientation_engine import infer_device_orientation
+        extracted["device_orientation"] = infer_device_orientation(extracted, max_points=180)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Device orientation inference skipped: %s", exc)
+        extracted["device_orientation"] = {"available": False, "summary": {}}
+
+    try:
+        from .enf_engine import extract_enf_fluctuations
+        extracted["enf"] = extract_enf_fluctuations(extracted["audio_samples"], extracted["sample_rate_hz"], max_points=180)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("ENF extraction skipped: %s", exc)
+        extracted["enf"] = {"available": False, "detected": False, "summary": {}}
+
     extracted["canonical_stem"] = build_canonical_stem(
         station_id=extracted["station_id"],
         packet_start_epoch_us=extracted["packet_start_epoch_us"],

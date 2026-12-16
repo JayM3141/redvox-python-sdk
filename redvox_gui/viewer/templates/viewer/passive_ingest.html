@@ -230,9 +230,9 @@
                         </select>
                     </div>
                     <div class="col-md-2">
-                        <label class="form-label small fw-semibold mb-1">Year (All Years 2015–2026+)</label>
+                        <label class="form-label small fw-semibold mb-1">Data Year (Dynamic)</label>
                         <select v-model="filters.year" @change="loadPackets()" class="form-select form-select-sm">
-                            <option value="all">All Years</option>
+                            <option value="all">All Available Years</option>
                             <option v-for="y in status.available_years" :key="y" :value="y">{{ y }}</option>
                         </select>
                     </div>
@@ -597,6 +597,15 @@
                             <div class="col-md-4"><strong>Audio RMS / Peak:</strong> {{ selectedPacket.audio.rms_db }} dBFS / {{ selectedPacket.audio.peak }}</div>
                             <div class="col-md-4"><strong>Dominant Freq:</strong> {{ selectedPacket.audio.dominant_freq_hz }} Hz</div>
                             <div class="col-md-4"><strong>Engines:</strong> {{ selectedPacket.transcript.engine }} / {{ selectedPacket.transcript.diarization_engine }}</div>
+                            <div class="col-md-6" v-if="selectedPacket.device_orientation && selectedPacket.device_orientation.dominant_placement">
+                                <strong>3D Device Pose:</strong> <span class="badge bg-info text-dark">{{ selectedPacket.device_orientation.dominant_placement }}</span>
+                                <span class="text-muted">({{ selectedPacket.device_orientation.motion_state }} | {{ selectedPacket.device_orientation.compass_heading }})</span>
+                            </div>
+                            <div class="col-md-6" v-if="selectedPacket.enf && selectedPacket.enf.mean_hz">
+                                <strong>ENF Grid ({{ selectedPacket.enf.nominal_hz }} Hz):</strong>
+                                <span class="badge bg-warning text-dark">{{ selectedPacket.enf.mean_hz }} Hz</span>
+                                <span class="text-muted">(&sigma; {{ selectedPacket.enf.std_mhz }} mHz, SNR {{ selectedPacket.enf.mean_snr_db }} dB &bull; {{ selectedPacket.enf.quality_grade }})</span>
+                            </div>
                         </div>
 
                         <div class="mb-3 d-flex flex-wrap gap-2">
@@ -739,6 +748,15 @@ createApp({
         };
     },
     mounted() {
+        if (window.RedVoxProfile) {
+            const p = window.RedVoxProfile.get();
+            if (p.cloud_host) this.stationForm.cloud_host = p.cloud_host;
+            if (p.cloud_port) this.stationForm.cloud_port = p.cloud_port;
+            if (p.cloud_username) this.stationForm.cloud_username = p.cloud_username;
+            if (p.station_ids && p.station_ids.length && !this.stationForm.station_id) {
+                this.stationForm.station_id = p.station_ids[0];
+            }
+        }
         this.refreshAll();
         this.refreshTimer = setInterval(() => this.loadStatus(), 15000);
     },
@@ -752,6 +770,7 @@ createApp({
         },
         formatUtc(iso) {
             if (!iso) return '—';
+            if (window.RedVoxProfile) return window.RedVoxProfile.formatTimestamp(iso);
             return iso.replace('T', ' ').slice(0, 19) + ' UTC';
         },
         formatDur(sec) {

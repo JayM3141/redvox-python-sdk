@@ -37,7 +37,10 @@ mkdir -p \
     "${MEDIA_DIR}/data_windows" \
     "${MEDIA_DIR}/passive_ingest" \
     "${MEDIA_DIR}/inbox" \
-    "${MEDIA_DIR}/ml_models"
+    "${MEDIA_DIR}/ml_models" \
+    "${MEDIA_DIR}/enhanced_audio" \
+    "${MEDIA_DIR}/analysis_sessions" \
+    "${MEDIA_DIR}/generated"
 
 # Seed bundled RedVox API 900 & API 1000 sample packets on first boot if samples dir is empty
 if [ "${REDVOX_SEED_SAMPLES:-1}" != "0" ] && [ -d "/app/redvox/tests/test_data" ]; then

@@ -7,6 +7,13 @@ from .models import (
     SensorReadingRecord,
     AudioTranscript,
     SoundEventAnnotation,
+    VoiceProfile,
+    CorpusDocument,
+    MLModelArtifact,
+    ActiveLearningTask,
+    MLDriftSnapshot,
+    UserAppProfile,
+    EnhancedAudioTranscript,
 )
 
 for _model in (
@@ -17,6 +24,13 @@ for _model in (
     SensorReadingRecord,
     AudioTranscript,
     SoundEventAnnotation,
+    VoiceProfile,
+    CorpusDocument,
+    MLModelArtifact,
+    ActiveLearningTask,
+    MLDriftSnapshot,
+    UserAppProfile,
+    EnhancedAudioTranscript,
 ):
     try:
         admin.site.register(_model)

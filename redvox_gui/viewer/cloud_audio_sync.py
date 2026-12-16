@@ -32,42 +32,58 @@ _MKDIR_LOCK = threading.Lock()
 
 
 def resolve_cloud_credentials(request, body: Dict[str, Any]) -> Dict[str, Any]:
-    """Resolve RedVox Cloud connection parameters from request body, Django session, or env."""
+    """Resolve RedVox Cloud connection parameters from request body, Django session, persistent UserAppProfile, or env."""
+    from .profile_settings import decode_secret, get_or_create_profile, parse_station_ids
+
+    prof = get_or_create_profile()
+    prof_connected = bool(prof and prof.is_connected)
+
     host = (
         body.get("host")
-        or request.session.get("rv_host")
+        or (request.session.get("rv_host") if request is not None else None)
+        or (prof.cloud_host if prof else None)
         or os.environ.get("REDVOX_CLOUD_HOST")
         or os.environ.get("REDVOX_HOST")
         or "redvox.io"
     )
     port_raw = (
         body.get("port")
-        or request.session.get("rv_port")
+        or (request.session.get("rv_port") if request is not None else None)
+        or (prof.cloud_port if prof else None)
         or os.environ.get("REDVOX_CLOUD_PORT")
         or os.environ.get("REDVOX_PORT")
         or 8080
     )
     protocol = (
         body.get("protocol")
-        or request.session.get("rv_protocol")
+        or (request.session.get("rv_protocol") if request is not None else None)
+        or (prof.cloud_protocol if prof else None)
         or os.environ.get("REDVOX_CLOUD_PROTOCOL")
         or os.environ.get("REDVOX_PROTOCOL")
         or "https"
     )
     auth_token = (
         body.get("auth_token")
-        or request.session.get("rv_auth_token")
+        or (request.session.get("rv_auth_token") if request is not None else None)
+        or (prof.cloud_auth_token if prof_connected else None)
         or os.environ.get("REDVOX_AUTH_TOKEN")
         or ""
     ).strip()
     username = (
         body.get("username")
-        or request.session.get("rv_username")
+        or (request.session.get("rv_username") if request is not None else None)
+        or (prof.cloud_username if prof_connected else None)
         or os.environ.get("REDVOX_USERNAME")
         or ""
     ).strip()
-    password = (body.get("password") or os.environ.get("REDVOX_PASSWORD") or "").strip()
+    password = (
+        body.get("password")
+        or (decode_secret(prof.cloud_password_stored) if (prof_connected and not auth_token and prof.cloud_password_stored) else "")
+        or os.environ.get("REDVOX_PASSWORD")
+        or ""
+    ).strip()
     secret_token = (body.get("secret_token") or os.environ.get("REDVOX_SECRET_TOKEN") or None)
+    saved_stations = parse_station_ids(prof.station_ids_json) if prof is not None else []
 
     return {
         "host": str(host).strip(),
@@ -77,16 +93,19 @@ def resolve_cloud_credentials(request, body: Dict[str, Any]) -> Dict[str, Any]:
         "username": username,
         "password": password,
         "secret_token": secret_token,
+        "saved_station_ids": saved_stations,
     }
 
 
 def build_redvox_config(creds: Dict[str, Any], request=None):
     """
     Create an authenticated ``RedVoxConfig`` (obtaining an auth token if username/password
-    was supplied) and persist the active token into the Django session when available.
+    was supplied) and persist the active token into both the Django session AND persistent
+    ``UserAppProfile`` so one login authenticates across every page and session.
     """
     from redvox.cloud.client import cloud_client
     from redvox.cloud.config import RedVoxConfig
+    from .profile_settings import save_cloud_auth_to_profile
 
     auth_token = creds.get("auth_token") or ""
     host = creds["host"]
@@ -106,21 +125,31 @@ def build_redvox_config(creds: Dict[str, Any], request=None):
         with cloud_client(cfg, timeout=15.0) as client:
             auth_token = client.auth_token
 
-        if request is not None and auth_token:
-            request.session["rv_auth_token"] = auth_token
-            request.session["rv_username"] = creds["username"]
-            request.session["rv_host"] = host
-            request.session["rv_port"] = port
-            request.session["rv_protocol"] = protocol
+        if auth_token:
+            save_cloud_auth_to_profile(
+                request=request,
+                username=creds["username"],
+                password=creds["password"],
+                auth_token=auth_token,
+                host=host,
+                port=port,
+                protocol=protocol,
+                is_connected=True,
+            )
 
     if not auth_token:
         return None
 
     if request is not None and creds.get("auth_token"):
-        request.session["rv_auth_token"] = auth_token
-        request.session["rv_host"] = host
-        request.session["rv_port"] = port
-        request.session["rv_protocol"] = protocol
+        save_cloud_auth_to_profile(
+            request=request,
+            username=creds.get("username") or None,
+            auth_token=auth_token,
+            host=host,
+            port=port,
+            protocol=protocol,
+            is_connected=True,
+        )
 
     return RedVoxConfig.from_auth_token(
         auth_token=auth_token,
@@ -144,21 +173,34 @@ def _year_or_range_bounds_s(
     ISO/epoch ``start``/``end`` parameters into UTC epoch seconds bounds ``[start_s, end_s)``.
     """
     from datetime import timedelta
+    from .profile_settings import get_active_date_format, parse_user_datetime
 
+    active_fmt = get_active_date_format()
     start_s = parse_time_param(start)
+    if start_s is None and start not in (None, ""):
+        start_s = parse_user_datetime(start, active_fmt)
     end_s = parse_time_param(end)
+    if end_s is None and end not in (None, ""):
+        end_s = parse_user_datetime(end, active_fmt)
 
     date_str = str(date).strip() if date is not None else ""
     if date_str:
+        parsed_d = None
         try:
             d_clean = date_str[:10]
             day_dt = datetime.strptime(d_clean, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-            if start_s is None:
-                start_s = day_dt.timestamp()
-            if end_s is None:
-                end_s = (day_dt + timedelta(days=1)).timestamp()
-        except ValueError as exc:
-            raise ValueError(f"Invalid date '{date_str}'. Expected YYYY-MM-DD.") from exc
+            parsed_d = day_dt
+        except ValueError:
+            ep = parse_user_datetime(date_str, active_fmt)
+            if ep is not None:
+                dt_tmp = datetime.fromtimestamp(ep, tz=timezone.utc)
+                parsed_d = datetime(dt_tmp.year, dt_tmp.month, dt_tmp.day, tzinfo=timezone.utc)
+        if parsed_d is None:
+            raise ValueError(f"Invalid date '{date_str}'. Expected YYYY-MM-DD or {active_fmt}.")
+        if start_s is None:
+            start_s = parsed_d.timestamp()
+        if end_s is None:
+            end_s = (parsed_d + timedelta(days=1)).timestamp()
     elif year is not None and str(year).strip() not in ("", "ALL"):
         y = int(year)
         m_raw = str(month).strip() if month is not None else ""
@@ -253,6 +295,8 @@ def query_cloud_sessions(
             except Exception:  # noqa: BLE001
                 pass
 
+        from .profile_settings import format_timestamp_with_pattern, get_active_date_format
+        fmt_active = get_active_date_format()
         make = getattr(s, "make", "") or ""
         model = getattr(s, "model", "") or ""
         cloud_sessions_data.append({
@@ -269,6 +313,8 @@ def query_cloud_sessions(
             "end_epoch_s": s_end_s,
             "start_dt": start_dt_iso,
             "end_dt": end_dt_iso,
+            "start_formatted": format_timestamp_with_pattern(s_start_s, fmt_active) if s_start_s else "—",
+            "end_formatted": format_timestamp_with_pattern(s_end_s, fmt_active) if s_end_s else "—",
             "private": bool(getattr(s, "private", False)),
         })
 
@@ -296,14 +342,38 @@ def query_cloud_sessions(
                     "end_dt": datetime.fromtimestamp(ov_e, tz=timezone.utc).isoformat(),
                 })
 
+    sorted_years = sorted(years_seen)
+    sorted_stations = sorted(stations_seen)
+
+    # Persist discovered years & sessions into UserAppProfile so year selectors stay data-driven across all pages
+    try:
+        from .profile_settings import get_or_create_profile, parse_station_ids
+        from django.utils import timezone as dj_tz
+
+        prof = get_or_create_profile()
+        if prof is not None and (sorted_years or cloud_sessions_data):
+            prof.discovered_years_json = sorted(
+                {int(y) for y in (prof.discovered_years_json or []) if str(y).isdigit()} | set(sorted_years)
+            )
+            if sorted_stations:
+                prof.station_ids_json = parse_station_ids(list(prof.station_ids_json or []) + sorted_stations)
+            if cloud_sessions_data:
+                prof.discovered_sessions_json = cloud_sessions_data[:250]
+                prof.last_cloud_sync_at = dj_tz.now()
+            prof.save()
+    except Exception:  # noqa: BLE001
+        pass
+
     return {
         "status": "connected",
         "cloud_configured": True,
         "host": cfg.host,
         "total_remote_sessions": len(cloud_sessions_data),
         "total_remote_packets": total_packets,
-        "remote_stations": sorted(stations_seen),
-        "remote_years": sorted(years_seen),
+        "stations": sorted_stations,
+        "remote_stations": sorted_stations,
+        "available_years": sorted_years,
+        "remote_years": sorted_years,
         "remote_overlaps": remote_overlaps,
         "sessions": cloud_sessions_data,
     }
@@ -400,15 +470,45 @@ def sync_cloud_audio(
     from redvox.cloud.client import chunk_time_range, cloud_client
     from redvox.cloud.data_api import DataRangeReqType
 
-    clean_stations = [str(s).strip() for s in station_ids if str(s).strip()]
+    from .profile_settings import get_or_create_profile, parse_station_ids
+
+    clean_stations = parse_station_ids(station_ids)
+    if not clean_stations:
+        prof = get_or_create_profile()
+        if prof is not None:
+            clean_stations = parse_station_ids(prof.station_ids_json)
     if not clean_stations:
         raise ValueError("Provide at least one RedVox Station ID to sync from the RedVox server.")
 
     start_s, end_s = _year_or_range_bounds_s(
         year=year, month=month, day=day, date=date, start=start, end=end
     )
+    # Dates are NOT a prerequisite: when omitted, automatically discover all available session
+    # bounds from the RedVox Cloud API for the requested station(s)!
     if start_s is None or end_s is None:
-        raise ValueError("Provide a Date (YYYY-MM-DD), Year, or explicit Start and End timestamps for Cloud sync.")
+        discovered_min: Optional[int] = None
+        discovered_max: Optional[int] = None
+        try:
+            with cloud_client(cfg, timeout=20.0) as disc_client:
+                sess_resp = disc_client.request_session_models(id_uuids=clean_stations)
+                for s_obj in (getattr(sess_resp, "sessions", None) or []):
+                    timing = getattr(s_obj, "timing", None)
+                    if timing is not None:
+                        try:
+                            s0 = int(timing.first_data_dt().timestamp())
+                            s1 = int(timing.last_data_dt().timestamp())
+                            discovered_min = s0 if discovered_min is None else min(discovered_min, s0)
+                            discovered_max = s1 if discovered_max is None else max(discovered_max, s1)
+                        except Exception:  # noqa: BLE001
+                            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Auto-discovery of session time bounds note: %s", exc)
+
+        now_s = int(datetime.now(timezone.utc).timestamp())
+        if start_s is None:
+            start_s = discovered_min if discovered_min is not None else max(0, now_s - 30 * 86400)
+        if end_s is None:
+            end_s = (discovered_max + 60) if discovered_max is not None else now_s
     if end_s <= start_s:
         raise ValueError("End timestamp must be after Start timestamp.")
 

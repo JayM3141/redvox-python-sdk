@@ -203,15 +203,15 @@
                         </div>
                     </div>
 
-                    <!-- ALL-YEARS SELECTOR (2015 .. 2026, 2027+) -->
+                    <!-- DATA-DRIVEN DYNAMIC YEAR SELECTOR (Actual Available Years + Future-Proof 2028/2030/2040+) -->
                     <div class="p-3 rounded-3 bg-black bg-opacity-40 border border-secondary border-opacity-25 mb-3">
                         <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
                             <span class="text-info fw-semibold small text-uppercase font-mono">
-                                <i class="bi bi-calendar-range me-1"></i> Select Year (All Years Including 2026+)
+                                <i class="bi bi-calendar-range me-1"></i> Available Data Years (Dynamic &amp; Future-Proof)
                             </span>
                             <div class="d-flex align-items-center gap-2">
                                 <select v-model="selectedYear" class="form-select form-select-sm bg-dark text-white border-secondary font-mono" style="width: auto;">
-                                    <option value="ALL">All Years ([[ catalog.total_files ]] files)</option>
+                                    <option value="ALL">All Available Years ([[ catalog.total_files ]] files)</option>
                                     <option v-for="yr in selectableYearsDesc" :key="'opt-' + yr" :value="String(yr)">
                                         [[ yr ]] ([[ yearFileCount(yr) ]] files)
                                     </option>
@@ -754,6 +754,12 @@
                                             GPS: [[ ch.telemetry.location.lat ]], [[ ch.telemetry.location.lon ]]
                                             <span v-if="ch.telemetry.location.alt_m !== null"> ([[ ch.telemetry.location.alt_m ]]m)</span>
                                         </span>
+                                        <span v-if="ch.telemetry.device_orientation && ch.telemetry.device_orientation.dominant_placement" class="badge bg-info text-dark">
+                                            Pose: [[ ch.telemetry.device_orientation.dominant_placement ]] (R:[[ ch.telemetry.device_orientation.roll_deg_mean ]]&deg; P:[[ ch.telemetry.device_orientation.pitch_deg_mean ]]&deg; [[ ch.telemetry.device_orientation.compass_heading ]])
+                                        </span>
+                                        <span v-if="ch.telemetry.enf && ch.telemetry.enf.mean_hz" class="badge bg-warning text-dark">
+                                            ENF [[ ch.telemetry.enf.nominal_hz ]]Hz: [[ ch.telemetry.enf.mean_hz ]] Hz (SNR [[ ch.telemetry.enf.mean_snr_db ]] dB)
+                                        </span>
                                     </div>
                                     <div v-else class="text-secondary">Audio-only packets in this window</div>
                                 </div>
@@ -1005,9 +1011,9 @@
                             <input v-model="cloudForm.station_ids" type="text" class="form-control form-control-sm bg-dark text-white border-secondary font-mono" placeholder="e.g. 1637681016, 1637681017" />
                         </div>
                         <div class="col-md-3">
-                            <label class="form-label text-secondary small mb-1">Year</label>
+                            <label class="form-label text-secondary small mb-1">Year (Optional — leave blank for all data)</label>
                             <select v-model="cloudForm.year" class="form-select form-select-sm bg-dark text-white border-secondary font-mono">
-                                <option value="">Custom Range</option>
+                                <option value="">All Available Data / Custom Dates</option>
                                 <option v-for="yr in selectableYearsDesc" :key="'cyr-' + yr" :value="String(yr)">[[ yr ]]</option>
                             </select>
                         </div>
@@ -1169,10 +1175,19 @@ const app = createApp({
         const cloudLoading = ref(false);
         const cloudSyncing = ref(false);
         const cloudStatus = ref({});
+        const _initProf = (window.RedVoxProfile && window.RedVoxProfile.get()) || {};
         const cloudForm = ref({
-            host: 'redvox.io', port: 8080, protocol: 'https',
-            username: '', password: '', auth_token: '',
-            station_ids: '', year: '2026', start: '', end: '', api_type: 'API_900_1000'
+            host: _initProf.cloud_host || 'redvox.io',
+            port: _initProf.cloud_port || 8080,
+            protocol: _initProf.cloud_protocol || 'https',
+            username: _initProf.cloud_username || '',
+            password: '',
+            auth_token: '',
+            station_ids: _initProf.station_ids_str || '',
+            year: '',
+            start: '',
+            end: '',
+            api_type: 'API_900_1000'
         });
         const bulkExtracting = ref(false);
         const scrubberEl = ref(null);
@@ -1221,16 +1236,19 @@ const app = createApp({
         let mdOffsetAtStart = 0;
         let mdRafId = null;
 
-        // Computed properties
+        // Computed properties (Data-driven available years + future-proof dynamic years!)
         const selectableYearsDesc = computed(() => {
-            const yrs = catalog.value.selectable_years || [];
-            return [...yrs].sort((a, b) => b - a);
+            const profYrs = (window.RedVoxProfile && window.RedVoxProfile.get().discovered_years) || [];
+            const dyn = catalog.value.dynamic_years || catalog.value.available_years || [];
+            const merged = Array.from(new Set([...dyn, ...profYrs].map(Number).filter(n => !isNaN(n) && n >= 1970)));
+            if (!merged.length) merged.push(new Date().getUTCFullYear());
+            return merged.sort((a, b) => b - a);
         });
 
         const yearRangeLabel = computed(() => {
-            const yrs = catalog.value.selectable_years || [];
-            if (!yrs.length) return '2015–2026+';
-            return `${yrs[0]}–${yrs[yrs.length - 1]}+`;
+            const yrs = [...selectableYearsDesc.value].sort((a, b) => a - b);
+            if (!yrs.length) return String(new Date().getUTCFullYear());
+            return yrs.length === 1 ? `${yrs[0]} (dynamic)` : `${yrs[0]}–${yrs[yrs.length - 1]}`;
         });
 
         function yearFileCount(yr) {
@@ -2131,6 +2149,12 @@ const app = createApp({
             loadCatalog();
             startVisualizerLoop();
             window.addEventListener('keydown', handleKeydown);
+            window.addEventListener('redvox-profile-updated', (ev) => {
+                const p = ev.detail || {};
+                if (p.cloud_username) cloudForm.value.username = p.cloud_username;
+                if (p.cloud_host) cloudForm.value.host = p.cloud_host;
+                if (p.station_ids_str && !cloudForm.value.station_ids) cloudForm.value.station_ids = p.station_ids_str;
+            });
         });
 
         onUnmounted(() => {

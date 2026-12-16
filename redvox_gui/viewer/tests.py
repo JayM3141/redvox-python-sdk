@@ -373,7 +373,7 @@ class Phase6ComprehensiveTests(TestCase):
                 self.assertIn(response.status_code, [200, 302, 404])
 
 
-class SignalAnalysisUploadTests(SimpleTestCase):
+class SignalAnalysisUploadTests(TestCase):
     def test_manual_rdvxm_upload_renders_waveform_fft_hardware_and_sensors(self):
         td = Path(settings.REPO_ROOT) / 'redvox' / 'tests' / 'test_data'
         rdvxm_files = sorted(td.glob('*.rdvxm'))
@@ -389,12 +389,16 @@ class SignalAnalysisUploadTests(SimpleTestCase):
                 response = self.client.post('/analysis/', {'file': uploaded})
                 self.assertEqual(response.status_code, 200)
                 body = response.content.decode('utf-8', errors='replace')
-                self.assertNotIn('alert-danger', body)
-                self.assertNotIn('No file loaded', body)
-                self.assertIn('alt="Waveform"', body)
-                self.assertIn('alt="FFT Spectrum"', body)
-                self.assertIn('HARDWARE INFORMATION', body)
-                self.assertIn('All Sensor Data', body)
+                self.assertNotIn('<h6 class="alert-heading"><i class="bi bi-exclamation-triangle me-2"></i>Error</h6>', body)
+                self.assertNotIn('const INITIAL_ANALYSIS_SESSION = null;', body)
+                self.assertIn('id="plot_waveform"', body)
+                self.assertIn('id="plot_device_orientation_3d"', body)
+                self.assertIn('id="plot_enf_fluctuations"', body)
+                self.assertIn('"waveform":', body)
+                self.assertIn('"fft":', body)
+                self.assertIn('"hardware_info":', body)
+                self.assertIn('"device_orientation":', body)
+                self.assertIn('"enf":', body)
                 # Ensure analysis.html has balanced <div ...> / </div> inside <main>
                 main_html = body.split('<main')[1].split('</main>')[0]
                 self.assertEqual(main_html.count('<div'), main_html.count('</div>'))
@@ -402,11 +406,13 @@ class SignalAnalysisUploadTests(SimpleTestCase):
     def test_sample_query_param_and_empty_post_warning(self):
         r_sample = self.client.get('/analysis/?sample=example.rdvxm')
         self.assertEqual(r_sample.status_code, 200)
-        self.assertContains(r_sample, 'alt="Waveform"')
-        self.assertContains(r_sample, 'HARDWARE INFORMATION')
+        body = r_sample.content.decode('utf-8', errors='replace')
+        self.assertNotIn('const INITIAL_ANALYSIS_SESSION = null;', body)
+        self.assertIn('"waveform":', body)
+        self.assertIn('"hardware_info":', body)
 
         r_empty = self.client.post('/analysis/', {})
         self.assertEqual(r_empty.status_code, 200)
-        self.assertContains(r_empty, 'Please select a .rdvxm or .rdvxz file')
+        self.assertContains(r_empty, 'Please select one or more .rdvxm or .rdvxz files')
 
 

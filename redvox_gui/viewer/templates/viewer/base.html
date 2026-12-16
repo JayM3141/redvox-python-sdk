@@ -53,12 +53,40 @@
         .field-key { color: #6b7280; font-size: 0.78rem; width: 180px; min-width: 180px; font-weight: 500; }
         .field-val { font-size: 0.82rem; font-weight: 600; color: #111827; word-break: break-all; }
         .layout { display: flex; }
+        /* Global center alignment for table headers and column data */
+        table.table th, table.table td { text-align: center !important; vertical-align: middle !important; }
+        table.table th.text-start-force, table.table td.text-start-force { text-align: left !important; }
+        .rv-profile-pill {
+            background: rgba(255,255,255,0.1);
+            border: 1px solid rgba(255,255,255,0.2);
+            color: #f8fafc;
+            border-radius: 999px;
+            padding: 0.22rem 0.75rem;
+            font-size: 0.76rem;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+        .rv-profile-pill:hover { background: rgba(255,255,255,0.2); color: #fff; }
     </style>
 </head>
 <body>
-<nav class="navbar" role="navigation" aria-label="Main Navigation">
+<nav class="navbar d-flex align-items-center gap-2" role="navigation" aria-label="Main Navigation">
     <a class="navbar-brand py-2" href="/" aria-label="RedVox SDK GUI Home">Red<span>Vox</span> SDK &mdash; GUI</a>
-    <span class="text-white-50 small ms-auto" aria-label="SDK Version">v{% block nav_version %}{% endblock %}</span>
+    <div class="ms-auto d-flex align-items-center gap-2 flex-wrap py-1">
+        <button type="button" class="rv-profile-pill d-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#rvGlobalProfileModal" id="rvProfileNavBtn">
+            <span class="rounded-circle d-inline-block" style="width:8px;height:8px;background:{% if rv_connected %}#22c55e{% else %}#94a3b8{% endif %};"></span>
+            <span id="rvNavStatusText">
+                {% if rv_connected %}
+                    {{ rv_username|default:"Connected" }}{% if rv_station_ids %} &bull; {{ rv_station_ids|length }} Stn{% endif %}
+                {% else %}
+                    Profile / Sign In
+                {% endif %}
+            </span>
+            <span class="badge bg-dark border border-secondary text-info font-monospace" style="font-size:0.65rem;" id="rvNavFmtBadge">{{ rv_date_format|default:"DD-MM-YYYY-HHmmss" }}</span>
+            <i class="bi bi-gear-fill"></i>
+        </button>
+        <span class="text-white-50 small" aria-label="SDK Version">v{% block nav_version %}{% endblock %}</span>
+    </div>
 </nav>
 
 <div class="layout">
@@ -78,6 +106,10 @@
             <a href="{% url 'nextgen_player' %}" class="nav-link {% block nav_nextgen %}{% endblock %}" style="position: relative;">
                 <i class="bi bi-play-circle-fill" style="color: #00f2fe;"></i> Audio &amp; Multi-Device
                 <span class="badge rounded-pill bg-danger ms-auto" style="font-size: 0.62rem;">SYNC</span>
+            </a>
+            <a href="{% url 'audio_enhancer' %}" class="nav-link {% block nav_enhancer %}{% endblock %}">
+                <i class="bi bi-sliders2" style="color: #38bdf8;"></i> Audio Enhancer
+                <span class="badge rounded-pill bg-primary ms-auto" style="font-size: 0.60rem;">DSP</span>
             </a>
             <a href="{% url 'passive_ingest' %}" class="nav-link {% block nav_passive %}{% endblock %}">
                 <i class="bi bi-cpu-fill" style="color: #4ade80;"></i> Passive Auto-Ingest
@@ -123,6 +155,9 @@
             <a href="{% url 'samples' %}" class="nav-link {% block nav_samples %}{% endblock %}">
                 <i class="bi bi-folder2-open"></i> Sample Files
             </a>
+            <a href="/swagger/" target="_blank" class="nav-link">
+                <i class="bi bi-braces-asterisk"></i> Swagger API UI
+            </a>
             <a href="{% url 'api_info' %}" target="_blank" class="nav-link">
                 <i class="bi bi-braces"></i> API Info
             </a>
@@ -139,7 +174,361 @@
     </main>
 </div>
 
+<!-- Global Unified Profile, Multi-Station Auth & Date Format Settings Modal -->
+<div class="modal fade" id="rvGlobalProfileModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title fw-bold"><i class="bi bi-person-badge-fill text-danger me-2"></i>RedVox Profile, Unified Login &amp; Application Settings</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body small">
+                <div id="rvProfileAlert" class="alert d-none py-2 mb-3"></div>
+
+                <div class="row g-3">
+                    <!-- Left: Unified RedVox Cloud Sign-In (persisted across all pages & sessions) -->
+                    <div class="col-md-6">
+                        <div class="card border">
+                            <div class="card-header bg-light fw-bold">1. Unified RedVox Account &amp; Multi-Station IDs</div>
+                            <div class="card-body">
+                                <p class="text-muted mb-2" style="font-size:0.75rem;">
+                                    Log in once to authenticate across <strong>all pages</strong> (Cloud Connect, Audio Player, Selective Studio, Passive Auto-Ingest, Analysis). Saved persistently between sessions.
+                                </p>
+                                <div class="mb-2">
+                                    <label class="form-label fw-semibold mb-1">RedVox Email / Username</label>
+                                    <input type="text" id="rvProfEmail" class="form-control form-control-sm" placeholder="you@email.com">
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label fw-semibold mb-1">Password <span id="rvProfPwdHint" class="text-success fw-normal"></span></label>
+                                    <input type="password" id="rvProfPassword" class="form-control form-control-sm" placeholder="Enter password (stored for session persistence)">
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label fw-semibold mb-1">Or Bearer Auth Token</label>
+                                    <input type="password" id="rvProfToken" class="form-control form-control-sm font-monospace" placeholder="Optional if email/password entered">
+                                </div>
+                                <div class="row g-2 mb-2">
+                                    <div class="col-6">
+                                        <label class="form-label fw-semibold mb-1">Host</label>
+                                        <input type="text" id="rvProfHost" class="form-control form-control-sm" value="redvox.io">
+                                    </div>
+                                    <div class="col-3">
+                                        <label class="form-label fw-semibold mb-1">Port</label>
+                                        <input type="number" id="rvProfPort" class="form-control form-control-sm" value="8080">
+                                    </div>
+                                    <div class="col-3">
+                                        <label class="form-label fw-semibold mb-1">Proto</label>
+                                        <select id="rvProfProto" class="form-select form-select-sm">
+                                            <option value="https">HTTPS</option>
+                                            <option value="http">HTTP</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label fw-semibold mb-1">Saved Station IDs (Multiple Devices)</label>
+                                    <input type="text" id="rvProfStations" class="form-control form-control-sm font-monospace" placeholder="e.g. 1637681016, 1637681017, 1921929064">
+                                    <div class="form-text" style="font-size:0.7rem;">Comma or space separated. Pre-filled across all pages and monitored for auto-transcription.</div>
+                                </div>
+                                <div class="form-check form-switch mb-3">
+                                    <input class="form-check-input" type="checkbox" id="rvProfAutoTranscribe" checked>
+                                    <label class="form-check-label" for="rvProfAutoTranscribe">Auto-transcribe new/unprocessed Station ID files across sessions</label>
+                                </div>
+                                <div class="d-flex gap-2">
+                                    <button type="button" class="btn btn-danger btn-sm flex-grow-1 fw-semibold" onclick="window.RedVoxProfile.loginFromModal()">
+                                        <i class="bi bi-cloud-check me-1"></i> Connect &amp; Discover All Data
+                                    </button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="window.RedVoxProfile.logoutFromModal()">
+                                        Disconnect
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right: Custom Date/Time Format + Saved Custom Report Fields -->
+                    <div class="col-md-6">
+                        <div class="card border mb-3">
+                            <div class="card-header bg-light fw-bold">2. Custom Date &amp; Unix Timestamp Format</div>
+                            <div class="card-body">
+                                <div class="mb-2">
+                                    <label class="form-label fw-semibold mb-1">Format Preset</label>
+                                    <select id="rvProfDatePreset" class="form-select form-select-sm" onchange="document.getElementById('rvProfDateFmt').value=this.value; window.RedVoxProfile.updateDatePreview();">
+                                        {% for preset in rv_date_presets %}
+                                        <option value="{{ preset.id }}">{{ preset.label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label fw-semibold mb-1">Custom Format Pattern (tokens: YYYY, YY, MM, DD, HH, mm, ss, SSS)</label>
+                                    <input type="text" id="rvProfDateFmt" class="form-control form-control-sm font-monospace" value="DD-MM-YYYY-HHmmss" oninput="window.RedVoxProfile.updateDatePreview()">
+                                </div>
+                                <div class="p-2 rounded bg-light border font-monospace" style="font-size:0.74rem;">
+                                    Example <code>1921929064_1791672447852734</code> &rarr;
+                                    <strong class="text-danger" id="rvProfDatePreview">—</strong>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card border">
+                            <div class="card-header bg-light fw-bold">3. Saved Report &amp; Collage Custom Metadata</div>
+                            <div class="card-body">
+                                <div class="row g-2">
+                                    <div class="col-6">
+                                        <input type="text" id="rvRfProject" class="form-control form-control-sm" placeholder="Project / Study Title">
+                                    </div>
+                                    <div class="col-6">
+                                        <input type="text" id="rvRfAnalyst" class="form-control form-control-sm" placeholder="Analyst Name">
+                                    </div>
+                                    <div class="col-6">
+                                        <input type="text" id="rvRfOrg" class="form-control form-control-sm" placeholder="Organization">
+                                    </div>
+                                    <div class="col-6">
+                                        <input type="text" id="rvRfSite" class="form-control form-control-sm" placeholder="Site / Location">
+                                    </div>
+                                    <div class="col-6">
+                                        <input type="text" id="rvRfCase" class="form-control form-control-sm" placeholder="Case / Ref ID">
+                                    </div>
+                                    <div class="col-6">
+                                        <input type="text" id="rvRfEquip" class="form-control form-control-sm" placeholder="Equipment / Array Notes">
+                                    </div>
+                                    <div class="col-12">
+                                        <textarea id="rvRfNotes" class="form-control form-control-sm" rows="2" placeholder="Persistent analytical notes included in all chart collages &amp; PDF reports..."></textarea>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="window.RedVoxProfile.saveSettingsFromModal()">
+                    <i class="bi bi-save me-1"></i> Save Profile &amp; Preferences Across Sessions
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+window.REDVOX_INITIAL_PROFILE = {{ rv_profile_json|default:"{}"|safe }};
+window.RedVoxProfile = (function() {
+    let state = Object.assign({
+        is_connected: false,
+        cloud_username: '',
+        cloud_host: 'redvox.io',
+        cloud_port: 8080,
+        cloud_protocol: 'https',
+        station_ids: [],
+        station_ids_str: '',
+        date_format: 'DD-MM-YYYY-HHmmss',
+        chart_preferences: {},
+        custom_report_fields: {},
+        auto_transcribe_on_startup: true
+    }, window.REDVOX_INITIAL_PROFILE || {});
+
+    function extractEpochSeconds(input) {
+        if (input === null || input === undefined || input === '') return null;
+        if (typeof input === 'number') {
+            if (!isFinite(input) || input <= 0) return null;
+            if (input > 1e14) return input / 1e6;
+            if (input > 1e11) return input / 1e3;
+            return input;
+        }
+        const s = String(input).trim();
+        if (!s) return null;
+        if (/^\d+(\.\d+)?$/.test(s)) return extractEpochSeconds(Number(s));
+        const m13 = s.match(/(?:^|_)(\d{13,19})(?:\.[A-Za-z0-9]+|$)/);
+        if (m13) return extractEpochSeconds(Number(m13[1]));
+        const m10 = s.match(/(?:^|_)(\d{10})(?:\.[A-Za-z0-9]+|$)/);
+        if (m10) return extractEpochSeconds(Number(m10[1]));
+        const parsed = Date.parse(s);
+        return isNaN(parsed) ? null : parsed / 1000.0;
+    }
+
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function pad3(n) { return String(n).padStart(3, '0'); }
+
+    function formatTimestamp(input, customFmt) {
+        const ep = extractEpochSeconds(input);
+        if (ep === null) return (input === null || input === undefined || input === '') ? '—' : String(input);
+        const d = new Date(ep * 1000);
+        if (isNaN(d.getTime())) return String(input);
+        const fmt = (customFmt || state.date_format || 'DD-MM-YYYY-HHmmss').trim();
+        return fmt
+            .replace(/YYYY/g, String(d.getUTCFullYear()))
+            .replace(/YY/g, String(d.getUTCFullYear()).slice(-2))
+            .replace(/MM/g, pad2(d.getUTCMonth() + 1))
+            .replace(/DD/g, pad2(d.getUTCDate()))
+            .replace(/HH/g, pad2(d.getUTCHours()))
+            .replace(/mm/g, pad2(d.getUTCMinutes()))
+            .replace(/ss/g, pad2(d.getUTCSeconds()))
+            .replace(/SSS/g, pad3(d.getUTCMilliseconds()));
+    }
+
+    function showModalAlert(msg, isErr) {
+        const el = document.getElementById('rvProfileAlert');
+        if (!el) return;
+        el.className = 'alert py-2 mb-3 ' + (isErr ? 'alert-danger' : 'alert-success');
+        el.textContent = msg;
+        el.classList.remove('d-none');
+    }
+
+    function populateModal() {
+        const setVal = (id, v) => { const e = document.getElementById(id); if (e) e.value = v ?? ''; };
+        setVal('rvProfEmail', state.cloud_username || '');
+        setVal('rvProfHost', state.cloud_host || 'redvox.io');
+        setVal('rvProfPort', state.cloud_port || 8080);
+        setVal('rvProfProto', state.cloud_protocol || 'https');
+        setVal('rvProfStations', state.station_ids_str || (state.station_ids || []).join(', '));
+        const pwdHint = document.getElementById('rvProfPwdHint');
+        if (pwdHint) pwdHint.textContent = state.has_saved_password ? '(saved)' : '';
+        const autoChk = document.getElementById('rvProfAutoTranscribe');
+        if (autoChk) autoChk.checked = state.auto_transcribe_on_startup !== false;
+        setVal('rvProfDateFmt', state.date_format || 'DD-MM-YYYY-HHmmss');
+        const presetSel = document.getElementById('rvProfDatePreset');
+        if (presetSel) {
+            const match = Array.from(presetSel.options).some(o => o.value === state.date_format);
+            if (match) presetSel.value = state.date_format;
+        }
+        const rf = state.custom_report_fields || {};
+        setVal('rvRfProject', rf.project_title || '');
+        setVal('rvRfAnalyst', rf.analyst_name || '');
+        setVal('rvRfOrg', rf.organization || '');
+        setVal('rvRfSite', rf.site_location || '');
+        setVal('rvRfCase', rf.case_reference || '');
+        setVal('rvRfEquip', rf.equipment_notes || '');
+        setVal('rvRfNotes', rf.custom_notes || '');
+        updateDatePreview();
+    }
+
+    function updateNavPill() {
+        const stTxt = document.getElementById('rvNavStatusText');
+        const fmtBadge = document.getElementById('rvNavFmtBadge');
+        if (stTxt) {
+            const stCount = (state.station_ids || []).length;
+            stTxt.textContent = state.is_connected
+                ? ((state.cloud_username || 'Connected') + (stCount ? ` • ${stCount} Stn` : ''))
+                : 'Profile / Sign In';
+        }
+        if (fmtBadge) fmtBadge.textContent = state.date_format || 'DD-MM-YYYY-HHmmss';
+    }
+
+    function updateDatePreview() {
+        const inp = document.getElementById('rvProfDateFmt');
+        const out = document.getElementById('rvProfDatePreview');
+        if (inp && out) out.textContent = formatTimestamp('1921929064_1791672447852734', inp.value);
+    }
+
+    async function saveSettings(payload) {
+        const resp = await fetch('/api/profile/settings/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await resp.json();
+        if (data.success && data.profile) {
+            state = Object.assign({}, state, data.profile);
+            updateNavPill();
+            window.dispatchEvent(new CustomEvent('redvox-profile-updated', { detail: state }));
+        }
+        return data;
+    }
+
+    async function saveSettingsFromModal() {
+        const payload = {
+            cloud_username: document.getElementById('rvProfEmail')?.value || '',
+            cloud_host: document.getElementById('rvProfHost')?.value || 'redvox.io',
+            cloud_port: Number(document.getElementById('rvProfPort')?.value || 8080),
+            cloud_protocol: document.getElementById('rvProfProto')?.value || 'https',
+            station_ids: document.getElementById('rvProfStations')?.value || '',
+            auto_transcribe_on_startup: !!document.getElementById('rvProfAutoTranscribe')?.checked,
+            date_format: document.getElementById('rvProfDateFmt')?.value || 'DD-MM-YYYY-HHmmss',
+            custom_report_fields: {
+                project_title: document.getElementById('rvRfProject')?.value || '',
+                analyst_name: document.getElementById('rvRfAnalyst')?.value || '',
+                organization: document.getElementById('rvRfOrg')?.value || '',
+                site_location: document.getElementById('rvRfSite')?.value || '',
+                case_reference: document.getElementById('rvRfCase')?.value || '',
+                equipment_notes: document.getElementById('rvRfEquip')?.value || '',
+                custom_notes: document.getElementById('rvRfNotes')?.value || '',
+                extra_fields: (state.custom_report_fields && state.custom_report_fields.extra_fields) || []
+            }
+        };
+        const res = await saveSettings(payload);
+        if (res.success) {
+            showModalAlert('Profile settings & custom report fields saved across all pages and sessions!', false);
+        } else {
+            showModalAlert(res.error || 'Failed to save settings', true);
+        }
+    }
+
+    async function loginFromModal() {
+        const payload = {
+            username: document.getElementById('rvProfEmail')?.value || '',
+            password: document.getElementById('rvProfPassword')?.value || '',
+            auth_token: document.getElementById('rvProfToken')?.value || '',
+            host: document.getElementById('rvProfHost')?.value || 'redvox.io',
+            port: Number(document.getElementById('rvProfPort')?.value || 8080),
+            protocol: document.getElementById('rvProfProto')?.value || 'https',
+            station_ids: document.getElementById('rvProfStations')?.value || ''
+        };
+        showModalAlert('Connecting to RedVox Cloud and discovering available sessions...', false);
+        try {
+            const resp = await fetch('/api/profile/login/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await resp.json();
+            if (data.success && data.profile) {
+                state = Object.assign({}, state, data.profile);
+                populateModal();
+                updateNavPill();
+                window.dispatchEvent(new CustomEvent('redvox-profile-updated', { detail: state }));
+                showModalAlert(data.message || 'Connected across all pages!', false);
+            } else {
+                showModalAlert(data.error || 'Sign-in failed.', true);
+            }
+        } catch (err) {
+            showModalAlert('Network error: ' + err.message, true);
+        }
+    }
+
+    async function logoutFromModal() {
+        const resp = await fetch('/api/profile/logout/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ clear_saved_credentials: false })
+        });
+        const data = await resp.json();
+        if (data.success && data.profile) {
+            state = Object.assign({}, state, data.profile);
+            populateModal();
+            updateNavPill();
+            window.dispatchEvent(new CustomEvent('redvox-profile-updated', { detail: state }));
+            showModalAlert('Disconnected across all pages (saved email & station IDs retained for quick reconnect).', false);
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        populateModal();
+        const modalEl = document.getElementById('rvGlobalProfileModal');
+        if (modalEl) modalEl.addEventListener('show.bs.modal', populateModal);
+    });
+
+    return {
+        get: () => state,
+        formatTimestamp,
+        extractEpochSeconds,
+        saveSettings,
+        saveSettingsFromModal,
+        loginFromModal,
+        logoutFromModal,
+        updateDatePreview
+    };
+})();
+</script>
 {% block extra_js %}{% endblock %}
 </body>
 </html>

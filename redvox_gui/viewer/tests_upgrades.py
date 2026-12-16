@@ -1,0 +1,657 @@
+"""
+Comprehensive Verification Suite for RedVox Platform Upgrades:
+  1. Persistent UserAppProfile, Unified Single Login across pages, Multi-Station IDs & Custom Date Format
+  2. Dynamic Data-Driven & Future-Proof Years (2026, 2028, 2030, 2040+)
+  3. All 10 RedVox-Extensibility Audio Enhancement Plugins (EV Audio DSP, REPET, Order-16 LPC, FastICA/EASI, WWZ)
+  4. Standalone Audio Enhancer Control Panel (A/B WAV, Sequential Merge, Isolated EnhancedAudioTranscript)
+  5. Multi-Speaker (>2 Speakers) Diarization & Enrolled VoiceProfile Identity Tracking
+  6. Interactive 2D/3D Signal Analysis Studio (Multi-file, 80 Hz Browser Playback, ZIP/Collage/Heatmap/PDF Exports)
+  7. AI LLM NLP/NLU Executive Summary & Succinct 4-Page Customizable Holistic PDF Reports
+  8. Date-Optional Cloud Sync Discovery & Interactive Multi-Language Swagger/SDK Explorer on /cloud/
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import wave
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from .ai_summary_engine import generate_ai_executive_summary
+from .models import AudioTranscript, EnhancedAudioTranscript, MonitoredStation, UserAppProfile, VoiceProfile
+from .plugin_engine import compute_enhancement_metrics, get_plugin_registry
+from .profile_settings import (
+    compute_data_driven_years,
+    format_timestamp_with_pattern,
+    get_or_create_profile,
+    parse_user_datetime,
+    save_cloud_auth_to_profile,
+)
+from .transcription_engine import diarize_segments
+from .voice_intelligence import _extract_speaker_embedding_192, extract_non_accent_voice_profile
+
+
+def _make_test_rdvxm(
+    out_dir: Path,
+    station_id: str,
+    start_epoch_s: float,
+    sr: float = 8000.0,
+    duration_s: float = 2.0,
+    f0: float = 220.0,
+    include_sensors: bool = True,
+) -> Path:
+    from redvox.api1000.wrapped_redvox_packet.wrapped_packet import WrappedRedvoxPacketM
+
+    n = int(round(sr * duration_s))
+    t = np.arange(n, dtype=np.float64) / sr
+    rng = np.random.default_rng(abs(hash((station_id, int(start_epoch_s)))) % (2 ** 31))
+    sig = (
+        0.35 * np.sin(2.0 * np.pi * f0 * t)
+        + 0.18 * np.sin(2.0 * np.pi * (2.0 * f0) * t)
+        + 0.08 * np.sin(2.0 * np.pi * 637.0 * t)  # tonal fan interference
+        + rng.normal(0.0, 0.03, size=n)
+    ).astype(np.float32)
+
+    start_us = start_epoch_s * 1e6
+    pkt = WrappedRedvoxPacketM.new()
+    pkt.set_api(1000.0)
+    pkt.get_station_information().set_id(station_id).set_uuid(f"uuid-{station_id}").set_make("Google").set_model("Pixel 9 Pro")
+    pkt.get_timing_information().set_packet_start_mach_timestamp(start_us)
+    pkt.get_timing_information().set_packet_end_mach_timestamp((start_epoch_s + duration_s) * 1e6)
+
+    sensors = pkt.get_sensors()
+    aud = sensors.new_audio()
+    aud.set_sample_rate(sr).set_first_sample_timestamp(start_us).set_sensor_description("Primary Mic")
+    aud.get_samples().set_values(sig)
+
+    if include_sensors:
+        n_aux = max(10, int(duration_s * 10))
+        ts_aux = (start_epoch_s + np.arange(n_aux) / 10.0) * 1e6
+        baro = sensors.new_pressure()
+        baro.set_sensor_description("Barometer")
+        baro.get_timestamps().set_timestamps(ts_aux)
+        baro.get_samples().set_values(101.3 + 0.02 * np.sin(np.linspace(0, 6, n_aux)))
+
+        acc = sensors.new_accelerometer()
+        acc.set_sensor_description("Accelerometer")
+        acc.get_timestamps().set_timestamps(ts_aux)
+        acc.get_x_samples().set_values(0.1 * np.cos(np.linspace(0, 6, n_aux)))
+        acc.get_y_samples().set_values(0.05 * np.sin(np.linspace(0, 6, n_aux)))
+        acc.get_z_samples().set_values(9.81 + 0.03 * np.sin(np.linspace(0, 6, n_aux)))
+
+        loc = sensors.new_location()
+        loc.set_sensor_description("GPS")
+        loc.get_timestamps().set_timestamps(ts_aux[:5])
+        loc.get_latitude_samples().set_values(np.linspace(21.296, 21.297, 5))
+        loc.get_longitude_samples().set_values(np.linspace(-157.817, -157.816, 5))
+        loc.get_altitude_samples().set_values(np.linspace(15.0, 18.0, 5))
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fname = f"{station_id}_{int(round(start_us))}.rdvxm"
+    return Path(pkt.write_compressed_to_file(str(out_dir), filename=fname))
+
+
+class RedVoxPlatformUpgradesTests(TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.media_dir = Path(self._tmp.name)
+        self._override = override_settings(MEDIA_ROOT=self.media_dir)
+        self._override.enable()
+
+    def tearDown(self):
+        self._override.disable()
+        self._tmp.cleanup()
+
+    def test_custom_date_formatting_and_redvox_unix_filename(self):
+        # Exact user example: 1921929064_1791672447852734 -> DD-MM-YYYY-HHmmss
+        formatted = format_timestamp_with_pattern("1921929064_1791672447852734", "DD-MM-YYYY-HHmmss")
+        self.assertRegex(formatted, r"^\d{2}-\d{2}-\d{4}-\d{6}$")
+        # Epoch 1791672447.852734 is 2026-10-10 22:47:27 UTC
+        self.assertEqual(formatted, "10-10-2026-224727")
+        parsed_s = parse_user_datetime(formatted, "DD-MM-YYYY-HHmmss")
+        self.assertIsNotNone(parsed_s)
+        self.assertAlmostEqual(parsed_s, 1791672447.0, delta=1.0)
+
+        # API endpoint preview check
+        resp = self.client.get(reverse("api_profile_format_timestamp"), {
+            "value": "1921929064_1791672447852734",
+            "date_format": "DD-MM-YYYY-HHmmss",
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["formatted"], "10-10-2026-224727")
+
+    def test_persistent_profile_unified_auth_and_future_years(self):
+        # Save custom profile settings, multi-station IDs, and custom report fields
+        r_save = self.client.post(
+            reverse("api_profile_settings"),
+            json.dumps({
+                "date_format": "DD-MM-YYYY-HHmmss",
+                "station_ids": "1637681016, 1637681017, 1921929064",
+                "custom_report_fields": {
+                    "project_title": "Room Array Acoustic Study",
+                    "analyst_name": "Dr. J. McArthur",
+                    "extra_fields": [{"label": "Array Geometry", "value": "4-Corner 3D"}],
+                },
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(r_save.status_code, 200)
+        prof_data = r_save.json()["profile"]
+        self.assertEqual(prof_data["station_ids"], ["1637681016", "1637681017", "1921929064"])
+        self.assertEqual(prof_data["custom_report_fields"]["project_title"], "Room Array Acoustic Study")
+        # All 3 saved stations auto-synced into MonitoredStation for passive auto-transcription
+        self.assertEqual(MonitoredStation.objects.count(), 3)
+
+        # Persist unified login + future years (2028, 2030, 2040)
+        save_cloud_auth_to_profile(
+            username="jay.mcarthur.01@gmail.com",
+            password="secret-password",
+            auth_token="v2.public.testtoken1234567890",
+            host="redvox.io",
+            station_ids=["1637681016", "1637681017"],
+            discovered_years=[2026, 2028, 2030, 2040],
+            is_connected=True,
+        )
+        # New client session automatically hydrates unified login via middleware!
+        r_cat = self.client.get(reverse("api_audio_catalog"))
+        self.assertEqual(r_cat.status_code, 200)
+        d_cat = r_cat.json()
+        self.assertTrue(d_cat["cloud_authenticated"])
+        self.assertEqual(d_cat["cloud_username"], "jay.mcarthur.01@gmail.com")
+
+        # Data-driven future-proof years reflect 2026, 2028, 2030, 2040 dynamically
+        yrs = compute_data_driven_years()
+        for fy in (2026, 2028, 2030, 2040):
+            self.assertIn(fy, yrs["data_years"])
+            self.assertIn(fy, yrs["selectable_years"])
+
+        # Unified logout disconnects globally
+        r_out = self.client.post(reverse("api_profile_logout"), "{}", content_type="application/json")
+        self.assertEqual(r_out.status_code, 200)
+        self.assertFalse(r_out.json()["profile"]["is_connected"])
+
+    def test_all_extensibility_audio_enhancement_plugins(self):
+        reg = get_plugin_registry()
+        sr = 8000.0
+        t = np.arange(int(sr * 2.0), dtype=np.float64) / sr
+        rng = np.random.default_rng(7)
+        sig = (
+            0.35 * np.sin(2.0 * np.pi * 240.0 * t) * (0.5 + 0.5 * np.sin(2.0 * np.pi * 3.0 * t))
+            + 0.15 * np.sin(2.0 * np.pi * 637.0 * t)
+            + rng.normal(0.0, 0.06, size=t.size)
+        ).astype(np.float32)
+
+        transform_ids = [
+            "ev_wiener_spectral_subtractor",
+            "ev_multi_iter_speech_enhancer",
+            "ev_wiener_vad_eq",
+            "ev_tonal_repet_mmse_transient",
+            "ev_dynamics_compression_eq",
+            "ev_aggressive_lpc_extractor",
+            "ev_memory_efficient_chunked",
+            "ev_master_enhancer_chain",
+            "fastica_easi_bss",
+        ]
+        for pid in transform_ids:
+            plug = reg.get(pid)
+            self.assertIsNotNone(plug, f"Plugin {pid} missing from registry")
+            res = reg.run_pipeline(sig, sr, [{"plugin_id": pid, "params": {}}])
+            out = res["processed_samples"]
+            self.assertEqual(out.size, sig.size, f"Length mismatch for {pid}")
+            self.assertTrue(np.all(np.isfinite(out)), f"Non-finite output for {pid}")
+            self.assertTrue(res["provenance_sha256"])
+
+        # Test EASI algorithm variant explicitly
+        easi_res = reg.run_pipeline(sig, sr, [{"plugin_id": "fastica_easi_bss", "params": {"algorithm": "easi"}}])
+        self.assertTrue(np.all(np.isfinite(easi_res["processed_samples"])))
+
+        # Test Vibroacoustic & WWZ Feature Extractor
+        feats = reg.run_feature_plugin("vibroacoustic_wwz_metrics", sig, sr)
+        for key in ("rms_dbfs", "dba_relative", "spl_est_db", "sones_loudness", "crest_factor_db", "wwz_peak_hz"):
+            self.assertIn(key, feats)
+
+        # Verify enhancement comparison metrics
+        m = compute_enhancement_metrics(sig, easi_res["processed_samples"], sr)
+        self.assertIn("snr_delta_db", m)
+        self.assertEqual(len(m["output_sha256"]), 64)
+
+    def test_standalone_audio_enhancer_sequential_merge_and_isolated_transcript(self):
+        # Verify Audio Enhancer page loads
+        r_page = self.client.get(reverse("audio_enhancer"))
+        self.assertEqual(r_page.status_code, 200)
+
+        # Create 2 sequential .rdvxm files
+        base_s = datetime(2026, 8, 12, 10, 0, 0, tzinfo=timezone.utc).timestamp()
+        p1 = _make_test_rdvxm(self.media_dir / "src", "1637681016", base_s, sr=8000.0, duration_s=1.5)
+        p2 = _make_test_rdvxm(self.media_dir / "src", "1637681016", base_s + 1.5, sr=8000.0, duration_s=1.5)
+
+        u1 = SimpleUploadedFile(p1.name, p1.read_bytes(), content_type="application/octet-stream")
+        u2 = SimpleUploadedFile(p2.name, p2.read_bytes(), content_type="application/octet-stream")
+
+        r_proc = self.client.post(reverse("api_enhancer_process"), {
+            "files": [u1, u2],
+            "merge_sequential": "true",
+            "gap_mode": "skip",
+            "plugins_json": json.dumps([
+                {"plugin_id": "ev_tonal_repet_mmse_transient", "enabled": True, "params": {"mmse_iterations": 1}},
+                {"plugin_id": "ev_dynamics_compression_eq", "enabled": True, "params": {}},
+            ]),
+        })
+        self.assertEqual(r_proc.status_code, 200, r_proc.content)
+        d = r_proc.json()
+        self.assertTrue(d["success"])
+        self.assertTrue(d["is_merged"])
+        self.assertEqual(d["file_count"], 2)
+        self.assertAlmostEqual(d["duration_s"], 3.0, delta=0.25)
+
+        # Export merged enhanced WAV and ZIP bundle
+        uid = d["session_uid"]
+        r_wav = self.client.get(reverse("api_enhancer_export", args=[uid, "wav"]))
+        self.assertEqual(r_wav.status_code, 200)
+        self.assertTrue(r_wav.content.startswith(b"RIFF"))
+
+        r_zip = self.client.get(reverse("api_enhancer_export", args=[uid, "zip"]))
+        self.assertEqual(r_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+            names = zf.namelist()
+            self.assertIn("merged_enhanced.wav", names)
+            self.assertIn("SHA256SUMS.txt", names)
+
+        # Transcribe enhanced audio -> MUST save to EnhancedAudioTranscript and NEVER duplicate master AudioTranscript!
+        master_before = AudioTranscript.objects.count()
+        r_tr = self.client.post(
+            reverse("api_enhancer_transcribe"),
+            json.dumps({"session_uid": uid}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_tr.status_code, 200, r_tr.content)
+        dt = r_tr.json()
+        self.assertTrue(dt["success"])
+        self.assertTrue(dt["isolated_from_master_log"])
+        self.assertEqual(EnhancedAudioTranscript.objects.count(), 1)
+        self.assertEqual(AudioTranscript.objects.count(), master_before)
+
+    def test_multi_speaker_more_than_two_and_voice_profile_tracking(self):
+        sr = 8000
+        dur = 10.0
+        t = np.arange(int(sr * dur), dtype=np.float64) / sr
+        sig = np.zeros_like(t)
+
+        def _synth_voice(t_vec, f0, f1, f2):
+            env = 0.6 + 0.4 * np.sin(2.0 * np.pi * 3.2 * t_vec)
+            out = np.zeros_like(t_vec)
+            for k in range(1, 14):
+                fk = k * f0
+                if fk >= 3600:
+                    break
+                g = np.exp(-0.5 * ((fk - f1) / 110.0) ** 2) + 0.6 * np.exp(-0.5 * ((fk - f2) / 180.0) ** 2)
+                out += g * np.sin(2.0 * np.pi * fk * t_vec)
+            return (0.65 * env * out / max(float(np.max(np.abs(out))), 1e-6)).astype(np.float32)
+
+        # 4 distinctly different speakers (105 Hz, 175 Hz, 260 Hz, 355 Hz)
+        specs = [
+            (0.2, 2.0, 105.0, 420.0, 1050.0, "Alpha_Voice"),
+            (2.5, 4.3, 175.0, 620.0, 1550.0, "Beta_Voice"),
+            (4.8, 6.6, 260.0, 820.0, 2150.0, None),
+            (7.1, 8.9, 355.0, 980.0, 2750.0, None),
+        ]
+        raw_segs = []
+        for s0, s1, f0, f1, f2, prof_name in specs:
+            i0, i1 = int(s0 * sr), int(s1 * sr)
+            chunk = _synth_voice(t[i0:i1] - s0, f0, f1, f2)
+            sig[i0:i1] = chunk
+            raw_segs.append({"start_s": s0, "end_s": s1, "text": f"Utterance {f0}Hz", "confidence": 0.9})
+            if prof_name:
+                emb, eng = _extract_speaker_embedding_192(chunk, float(sr))
+                fp = extract_non_accent_voice_profile(chunk, float(sr))
+                VoiceProfile.objects.create(
+                    profile_name=prof_name,
+                    speaker_code=prof_name.upper(),
+                    embedding_engine=eng,
+                    embedding_json=[float(v) for v in emb],
+                    forensic_profile_json=fp,
+                )
+
+        diar_segs, summaries, eng_name = diarize_segments(sig.astype(np.float32), sr, raw_segs, max_speakers=12)
+        self.assertGreaterEqual(len(summaries), 3, f"Expected >=3 distinct speakers, got {summaries}")
+        self.assertEqual(eng_name, "spectral_cluster+voice_profile_tracking")
+        matched_names = {s.get("matched_profile_name") for s in summaries if s.get("matched_profile_name")}
+        self.assertIn("Alpha_Voice", matched_names)
+        self.assertIn("Beta_Voice", matched_names)
+
+    def test_interactive_signal_analysis_80hz_playback_and_all_exports(self):
+        # Create an 80 Hz infrasound .rdvxm AND an 8000 Hz multi-sensor .rdvxm
+        base_s = datetime(2026, 9, 15, 14, 0, 0, tzinfo=timezone.utc).timestamp()
+        p_80 = _make_test_rdvxm(self.media_dir / "src", "1921929064", base_s, sr=80.0, duration_s=3.0, f0=12.0)
+        p_8k = _make_test_rdvxm(self.media_dir / "src", "1637681016", base_s + 1.0, sr=8000.0, duration_s=2.0, f0=440.0)
+
+        u1 = SimpleUploadedFile(p_8k.name, p_8k.read_bytes(), content_type="application/octet-stream")
+        u2 = SimpleUploadedFile(p_80.name, p_80.read_bytes(), content_type="application/octet-stream")
+
+        r_an = self.client.post(reverse("api_analysis_interactive"), {"files": [u1, u2]})
+        self.assertEqual(r_an.status_code, 200, r_an.content)
+        data = r_an.json()
+        self.assertTrue(data["success"])
+        self.assertEqual(data["file_count"], 2)
+        sid = data["session_id"]
+
+        # Verify browser-playable WAV rate is >= 8000 Hz even for the 80 Hz packet!
+        f_80 = next(f for f in data["files"] if f["metadata"]["station_id"] == "1921929064")
+        self.assertTrue(f_80["audio_url"].endswith(".wav"))
+        self.assertGreaterEqual(f_80["metadata"]["wav_sample_rate_hz"], 8000)
+
+        # Verify 2D/3D spectrogram, correlation heatmap, 3D spatial & ML events present
+        f_8k = next(f for f in data["files"] if f["metadata"]["station_id"] == "1637681016")
+        self.assertTrue(len(f_8k["spectrogram"]["z_db"]) > 0)
+        self.assertGreaterEqual(len(f_8k["correlation"]["labels"]), 2)
+        self.assertTrue(len(f_8k["spatial_3d"]) > 0)
+
+        # Test all 4 visual/report exports: Heatmap PNG, ZIP of separate PNGs, Single Collage PNG, AI PDF Report
+        r_hm = self.client.get(reverse("api_analysis_heatmap_png"), {"session_id": sid, "colorscale": "Plasma"})
+        self.assertEqual(r_hm.status_code, 200)
+        self.assertTrue(r_hm.content.startswith(b"\x89PNG"))
+
+        r_zip = self.client.get(reverse("api_analysis_export_zip"), {"session_id": sid, "colorscale": "Viridis"})
+        self.assertEqual(r_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+            names = zf.namelist()
+            self.assertIn("01_waveform.png", names)
+            self.assertIn("03_spectrogram_2d.png", names)
+            self.assertIn("05_correlation_heatmap.png", names)
+
+        r_col = self.client.get(reverse("api_analysis_export_collage"), {"session_id": sid, "colorscale": "Turbo"})
+        self.assertEqual(r_col.status_code, 200)
+        self.assertTrue(r_col.content.startswith(b"\x89PNG"))
+
+        r_pdf = self.client.get(reverse("api_analysis_export_pdf"), {"session_id": sid, "colorscale": "Magma"})
+        self.assertEqual(r_pdf.status_code, 200)
+        self.assertTrue(r_pdf.content.startswith(b"%PDF-"))
+        self.assertGreater(len(r_pdf.content), 8000)
+
+    def test_ai_nlu_executive_summary_and_cloud_page_multilang_swagger(self):
+        summary = generate_ai_executive_summary({
+            "scope": "range",
+            "file_count": 4,
+            "stations": ["1637681016", "1637681017"],
+            "devices": ["Google Pixel 9 Pro"],
+            "total_duration_s": 120.5,
+            "sample_rate_hz": 48000.0,
+            "mean_rms_db": -24.3,
+            "mean_dominant_freq_hz": 512.0,
+            "sensor_types": ["audio", "pressure", "accelerometer"],
+            "ml_event_frequencies": [{"label": "Speech", "occurrences": 14, "max_confidence": 0.94}],
+            "strong_correlations": [{"sensor_a": "audio", "sensor_b": "accelerometer_z", "r": 0.78}],
+            "speakers": [{"speaker": "Alpha (SPEAKER_01)", "turn_count": 5, "matched_profile_name": "Alpha"}],
+            "geolocated_points": 4,
+            "custom_fields": {"project_title": "Acoustic Profiling"},
+        }, allow_external_llm=False)
+        self.assertIn("Acoustic Profiling", summary["overview"])
+        self.assertTrue(any("Speech" in b for b in summary["bullets"]))
+
+        # Verify /cloud/ renders interactive Swagger UI & all required multi-language SDK tabs
+        r_cloud = self.client.get(reverse("cloud"))
+        self.assertEqual(r_cloud.status_code, 200)
+        html = r_cloud.content.decode("utf-8")
+        for kw in ("Swagger", "Python", "cURL", "Node.js", "Julia", "Go", "Rust", "Java", "C#", "text-align: center"):
+            self.assertIn(kw, html)
+
+    def test_date_optional_cloud_sync_discovers_bounds(self):
+        from redvox.cloud.config import RedVoxConfig
+        from .cloud_audio_sync import sync_cloud_audio
+
+        pkt_path = _make_test_rdvxm(
+            self.media_dir / "src", "20269001",
+            datetime(2028, 3, 10, 12, 0, 0, tzinfo=timezone.utc).timestamp(),
+            sr=8000.0, duration_s=1.0,
+        )
+        pkt_bytes = pkt_path.read_bytes()
+
+        fake_sess = SimpleNamespace(
+            id="20269001",
+            timing=SimpleNamespace(
+                first_data_dt=lambda: datetime(2028, 3, 10, 12, 0, 0, tzinfo=timezone.utc),
+                last_data_dt=lambda: datetime(2028, 3, 10, 12, 1, 0, tzinfo=timezone.utc),
+            ),
+        )
+        mock_client = MagicMock()
+        mock_client.request_session_models.return_value = SimpleNamespace(sessions=[fake_sess])
+        mock_client.request_data_range.return_value = SimpleNamespace(
+            signed_urls=[f"https://s3.amazonaws.com/rdvxdata/2028/03/10/{pkt_path.name}?X-Amz-Algorithm=AWS4"]
+        )
+        mock_cm = MagicMock()
+        mock_cm.__enter__.return_value = mock_client
+        mock_cm.__exit__.return_value = False
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = pkt_bytes
+
+        cfg = RedVoxConfig.from_auth_token("tok-123", protocol="https", host="redvox.io", port=8080)
+        with patch("redvox.cloud.client.cloud_client", return_value=mock_cm), \
+             patch("viewer.cloud_audio_sync.requests.get", return_value=mock_resp):
+            # Call sync_cloud_audio with NO year, NO start, NO end!
+            res = sync_cloud_audio(cfg, station_ids=["20269001"])
+            self.assertEqual(res["downloaded_files"], 1)
+            self.assertTrue(res["start_iso"].startswith("2028-03-10"))
+
+    def test_device_orientation_3d_ahrs_fusion_posture_and_png(self):
+        from redvox.api1000.wrapped_redvox_packet.wrapped_packet import WrappedRedvoxPacketM
+        from .device_orientation_engine import infer_device_orientation, render_3d_phone_matplotlib_png
+        from .holistic_processor import extract_holistic_packet_data
+
+        sr = 8000.0
+        dur = 4.0
+        start_s = datetime(2026, 10, 1, 9, 0, 0, tzinfo=timezone.utc).timestamp()
+        start_us = start_s * 1e6
+        n_imu = 80
+        t_imu = np.linspace(0.0, dur, n_imu)
+        ts_imu = (start_s + t_imu) * 1e6
+
+        # Smooth rotation from Face-Up Flat (0..1.5s) -> Upright Portrait (2.5..4.0s)
+        theta = np.clip((t_imu - 1.5) / 1.0, 0.0, 1.0) * (np.pi / 2.0)
+        ax = np.zeros(n_imu)
+        ay = 9.81 * np.sin(theta)
+        az = 9.81 * np.cos(theta)
+        wx = np.gradient(theta, t_imu)
+        wy = np.zeros(n_imu)
+        wz = np.zeros(n_imu)
+
+        pkt = WrappedRedvoxPacketM.new()
+        pkt.set_api(1000.0)
+        pkt.get_station_information().set_id("20268801").set_uuid("uuid-ori").set_make("Google").set_model("Pixel 9 Pro")
+        pkt.get_timing_information().set_packet_start_mach_timestamp(start_us)
+        pkt.get_timing_information().set_packet_end_mach_timestamp((start_s + dur) * 1e6)
+        s = pkt.get_sensors()
+        aud = s.new_audio()
+        aud.set_sample_rate(sr).set_first_sample_timestamp(start_us)
+        aud.get_samples().set_values(np.zeros(int(sr * dur), dtype=np.float32))
+
+        acc = s.new_accelerometer()
+        acc.get_timestamps().set_timestamps(ts_imu)
+        acc.get_x_samples().set_values(ax)
+        acc.get_y_samples().set_values(ay)
+        acc.get_z_samples().set_values(az)
+
+        gyr = s.new_gyroscope()
+        gyr.get_timestamps().set_timestamps(ts_imu)
+        gyr.get_x_samples().set_values(wx)
+        gyr.get_y_samples().set_values(wy)
+        gyr.get_z_samples().set_values(wz)
+
+        mag = s.new_magnetometer()
+        mag.get_timestamps().set_timestamps(ts_imu)
+        mag.get_x_samples().set_values(np.full(n_imu, 25.0))
+        mag.get_y_samples().set_values(np.full(n_imu, 5.0))
+        mag.get_z_samples().set_values(np.full(n_imu, -40.0))
+
+        ori_dir = self.media_dir / "ori"
+        ori_dir.mkdir(parents=True, exist_ok=True)
+        out_p = Path(pkt.write_compressed_to_file(str(ori_dir), filename="20268801_ori.rdvxm"))
+        hol = extract_holistic_packet_data(out_p)
+        ori = infer_device_orientation(hol)
+        self.assertTrue(ori["available"])
+        self.assertIn("gyroscope", ori["sensors_used"])
+        self.assertIn("accelerometer", ori["sensors_used"])
+        self.assertIn("magnetometer", ori["sensors_used"])
+        self.assertIn("Face-Up", ori["placement_series"][0])
+        self.assertIn("Portrait", ori["placement_series"][-1])
+        self.assertGreater(ori["tilt_deg"][-1] - ori["tilt_deg"][0], 55.0)
+        self.assertGreaterEqual(ori["summary"]["handling_event_count"], 1)
+
+        png = render_3d_phone_matplotlib_png(ori, time_s=2.0)
+        self.assertTrue(png.startswith(b"\x89PNG"))
+
+        # Feature plugin check
+        reg = get_plugin_registry()
+        feats = reg.run_feature_plugin("device_orientation_pose", hol["audio_samples"], sr, sensor_data=hol["ml_sensor_data"])
+        self.assertEqual(feats["orientation_available"], 1.0)
+
+    def test_enf_50hz_60hz_fluctuations_discontinuity_and_cross_file_correlation(self):
+        from .enf_engine import compute_cross_file_enf_correlation, extract_enf_fluctuations
+
+        sr = 8000.0
+        dur = 10.0
+        n = int(sr * dur)
+        t = np.arange(n, dtype=np.float64) / sr
+        rng = np.random.default_rng(123)
+
+        # 50 Hz mains ENF drifting smoothly + sudden +130 mHz splice discontinuity at t = 5.0s
+        f_inst_50 = 49.97 + 0.04 * np.sin(2.0 * np.pi * 0.12 * t) + np.where(t >= 5.0, 0.13, 0.0)
+        phase_50 = 2.0 * np.pi * np.cumsum(f_inst_50) / sr
+        sig_50 = (
+            0.25 * np.sin(phase_50)
+            + 0.15 * np.sin(2.0 * phase_50)
+            + 0.08 * np.sin(3.0 * phase_50)
+            + rng.normal(0.0, 0.04, size=n)
+        ).astype(np.float32)
+
+        res50 = extract_enf_fluctuations(sig_50, sr)
+        self.assertTrue(res50["available"])
+        self.assertTrue(res50["detected"])
+        self.assertEqual(res50["nominal_hz"], 50)
+        self.assertAlmostEqual(res50["summary"]["mean_hz"], 50.035, delta=0.06)
+        self.assertGreaterEqual(res50["summary"]["peak_harmonic_snr_db"], 10.0)
+        self.assertGreaterEqual(res50["summary"]["discontinuity_count"], 1)
+
+        # Second device recording the exact same 50 Hz ENF trajectory (different background noise)
+        sig_50_b = (
+            0.22 * np.sin(phase_50 + 0.4)
+            + 0.14 * np.sin(2.0 * phase_50 + 0.8)
+            + rng.normal(0.0, 0.05, size=n)
+        ).astype(np.float32)
+        res50_b = extract_enf_fluctuations(sig_50_b, sr)
+        xcorr = compute_cross_file_enf_correlation([
+            {"filename": "devA.rdvxm", "metadata": {"station_id": "A"}, "enf": res50},
+            {"filename": "devB.rdvxm", "metadata": {"station_id": "B"}, "enf": res50_b},
+        ])
+        self.assertEqual(len(xcorr), 1)
+        self.assertGreaterEqual(xcorr[0]["pearson_r"], 0.75)
+
+        # 60 Hz mains ENF auto-detection
+        f_inst_60 = 60.02 - 0.03 * np.cos(2.0 * np.pi * 0.1 * t)
+        phase_60 = 2.0 * np.pi * np.cumsum(f_inst_60) / sr
+        sig_60 = (0.25 * np.sin(phase_60) + 0.12 * np.sin(2.0 * phase_60) + rng.normal(0.0, 0.03, size=n)).astype(np.float32)
+        res60 = extract_enf_fluctuations(sig_60, sr)
+        self.assertTrue(res60["detected"])
+        self.assertEqual(res60["nominal_hz"], 60)
+
+        # 80 Hz infrasound cleanly reports sub-Nyquist unavailability
+        res80 = extract_enf_fluctuations(np.zeros(400, dtype=np.float32), 80.0)
+        self.assertFalse(res80["available"])
+
+        # Feature plugin check
+        reg = get_plugin_registry()
+        feats = reg.run_feature_plugin("enf_forensic_fluctuations", sig_50, sr)
+        self.assertEqual(feats["enf_detected"], 1.0)
+        self.assertEqual(feats["enf_nominal_hz"], 50.0)
+
+    def test_signal_analysis_orientation_enf_exports_redpandas_and_pdf(self):
+        from redvox.api1000.wrapped_redvox_packet.wrapped_packet import WrappedRedvoxPacketM
+        from .audio_engine import parse_packet_metadata
+        from .redpandas_engine import build_redpandas_master_and_merged_sensors
+
+        sr = 8000.0
+        dur = 5.0
+        start_s = datetime(2026, 10, 5, 11, 0, 0, tzinfo=timezone.utc).timestamp()
+        start_us = start_s * 1e6
+        n = int(sr * dur)
+        t = np.arange(n, dtype=np.float64) / sr
+        sig = (0.3 * np.sin(2.0 * np.pi * 50.02 * t) + 0.15 * np.sin(2.0 * np.pi * 100.04 * t) + 0.1 * np.sin(2.0 * np.pi * 300.0 * t)).astype(np.float32)
+
+        pkt = WrappedRedvoxPacketM.new()
+        pkt.set_api(1000.0)
+        pkt.get_station_information().set_id("20267701").set_uuid("uuid-enf").set_make("Apple").set_model("iPhone 16")
+        pkt.get_timing_information().set_packet_start_mach_timestamp(start_us)
+        pkt.get_timing_information().set_packet_end_mach_timestamp((start_s + dur) * 1e6)
+        s = pkt.get_sensors()
+        aud = s.new_audio()
+        aud.set_sample_rate(sr).set_first_sample_timestamp(start_us)
+        aud.get_samples().set_values(sig)
+
+        n_aux = 50
+        ts_aux = (start_s + np.linspace(0, dur, n_aux)) * 1e6
+        acc = s.new_accelerometer()
+        acc.get_timestamps().set_timestamps(ts_aux)
+        acc.get_x_samples().set_values(np.zeros(n_aux))
+        acc.get_y_samples().set_values(np.full(n_aux, 0.2))
+        acc.get_z_samples().set_values(np.full(n_aux, 9.8))
+        gyr = s.new_gyroscope()
+        gyr.get_timestamps().set_timestamps(ts_aux)
+        gyr.get_x_samples().set_values(0.05 * np.sin(np.linspace(0, 4, n_aux)))
+        gyr.get_y_samples().set_values(np.zeros(n_aux))
+        gyr.get_z_samples().set_values(np.zeros(n_aux))
+        baro = s.new_pressure()
+        baro.get_timestamps().set_timestamps(ts_aux)
+        baro.get_samples().set_values(101.3 + 0.01 * np.sin(np.linspace(0, 4, n_aux)))
+
+        src_dir = self.media_dir / "src"
+        src_dir.mkdir(parents=True, exist_ok=True)
+        p_file = Path(pkt.write_compressed_to_file(str(src_dir), filename="20267701_enf.rdvxm"))
+        up = SimpleUploadedFile(p_file.name, p_file.read_bytes(), content_type="application/octet-stream")
+
+        r_an = self.client.post(reverse("api_analysis_interactive"), {"files": [up]})
+        self.assertEqual(r_an.status_code, 200, r_an.content)
+        d = r_an.json()
+        sid = d["session_id"]
+        f0 = d["files"][0]
+        self.assertTrue(f0["device_orientation"]["available"])
+        self.assertTrue(f0["enf"]["available"])
+        self.assertEqual(f0["enf"]["nominal_hz"], 50)
+
+        # Standalone 3D Orientation PNG + ENF PNG + ZIP + 5-Page AI PDF exports
+        r_ori = self.client.get(reverse("api_analysis_orientation_png"), {"session_id": sid, "time_s": "1.5"})
+        self.assertEqual(r_ori.status_code, 200)
+        self.assertTrue(r_ori.content.startswith(b"\x89PNG"))
+
+        r_enf = self.client.get(reverse("api_analysis_enf_png"), {"session_id": sid})
+        self.assertEqual(r_enf.status_code, 200)
+        self.assertTrue(r_enf.content.startswith(b"\x89PNG"))
+
+        r_zip = self.client.get(reverse("api_analysis_export_zip"), {"session_id": sid})
+        self.assertEqual(r_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+            self.assertIn("07_device_orientation_3d.png", zf.namelist())
+            self.assertIn("08_enf_fluctuations.png", zf.namelist())
+
+        r_pdf = self.client.get(reverse("api_analysis_export_pdf"), {"session_id": sid})
+        self.assertEqual(r_pdf.status_code, 200)
+        self.assertTrue(r_pdf.content.startswith(b"%PDF-"))
+
+        # RedPandas master & merged sensor DataFrames include Orientation & ENF columns
+        meta = parse_packet_metadata(p_file)
+        self.assertIsNotNone(meta)
+        rp = build_redpandas_master_and_merged_sensors([meta], grid_hz=1.0, include_yamnet=False)
+        for col in ("enf_nominal_hz", "enf_mean_hz", "enf_snr_db", "device_placement", "roll_deg_mean", "pitch_deg_mean", "tilt_deg_mean"):
+            self.assertIn(col, rp["master_df"].columns)
+        for col in ("roll_deg", "pitch_deg", "yaw_deg", "tilt_deg", "enf_hz", "enf_dev_mhz"):
+            self.assertIn(col, rp["merged_sensors_df"].columns)

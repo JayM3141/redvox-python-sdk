@@ -10,7 +10,7 @@ import subprocess
 import uuid
 from pathlib import Path
 from typing import Optional
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone as dt_timezone, timedelta
 from pprint import pformat
 
 import numpy as np
@@ -759,38 +759,66 @@ def _resolve_sample_file_path(sample_name: str) -> Optional[Path]:
 
 
 def analysis(request):
-    context = {}
+    from .views_analysis import (
+        SUPPORTED_COLORSCALES,
+        _analysis_sessions_dir,
+        analyze_single_packet_interactive,
+    )
+    from .profile_settings import (
+        get_active_date_format,
+        get_saved_chart_preferences,
+        get_saved_custom_report_fields,
+    )
+
+    date_fmt = get_active_date_format()
+    context = {
+        'colorscales_json': json.dumps(list(SUPPORTED_COLORSCALES.keys())),
+        'chart_prefs_json': json.dumps(get_saved_chart_preferences()),
+        'custom_report_fields_json': json.dumps(get_saved_custom_report_fields()),
+    }
+    analyzed_files = []
+
     if request.method == 'POST':
-        uploaded = request.FILES.get('file')
-        if not uploaded:
-            context['warning'] = 'Please select a .rdvxm or .rdvxz file before clicking Analyze.'
+        uploads = request.FILES.getlist('files') or request.FILES.getlist('file')
+        if not uploads:
+            context['warning'] = 'Please select one or more .rdvxm or .rdvxz files before clicking Analyze.'
             return render(request, 'viewer/analysis.html', context)
 
-        filename = uploaded.name
-        ext = Path(filename).suffix.lower()
-
-        if ext not in ('.rdvxz', '.rdvxm'):
+        first_upload = uploads[0]
+        first_ext = Path(first_upload.name).suffix.lower()
+        if first_ext not in ('.rdvxz', '.rdvxm'):
             context['error'] = 'Signal analysis requires .rdvxz or .rdvxm files.'
             return render(request, 'viewer/analysis.html', context)
 
-        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-            for chunk in uploaded.chunks():
-                tmp.write(chunk)
-            tmp_path = tmp.name
-
+        tmp_paths = []
         try:
-            if ext == '.rdvxz':
-                context.update(_analyze_rdvxz(tmp_path, filename))
-            else:
-                context.update(_analyze_rdvxm(tmp_path, filename))
+            for idx, up in enumerate(uploads):
+                ext = Path(up.name).suffix.lower()
+                if ext not in ('.rdvxz', '.rdvxm'):
+                    continue
+                with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+                    for chunk in up.chunks():
+                        tmp.write(chunk)
+                    tp = Path(tmp.name)
+                tmp_paths.append((tp, up.name, ext))
+                analyzed_files.append(analyze_single_packet_interactive(tp, up.name, date_format=date_fmt))
+
+            # Keep classic template context keys populated for the first file (100% backward compatibility)
+            if tmp_paths:
+                tp0, fn0, ext0 = tmp_paths[0]
+                if ext0 == '.rdvxz':
+                    context.update(_analyze_rdvxz(str(tp0), fn0))
+                else:
+                    context.update(_analyze_rdvxm(str(tp0), fn0))
         except Exception as e:
             context['error'] = str(e)
             context['traceback'] = traceback.format_exc()
         finally:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
+            for tp, _, _ in tmp_paths:
+                try:
+                    os.unlink(str(tp))
+                except OSError:
+                    pass
     elif request.method == 'GET' and request.GET.get('sample'):
         sample_name = request.GET.get('sample', '').strip()
         sample_path = _resolve_sample_file_path(sample_name)
@@ -799,6 +827,7 @@ def analysis(request):
         else:
             ext = sample_path.suffix.lower()
             try:
+                analyzed_files.append(analyze_single_packet_interactive(sample_path, sample_path.name, date_format=date_fmt))
                 if ext == '.rdvxz':
                     context.update(_analyze_rdvxz(str(sample_path), sample_path.name))
                 elif ext == '.rdvxm':
@@ -809,6 +838,31 @@ def analysis(request):
                 context['error'] = str(e)
                 context['traceback'] = traceback.format_exc()
 
+    if analyzed_files:
+        from .enf_engine import compute_cross_file_enf_correlation
+        session_id = f"an_{datetime.now(dt_timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+        sess_payload = {
+            'session_id': session_id,
+            'created_utc': datetime.now(dt_timezone.utc).isoformat(),
+            'date_format': date_fmt,
+            'file_count': len(analyzed_files),
+            'files': analyzed_files,
+            'cross_file_enf': compute_cross_file_enf_correlation(analyzed_files),
+        }
+        try:
+            (_analysis_sessions_dir() / f'{session_id}.json').write_text(json.dumps(sess_payload), encoding='utf-8')
+        except Exception:  # noqa: BLE001
+            pass
+        context['initial_session_json'] = json.dumps(sess_payload)
+        if not context.get('audio_url') and analyzed_files[0].get('audio_url'):
+            context['audio_url'] = analyzed_files[0]['audio_url']
+
+    # Provide sample file names for quick one-click loading
+    sample_names = []
+    samples_dir = Path(settings.MEDIA_ROOT) / 'samples'
+    if samples_dir.exists():
+        sample_names = sorted(f.name for f in samples_dir.iterdir() if f.is_file() and f.suffix.lower() in ('.rdvxm', '.rdvxz'))
+    context['sample_names'] = sample_names
     return render(request, 'viewer/analysis.html', context)
 
 
@@ -1290,21 +1344,14 @@ def _analyze_rdvxm(path: str, filename: str) -> dict:
 
     if samples.size > 0 and sr > 0:
         try:
-            from scipy.io import wavfile
+            from .holistic_processor import convert_samples_to_wav_bytes
             out_dir = Path(settings.MEDIA_ROOT) / 'generated'
             out_dir.mkdir(parents=True, exist_ok=True)
             out_name = f"{Path(filename).stem}_{uuid.uuid4().hex[:8]}.wav"
             out_path = out_dir / out_name
-
-            # Normalize to int16 for browser playback
-            peak = float(np.max(np.abs(samples)))
-            if peak > 0:
-                pcm = (samples / peak * 32767.0).astype(np.int16)
-            else:
-                pcm = np.zeros_like(samples, dtype=np.int16)
-            wavfile.write(str(out_path), max(1, int(round(sr))), pcm)
+            wav_bytes, _ = convert_samples_to_wav_bytes(samples, sr)
+            out_path.write_bytes(wav_bytes)
             result['audio_url'] = f"/media/generated/{out_name}"
-            del pcm
         except Exception:
             # Audio playback is optional; ignore failures and continue analysis.
             pass
@@ -1905,14 +1952,34 @@ def data_window(request):
 # ─── RedVox Cloud ─────────────────────────────────────────────────────────────
 
 def cloud(request):
-    from .audio_engine import audio_catalog, selectable_years
+    from .audio_engine import audio_catalog
+    from .profile_settings import (
+        compute_data_driven_years,
+        disconnect_profile,
+        get_or_create_profile,
+        parse_station_ids,
+        serialize_profile,
+        sync_profile_to_session,
+    )
+
     audio_catalog.ensure_scanned()
+    prof = get_or_create_profile()
+    sync_profile_to_session(request, prof)
+    prof_data = serialize_profile(prof)
+    years_info = compute_data_driven_years(station_ids=prof_data.get('station_ids') or None)
+
     context = {
-        'auth_token': request.session.get('rv_auth_token'),
-        'username': request.session.get('rv_username'),
-        'host': request.session.get('rv_host', 'redvox.io'),
+        'auth_token': request.session.get('rv_auth_token') or (prof.cloud_auth_token if (prof and prof.is_connected) else ''),
+        'username': request.session.get('rv_username') or prof_data.get('cloud_username', ''),
+        'host': request.session.get('rv_host') or prof_data.get('cloud_host', 'redvox.io'),
+        'port': request.session.get('rv_port') or prof_data.get('cloud_port', 8080),
+        'protocol': request.session.get('rv_protocol') or prof_data.get('cloud_protocol', 'https'),
+        'station_ids_str': prof_data.get('station_ids_str', ''),
+        'discovered_sessions': prof_data.get('discovered_sessions', []),
         'station_stats_text': None,
-        'selectable_years': selectable_years([m.year for m in audio_catalog.all_items()]),
+        'selectable_years': years_info['selectable_years'],
+        'data_years': years_info['data_years'],
+        'date_format': prof_data.get('date_format', 'DD-MM-YYYY-HHmmss'),
     }
 
     if request.method == 'POST':
@@ -1921,9 +1988,10 @@ def cloud(request):
         if action == 'login':
             return _cloud_login(request, context)
         elif action == 'logout':
-            request.session.pop('rv_auth_token', None)
-            request.session.pop('rv_username', None)
+            disconnect_profile(request, clear_saved_credentials=False)
             return redirect('cloud')
+        elif action == 'discover_all':
+            return _cloud_discover_all(request, context)
         elif action == 'station_stats':
             return _cloud_station_stats(request, context)
         elif action == 'validate_token':
@@ -1934,8 +2002,48 @@ def cloud(request):
     return render(request, 'viewer/cloud.html', context)
 
 
+def _cloud_discover_all(request, context):
+    from redvox.cloud.config import RedVoxConfig
+    from .cloud_audio_sync import query_cloud_sessions
+    from .profile_settings import compute_data_driven_years, parse_station_ids, save_cloud_auth_to_profile
+
+    auth_token = context.get('auth_token') or request.session.get('rv_auth_token')
+    if not auth_token:
+        context['error'] = 'Not logged in.'
+        return render(request, 'viewer/cloud.html', context)
+    try:
+        host = request.session.get('rv_host', context.get('host', 'redvox.io'))
+        port = int(request.session.get('rv_port', context.get('port', 8080)))
+        protocol = request.session.get('rv_protocol', context.get('protocol', 'https'))
+        sids = parse_station_ids(request.POST.get('station_ids') or context.get('station_ids_str'))
+        cfg = RedVoxConfig.from_auth_token(auth_token, protocol=protocol, host=host, port=port)
+        res = query_cloud_sessions(cfg, station_ids=sids or None, owner=context.get('username') or None)
+        merged_sids = parse_station_ids(list(sids) + list(res.get('stations') or []))
+        save_cloud_auth_to_profile(
+            request=request,
+            station_ids=merged_sids,
+            discovered_years=res.get('available_years') or [],
+            discovered_sessions=res.get('sessions') or [],
+            is_connected=True,
+        )
+        years_info = compute_data_driven_years(station_ids=merged_sids or None)
+        context['station_ids_str'] = ', '.join(merged_sids)
+        context['discovered_sessions'] = res.get('sessions') or []
+        context['selectable_years'] = years_info['selectable_years']
+        context['data_years'] = years_info['data_years']
+        context['success'] = (
+            f"Discovered {res['total_remote_sessions']} session(s) ({res['total_remote_packets']} packets) "
+            f"across {len(res['stations'])} station(s) and year(s): {', '.join(str(y) for y in res['available_years']) or 'None yet'}."
+        )
+    except Exception as e:
+        context['error'] = f'Cloud discovery error: {e}'
+    return render(request, 'viewer/cloud.html', context)
+
+
 def _cloud_sync_audio(request, context):
-    auth_token = request.session.get('rv_auth_token')
+    from .profile_settings import parse_station_ids, save_cloud_auth_to_profile
+
+    auth_token = context.get('auth_token') or request.session.get('rv_auth_token')
     if not auth_token:
         context['error'] = 'Not logged in.'
         return render(request, 'viewer/cloud.html', context)
@@ -1943,12 +2051,14 @@ def _cloud_sync_audio(request, context):
         from redvox.cloud.config import RedVoxConfig
         from .cloud_audio_sync import sync_cloud_audio
 
-        host = request.session.get('rv_host', 'redvox.io')
-        port = request.session.get('rv_port', 8080)
-        protocol = request.session.get('rv_protocol', 'https')
-        station_ids_raw = request.POST.get('station_ids', '').strip()
-        station_ids = [s for s in station_ids_raw.replace(',', ' ').split() if s]
-        year = request.POST.get('year', '').strip() or None
+        host = request.session.get('rv_host', context.get('host', 'redvox.io'))
+        port = int(request.session.get('rv_port', context.get('port', 8080)))
+        protocol = request.session.get('rv_protocol', context.get('protocol', 'https'))
+        station_ids = parse_station_ids(request.POST.get('station_ids') or context.get('station_ids_str'))
+        if station_ids:
+            save_cloud_auth_to_profile(request=request, station_ids=station_ids, is_connected=True)
+            context['station_ids_str'] = ', '.join(station_ids)
+        year = (request.POST.get('custom_year') or request.POST.get('year') or '').strip() or None
         start = request.POST.get('start_datetime', '').strip() or None
         end = request.POST.get('end_datetime', '').strip() or None
         api_type = request.POST.get('api_type', 'API_900_1000')
@@ -1958,7 +2068,7 @@ def _cloud_sync_audio(request, context):
         context['sync_result'] = res
         context['success'] = (
             f"Synced {res['downloaded_files']} new + {res['skipped_existing']} cached packets "
-            f"across {len(station_ids)} station(s). Ready in Next-Gen Continuous & Multi-Device Player!"
+            f"across {len(res['station_ids'])} station(s). Ready in Next-Gen Continuous & Multi-Device Player!"
         )
     except Exception as e:
         context['error'] = f'Cloud audio sync error: {e}'
@@ -1966,11 +2076,24 @@ def _cloud_sync_audio(request, context):
 
 
 def _cloud_login(request, context):
-    username = request.POST.get('username', '').strip()
+    from .cloud_audio_sync import query_cloud_sessions
+    from .profile_settings import (
+        compute_data_driven_years,
+        decode_secret,
+        get_or_create_profile,
+        parse_station_ids,
+        save_cloud_auth_to_profile,
+    )
+
+    prof = get_or_create_profile()
+    username = request.POST.get('username', '').strip() or (prof.cloud_username if prof else '')
     password = request.POST.get('password', '').strip()
+    if not password and prof is not None and prof.cloud_password_stored:
+        password = decode_secret(prof.cloud_password_stored)
     host = request.POST.get('host', 'redvox.io').strip()
     port = int(request.POST.get('port', 8080))
     protocol = request.POST.get('protocol', 'https')
+    station_ids = parse_station_ids(request.POST.get('station_ids') or context.get('station_ids_str'))
 
     try:
         from redvox.cloud.config import RedVoxConfig
@@ -1996,15 +2119,48 @@ def _cloud_login(request, context):
             client.close()
             return render(request, 'viewer/cloud.html', context)
 
-        request.session['rv_auth_token'] = auth.auth_token
-        request.session['rv_username'] = username
-        request.session['rv_host'] = host
-        request.session['rv_port'] = port
-        request.session['rv_protocol'] = protocol
+        token = auth.auth_token
         client.close()
-        context['success'] = f'Logged in as {username} on {host}'
-        context['auth_token'] = auth.auth_token
+
+        # Automatically discover all available remote sessions & data years right on login (NO dates required!)
+        disc_years = []
+        disc_sessions = []
+        disc_stations = list(station_ids)
+        try:
+            cfg_tok = RedVoxConfig.from_auth_token(token, protocol=protocol, host=host, port=port)
+            res_disc = query_cloud_sessions(cfg_tok, station_ids=station_ids or None, owner=username or None)
+            disc_years = res_disc.get('available_years') or []
+            disc_sessions = res_disc.get('sessions') or []
+            disc_stations = parse_station_ids(list(station_ids) + list(res_disc.get('stations') or []))
+        except Exception:  # noqa: BLE001
+            pass
+
+        save_cloud_auth_to_profile(
+            request=request,
+            username=username,
+            password=password,
+            auth_token=token,
+            host=host,
+            port=port,
+            protocol=protocol,
+            station_ids=disc_stations,
+            discovered_years=disc_years,
+            discovered_sessions=disc_sessions,
+            is_connected=True,
+        )
+
+        years_info = compute_data_driven_years(station_ids=disc_stations or None)
+        context['success'] = (
+            f"Logged in as {username} on {host} (synced across all pages). "
+            f"Discovered {len(disc_sessions)} remote session(s)."
+        )
+        context['auth_token'] = token
         context['username'] = username
+        context['host'] = host
+        context['station_ids_str'] = ', '.join(disc_stations)
+        context['discovered_sessions'] = disc_sessions
+        context['selectable_years'] = years_info['selectable_years']
+        context['data_years'] = years_info['data_years']
     except Exception as e:
         context['error'] = f'Login error: {e}'
         context['traceback'] = traceback.format_exc()
@@ -2013,7 +2169,9 @@ def _cloud_login(request, context):
 
 
 def _cloud_validate(request, context):
-    auth_token = request.session.get('rv_auth_token')
+    from .profile_settings import disconnect_profile
+
+    auth_token = context.get('auth_token') or request.session.get('rv_auth_token')
     if not auth_token:
         context['error'] = 'Not logged in.'
         return render(request, 'viewer/cloud.html', context)
@@ -2022,7 +2180,7 @@ def _cloud_validate(request, context):
         from redvox.cloud.client import CloudClient
 
         host = request.session.get('rv_host', 'redvox.io')
-        port = request.session.get('rv_port', 8080)
+        port = int(request.session.get('rv_port', 8080))
         protocol = request.session.get('rv_protocol', 'https')
         config = RedVoxConfig.from_auth_token(auth_token, protocol=protocol, host=host, port=port)
         client = CloudClient(config)
@@ -2032,7 +2190,7 @@ def _cloud_validate(request, context):
             context['success'] = f'Token valid. Claims: sub={result.sub}, tier={result.tier}, exp={result.exp}'
         else:
             context['error'] = 'Token validation failed. You may need to log in again.'
-            request.session.pop('rv_auth_token', None)
+            disconnect_profile(request, clear_saved_credentials=False)
             context['auth_token'] = None
     except Exception as e:
         context['error'] = f'Validation error: {e}'
@@ -2041,7 +2199,9 @@ def _cloud_validate(request, context):
 
 
 def _cloud_station_stats(request, context):
-    auth_token = request.session.get('rv_auth_token')
+    from .profile_settings import parse_station_ids, parse_user_datetime, save_cloud_auth_to_profile
+
+    auth_token = context.get('auth_token') or request.session.get('rv_auth_token')
     if not auth_token:
         context['error'] = 'Not logged in.'
         return render(request, 'viewer/cloud.html', context)
@@ -2050,16 +2210,19 @@ def _cloud_station_stats(request, context):
         from redvox.cloud.client import CloudClient
 
         host = request.session.get('rv_host', 'redvox.io')
-        port = request.session.get('rv_port', 8080)
+        port = int(request.session.get('rv_port', 8080))
         protocol = request.session.get('rv_protocol', 'https')
-        station_ids_raw = request.POST.get('station_ids', '').strip()
-        station_ids = [s for s in station_ids_raw.replace(',', ' ').split() if s]
+        station_ids = parse_station_ids(request.POST.get('station_ids') or context.get('station_ids_str'))
         if not station_ids:
-            context['error'] = 'Please provide one or more Station IDs.'
+            context['error'] = 'Please provide one or more Station IDs (or save them in your Profile).'
             return render(request, 'viewer/cloud.html', context)
+        save_cloud_auth_to_profile(request=request, station_ids=station_ids, is_connected=True)
+        context['station_ids_str'] = ', '.join(station_ids)
 
-        end_ts_s = int(request.POST.get('end_ts_s') or time.time())
-        start_ts_s = int(request.POST.get('start_ts_s') or (end_ts_s - 3600))
+        raw_end = (request.POST.get('end_ts_s') or '').strip()
+        raw_start = (request.POST.get('start_ts_s') or '').strip()
+        end_ts_s = int(parse_user_datetime(raw_end) or time.time()) if raw_end else int(time.time())
+        start_ts_s = int(parse_user_datetime(raw_start) or (end_ts_s - 86400 * 30)) if raw_start else max(0, end_ts_s - 86400 * 30)
 
         config = RedVoxConfig.from_auth_token(auth_token, protocol=protocol, host=host, port=port)
         client = CloudClient(config)

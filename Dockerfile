@@ -100,7 +100,7 @@ COPY redvox_gui /app/redvox_gui
 COPY --from=frontend-builder /dist /app/redvox_gui/viewer/static/nextgen
 
 # Prepare persistent data mount and entrypoint
-RUN mkdir -p /data/media/audio_cache /data/media/uploads /data/media/samples /data/media/cloud /data/media/data_windows /data/media/passive_ingest /data/media/inbox /data/media/ml_models /data/sessions \
+RUN mkdir -p /data/media/audio_cache /data/media/uploads /data/media/samples /data/media/cloud /data/media/data_windows /data/media/passive_ingest /data/media/inbox /data/media/ml_models /data/media/enhanced_audio /data/media/analysis_sessions /data/media/generated /data/sessions \
     && chmod -R a+rwx /data
 
 COPY docker/entrypoint.sh /entrypoint.sh

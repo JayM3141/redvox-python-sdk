@@ -175,6 +175,8 @@ def _serialize_packet_summary(pkt: ProcessedPacket) -> Dict[str, Any]:
         },
         "sensor_count": pkt.sensor_count,
         "sensor_types": sorted(list((pkt.sensor_summary or {}).keys())),
+        "device_orientation": (pkt.hardware_metadata or {}).get("device_orientation_summary") or {},
+        "enf": (pkt.hardware_metadata or {}).get("enf_summary") or {},
         "sound_events_summary": pkt.sound_events_summary or {},
         "files": {
             "rdvxm": Path(pkt.rdvxm_relpath).name if pkt.rdvxm_relpath else "",
@@ -307,11 +309,20 @@ def api_passive_status(request):
     )
     recent_runs = [_serialize_run(r) for r in IngestRun.objects.all()[:15]]
 
+    from .profile_settings import compute_data_driven_years, get_or_create_profile, serialize_profile
+    prof = get_or_create_profile()
+    prof_data = serialize_profile(prof)
+    years_info = compute_data_driven_years(station_ids=prof_data.get("station_ids") or None)
+
     return JsonResponse(
         {
             "daemon": passive_daemon.status(),
             "celery_enabled": bool(getattr(settings, "CELERY_ENABLED", False)),
             "passive_autostart_env": bool(getattr(settings, "PASSIVE_INGEST_ENABLED", False)),
+            "auto_transcribe_on_startup": bool(prof_data.get("auto_transcribe_on_startup", True)),
+            "profile_connected": bool(prof_data.get("is_connected", False)),
+            "saved_station_ids": prof_data.get("station_ids", []),
+            "date_format": prof_data.get("date_format", "DD-MM-YYYY-HHmmss"),
             "totals": {
                 "monitored_stations": stations_qs.count(),
                 "active_stations": stations_qs.filter(is_active=True).count(),
@@ -322,7 +333,8 @@ def api_passive_status(request):
                 "sound_annotations": SoundEventAnnotation.objects.count(),
                 "total_audio_duration_s": round(float(agg["total_dur"] or 0.0), 2),
             },
-            "available_years": selectable_years(db_years),
+            "data_years": years_info["data_years"],
+            "available_years": years_info["selectable_years"],
             "available_sound_labels": [row["label"] for row in top_labels],
             "recent_runs": recent_runs,
         }

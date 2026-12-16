@@ -131,16 +131,29 @@ passive_daemon = PassiveIngestDaemon()
 
 def should_autostart_daemon() -> bool:
     """
-    Only auto-start the embedded daemon thread when explicitly enabled via
-    ``REDVOX_PASSIVE_INGEST_ENABLED=1`` AND not running management commands like
-    test, migrate, makemigrations, collectstatic, or check.
+    Auto-start the embedded passive auto-transcription daemon when either:
+      - ``REDVOX_PASSIVE_INGEST_ENABLED=1`` is set, OR
+      - The persistent ``UserAppProfile`` has ``auto_transcribe_on_startup=True`` with
+        connected RedVox credentials / monitored Station IDs so newly arrived or
+        unprocessed station files are picked up automatically on startup across sessions.
+    Never starts during management commands like test, migrate, makemigrations, or check.
     """
-    if os.getenv("REDVOX_PASSIVE_INGEST_ENABLED", "0").lower() not in ("1", "true", "yes"):
-        return False
     blocked_cmds = {"test", "migrate", "makemigrations", "collectstatic", "check", "shell", "dbshell"}
     if any(arg in blocked_cmds for arg in sys.argv[1:3]):
         return False
     # Prevent Django runserver reloader parent process from spawning a second daemon
     if "runserver" in sys.argv and "--noreload" not in sys.argv and os.environ.get("RUN_MAIN") != "true":
         return False
-    return True
+    if os.getenv("REDVOX_PASSIVE_INGEST_ENABLED", "0").lower() in ("1", "true", "yes"):
+        return True
+    try:
+        from .models import MonitoredStation, UserAppProfile
+
+        prof = UserAppProfile.objects.filter(profile_key="default").first()
+        if prof and prof.auto_transcribe_on_startup and (
+            (prof.is_connected and prof.station_ids_json) or MonitoredStation.objects.filter(is_active=True).exists()
+        ):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False

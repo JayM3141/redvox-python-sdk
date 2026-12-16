@@ -64,15 +64,21 @@ if %ERRORLEVEL% equ 0 (
     )
 )
 
-echo [INFO] Pulling latest pre-built image from GHCR (or building locally if unavailable)...
+echo [INFO] Pulling latest pre-built image from GHCR (or Docker Hub / local Dockerfile fallback)...
 %COMPOSE_CMD% -f docker-compose.standalone.yml pull
 if %ERRORLEVEL% neq 0 (
-    echo [WARN] Remote pull unavailable; building unified image locally from Dockerfile...
-    docker build -t ghcr.io/jaym3141/redvox-python-sdk:latest .
-    if %ERRORLEVEL% neq 0 (
-        echo [ERROR] Local Docker build failed.
-        pause
-        exit /b 1
+    echo [WARN] GHCR pull unavailable; trying Docker Hub jaymcarthur510/redvox-python-sdk:latest...
+    docker pull jaymcarthur510/redvox-python-sdk:latest
+    if !ERRORLEVEL! equ 0 (
+        set "REDVOX_IMAGE=jaymcarthur510/redvox-python-sdk:latest"
+    ) else (
+        echo [WARN] Remote pulls unavailable; building unified image locally from Dockerfile...
+        docker build -t ghcr.io/jaym3141/redvox-python-sdk:latest .
+        if !ERRORLEVEL! neq 0 (
+            echo [ERROR] Local Docker build failed.
+            pause
+            exit /b 1
+        )
     )
 )
 
@@ -98,12 +104,16 @@ echo.
 echo ============================================================================
 echo   [SUCCESS] RedVox Standalone Container is LIVE!
 echo.
-echo   - Main Dashboard:              http://localhost:8000/
-echo   - Audio ^& Multi-Device Sync:   http://localhost:8000/nextgen/
-echo   - Passive Auto-Ingest:         http://localhost:8000/passive-ingest/
-echo   - Selective, RedPandas ^& PDF:  http://localhost:8000/selective-studio/
-echo   - ML, Voice, Plugins ^& Qiskit: http://localhost:8000/ml-studio/
-echo   - 3D Vector-Tile Map ^& GIS:    http://localhost:8000/map/
+echo   - Main Dashboard:                  http://localhost:8000/
+echo   - 2D/3D Signal Analysis, Pose^&ENF: http://localhost:8000/analysis/
+echo   - Standalone Audio Enhancer (DSP): http://localhost:8000/audio-enhancer/
+echo   - Audio ^& Multi-Device Sync:       http://localhost:8000/nextgen/
+echo   - Passive Auto-Ingest Master Log:  http://localhost:8000/passive-ingest/
+echo   - Selective, RedPandas ^& AI PDF:   http://localhost:8000/selective-studio/
+echo   - ML, Voice, Plugins ^& Qiskit:     http://localhost:8000/ml-studio/
+echo   - 3D Vector-Tile Map ^& GIS:        http://localhost:8000/map/
+echo   - Cloud Connect ^& Multi-Lang SDK:  http://localhost:8000/cloud/
+echo   - OpenAPI / Swagger Docs:          http://localhost:8000/swagger/
 echo.
 echo   Stop container:  %COMPOSE_CMD% -f docker-compose.standalone.yml down
 echo   View logs:       %COMPOSE_CMD% -f docker-compose.standalone.yml logs -f

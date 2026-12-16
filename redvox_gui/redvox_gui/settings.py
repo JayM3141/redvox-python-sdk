@@ -34,6 +34,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'viewer.profile_settings.UnifiedRedVoxProfileMiddleware',
 ]
 
 if importlib.util.find_spec('whitenoise') is not None:
@@ -53,6 +54,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'viewer.profile_settings.profile_context',
             ],
         },
     },
@@ -137,6 +139,7 @@ CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(_default_csrf_origins + _extra_csrf_or
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 USE_X_FORWARDED_HOST = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
+X_FRAME_OPTIONS = 'SAMEORIGIN'
 
 # Enforce HTTPS cookie security automatically behind Railway TLS termination (or FORCE_HTTPS=1)
 _force_https = os.getenv('FORCE_HTTPS', '0').lower() in ('true', '1', 'yes')

@@ -233,7 +233,7 @@
                                         <input v-if="sourceMode === 'local'" type="checkbox" class="form-check-input" :value="f.id" v-model="selectedIds">
                                         <input v-else type="checkbox" class="form-check-input" :value="f.signed_url" v-model="selectedRemoteUrls">
                                     </td>
-                                    <td class="font-monospace" style="font-size: 0.72rem;">{{ (f.timestamp_iso || f.timestamp_utc || '').slice(0, 19).replace('T', ' ') }}</td>
+                                    <td class="font-monospace" style="font-size: 0.72rem;">{{ formatTs(f.timestamp_iso || f.timestamp_utc || f.epoch_s || f.filename) }}</td>
                                     <td><span class="badge bg-dark">{{ f.station_id }}</span></td>
                                     <td class="text-truncate" style="max-width: 190px;" :title="f.filename">{{ f.filename }}</td>
                                     <td>
@@ -386,18 +386,29 @@
                         <thead>
                             <tr>
                                 <th>UTC Start</th><th>Station</th><th>Device</th><th>Dur(s)</th>
-                                <th>RMS dB</th><th>Freq Hz</th><th>YAMNet-521 Top</th><th>Score</th>
+                                <th>RMS dB</th><th>Freq Hz</th><th>ENF (Hz / SNR)</th><th>Device Pose</th><th>YAMNet-521 Top</th><th>Score</th>
                                 <th>Pressure kPa</th><th>Accel |a|</th><th>Light lux</th><th>Lat / Lon</th><th>Speakers</th><th>Files</th>
                             </tr>
                         </thead>
                         <tbody>
                             <tr v-for="r in filteredRpRows" :key="r.file_id + r.packet_start_utc">
-                                <td class="font-monospace">{{ (r.packet_start_utc || '').slice(0, 19).replace('T', ' ') }}</td>
+                                <td class="font-monospace">{{ formatTs(r.packet_start_utc || r.epoch_s || r.filename) }}</td>
                                 <td class="fw-bold">{{ r.station_id }}</td>
                                 <td>{{ r.device }}</td>
                                 <td>{{ r.duration_s }}</td>
                                 <td>{{ r.audio_rms_db ?? '—' }}</td>
                                 <td>{{ r.dominant_freq_hz ?? '—' }}</td>
+                                <td class="font-monospace" style="font-size:0.72rem;">
+                                    <span v-if="r.enf_mean_hz">
+                                        <span class="badge" :class="r.enf_detected ? 'bg-warning text-dark' : 'bg-secondary'">{{ r.enf_mean_hz }} Hz</span>
+                                        <div class="text-muted">{{ r.enf_snr_db != null ? (r.enf_snr_db + ' dB') : '' }}</div>
+                                    </span>
+                                    <span v-else>—</span>
+                                </td>
+                                <td style="font-size:0.72rem;">
+                                    <span v-if="r.device_placement && !String(r.device_placement).includes('Unavailable')" class="badge bg-info text-dark">{{ r.device_placement }}</span>
+                                    <span v-else>—</span>
+                                </td>
                                 <td><span class="badge bg-primary">{{ r.yamnet_top_class || '—' }}</span></td>
                                 <td>{{ r.yamnet_top_score ? Math.round(r.yamnet_top_score * 100) + '%' : '—' }}</td>
                                 <td>{{ r.pressure_mean_kpa ?? '—' }}</td>
@@ -430,7 +441,7 @@
                         <option value="pearson">Pearson (r)</option>
                         <option value="spearman">Spearman (&rho;)</option>
                     </select>
-                    <a :href="heatmapPngUrl()" target="_blank" class="btn btn-outline-info btn-sm">Download PNG</a>
+                    <a :href="heatmapPngUrl()" download="redvox_correlation_heatmap.png" class="btn btn-outline-info btn-sm"><i class="bi bi-download me-1"></i>Download PNG</a>
                 </div>
             </div>
             <div class="card-body">
@@ -538,6 +549,12 @@ createApp({
         },
     },
     mounted() {
+        // Hydrate saved multi-station IDs & cloud user from persistent unified profile
+        if (window.RedVoxProfile) {
+            const p = window.RedVoxProfile.get();
+            if (p.station_ids_str && !this.query.stations) this.query.stations = p.station_ids_str;
+            if (p.cloud_username && !this.cloudCreds.username) this.cloudCreds.username = p.cloud_username;
+        }
         // Honour incoming file_ids passed from Interactive Map Polygon/Star selection!
         const sp = new URLSearchParams(window.location.search);
         if (sp.get('file_ids')) {
@@ -546,6 +563,7 @@ createApp({
         this.discoverFiles();
     },
     methods: {
+        formatTs(v) { return window.RedVoxProfile ? window.RedVoxProfile.formatTimestamp(v) : String(v || '—'); },
         msg(text, err = false) { this.notice = text; this.noticeErr = err; },
         selectPreset(key) {
             this.query.preset = key;

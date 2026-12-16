@@ -63,6 +63,9 @@ for %%D in (
     "%GUI_DIR%\media\passive_ingest"
     "%GUI_DIR%\media\inbox"
     "%GUI_DIR%\media\ml_models"
+    "%GUI_DIR%\media\enhanced_audio"
+    "%GUI_DIR%\media\analysis_sessions"
+    "%GUI_DIR%\media\generated"
 ) do (
     if not exist "%%~D" mkdir "%%~D"
 )
@@ -110,13 +113,16 @@ echo.
 echo ============================================================================
 echo   [READY] RedVox Next-Gen Platform is LIVE!
 echo.
-echo   - Main Dashboard:              http://127.0.0.1:8000/
-echo   - Audio ^& Multi-Device Sync:   http://127.0.0.1:8000/nextgen/
-echo   - Passive Auto-Ingest:         http://127.0.0.1:8000/passive-ingest/
-echo   - Selective, RedPandas ^& PDF:  http://127.0.0.1:8000/selective-studio/
-echo   - ML, Voice, Plugins ^& Qiskit: http://127.0.0.1:8000/ml-studio/
-echo   - 3D Vector-Tile Map ^& GIS:    http://127.0.0.1:8000/map/
-echo   - OpenAPI / Swagger Docs:      http://127.0.0.1:8000/swagger/
+echo   - Main Dashboard:                  http://127.0.0.1:8000/
+echo   - 2D/3D Signal Analysis, Pose^&ENF: http://127.0.0.1:8000/analysis/
+echo   - Standalone Audio Enhancer (DSP): http://127.0.0.1:8000/audio-enhancer/
+echo   - Audio ^& Multi-Device Sync:       http://127.0.0.1:8000/nextgen/
+echo   - Passive Auto-Ingest Master Log:  http://127.0.0.1:8000/passive-ingest/
+echo   - Selective, RedPandas ^& AI PDF:   http://127.0.0.1:8000/selective-studio/
+echo   - ML, Voice, Plugins ^& Qiskit:     http://127.0.0.1:8000/ml-studio/
+echo   - 3D Vector-Tile Map ^& GIS:        http://127.0.0.1:8000/map/
+echo   - Cloud Connect ^& Multi-Lang SDK:  http://127.0.0.1:8000/cloud/
+echo   - OpenAPI / Swagger Docs:          http://127.0.0.1:8000/swagger/
 echo ============================================================================
 echo.
 start "" "http://127.0.0.1:8000/"

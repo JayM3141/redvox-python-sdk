@@ -1,0 +1,447 @@
+{% extends "viewer/base.html" %}
+{% block title %}Standalone Audio Enhancer &amp; DSP Plugin Control Panel — RedVox SDK GUI{% endblock %}
+{% block nav_enhancer %}active{% endblock %}
+{% block nav_version %}{{ sdk_version }}{% endblock %}
+{% block sdk_version %}{{ sdk_version }}{% endblock %}
+
+{% block content %}
+<style>
+    .enh-hero {
+        background: linear-gradient(135deg, #0b132b 0%, #172554 55%, #1e1b4b 100%);
+        color: #f8fafc;
+        border-radius: 14px;
+        padding: 1.35rem 1.65rem;
+        box-shadow: 0 10px 26px rgba(11, 19, 43, 0.22);
+    }
+    .plugin-toggle-card {
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 0.65rem 0.85rem;
+        background: #fff;
+        transition: all 0.15s;
+    }
+    .plugin-toggle-card.enabled {
+        border-color: #2563eb;
+        background: #eff6ff;
+        box-shadow: 0 2px 10px rgba(37, 99, 235, 0.12);
+    }
+</style>
+
+<div id="enhancerApp">
+{% verbatim %}
+    <div class="enh-hero mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div>
+            <div class="d-flex flex-wrap gap-2 mb-1">
+                <span class="badge bg-info text-dark fw-bold">STANDALONE DSP CONTROL PANEL</span>
+                <span class="badge bg-primary">EV AUDIO + REPET + ORDER-16 LPC + FASTICA / EASI</span>
+                <span class="badge bg-success">A/B BROWSER PLAYBACK &amp; SEQUENTIAL MERGE WAV</span>
+                <span class="badge bg-warning text-dark">ISOLATED TRANSCRIPTION (NO MASTER LOG DUPLICATES)</span>
+            </div>
+            <h3 class="fw-bold mb-1">RedVox Audio Enhancer &amp; Modular Plugin Rack</h3>
+            <p class="text-white-50 small mb-0">
+                Load one or multiple <code>.rdvxm</code> / <code>.rdvxz</code> files, toggle RedVox-Extensibility enhancement plugins on or off independently of ML Studio,
+                audition Original vs. Enhanced audio live in the browser, export enhanced individual or merged continuous <code>.wav</code> files, and run isolated enhanced transcriptions.
+            </p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="/ml-studio/" class="btn btn-outline-light btn-sm"><i class="bi bi-diagram-3 me-1"></i>ML Studio Plugins</a>
+            <a href="/passive-ingest/" class="btn btn-outline-success btn-sm"><i class="bi bi-database me-1"></i>Master Log (Single Source of Truth)</a>
+        </div>
+    </div>
+
+    <div v-if="notice" class="alert py-2 px-3 small mb-3" :class="noticeErr ? 'alert-danger' : 'alert-info'">
+        {{ notice }}
+    </div>
+
+    <div class="row g-3">
+        <!-- LEFT COLUMN: File Selection + Plugin Toggle Rack -->
+        <div class="col-lg-5">
+            <!-- 1. Input Source (.rdvxm Upload OR Catalog Select) -->
+            <div class="card mb-3">
+                <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                    <span><i class="bi bi-file-earmark-music me-2"></i>1. Select or Upload .rdvxm / .rdvxz File(s)</span>
+                    <span class="badge bg-info text-dark">{{ selectedCountLabel }}</span>
+                </div>
+                <div class="card-body small">
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold mb-1">Upload Local .rdvxm / .rdvxz (Single or Multiple Sequential)</label>
+                        <input ref="fileInput" type="file" multiple accept=".rdvxm,.rdvxz" class="form-control form-control-sm" @change="onFilesPicked">
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold mb-1">Or Select from Indexed Catalog (Hold Ctrl/Cmd for Multi-Select)</label>
+                        <select multiple v-model="selectedCatalogIds" class="form-select form-select-sm font-monospace" style="height: 110px;">
+                            <option v-for="t in catalogTracks" :key="t.id" :value="t.id">
+                                {{ t.station_id }} | {{ formatTs(t.epoch_s || t.filename) }} | {{ t.filename }} ({{ t.sample_rate_hz }} Hz)
+                            </option>
+                        </select>
+                    </div>
+                    <div class="row g-2 align-items-center">
+                        <div class="col-7">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" v-model="mergeSequential" id="chkMergeSeq">
+                                <label class="form-check-label fw-semibold" for="chkMergeSeq">Merge sequential files into continuous WAV</label>
+                            </div>
+                        </div>
+                        <div class="col-5">
+                            <select v-model="gapMode" class="form-select form-select-sm" :disabled="!mergeSequential">
+                                <option value="skip">Seamless (No Breaks)</option>
+                                <option value="pad">Real-Time Silence Pad</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. Quick Presets & Individual Plugin Toggle Rack -->
+            <div class="card">
+                <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                    <span><i class="bi bi-sliders2 me-2"></i>2. Audio Enhancement Plugin Rack (Toggle ON/OFF)</span>
+                    <button @click="clearAllPlugins()" class="btn btn-outline-light btn-sm py-0">All OFF (Bypass)</button>
+                </div>
+                <div class="card-body small">
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold mb-1">One-Click Enhancement Presets</label>
+                        <div class="d-flex flex-wrap gap-1">
+                            <button v-for="pr in presets" :key="pr.id" @click="applyPreset(pr)" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size:0.74rem;" :title="pr.description">
+                                {{ pr.name }}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-column gap-2 mt-2" style="max-height: 440px; overflow-y: auto;">
+                        <div v-for="pl in plugins" :key="pl.plugin_id" class="plugin-toggle-card" :class="{enabled: pl.enabled}">
+                            <div class="d-flex justify-content-between align-items-start gap-2">
+                                <div class="form-check form-switch mb-0">
+                                    <input class="form-check-input" type="checkbox" v-model="pl.enabled" :id="'sw_' + pl.plugin_id">
+                                    <label class="form-check-label fw-bold" :for="'sw_' + pl.plugin_id">{{ pl.name }}</label>
+                                </div>
+                                <span class="badge" :class="pl.enabled ? 'bg-primary' : 'bg-secondary'">{{ pl.enabled ? 'ON' : 'OFF' }}</span>
+                            </div>
+                            <div class="text-muted mt-1" style="font-size: 0.73rem;">{{ pl.description }}</div>
+                            <!-- Inline tunable parameters when plugin is ON -->
+                            <div v-if="pl.enabled && Object.keys(pl.params_schema || {}).length" class="row g-2 mt-2 pt-2 border-top">
+                                <div v-for="(schema, pkey) in pl.params_schema" :key="pkey" class="col-6">
+                                    <label class="form-label mb-0 fw-semibold" style="font-size:0.7rem;">{{ pkey }}</label>
+                                    <select v-if="schema.enum" v-model="pl.params[pkey]" class="form-select form-select-sm">
+                                        <option v-for="opt in schema.enum" :key="opt" :value="opt">{{ opt }}</option>
+                                    </select>
+                                    <input v-else-if="schema.type === 'number' || schema.type === 'integer'"
+                                           type="number"
+                                           :step="schema.step || (schema.type === 'integer' ? 1 : 0.1)"
+                                           :min="schema.min" :max="schema.max"
+                                           v-model.number="pl.params[pkey]"
+                                           class="form-control form-control-sm">
+                                    <input v-else type="text" v-model="pl.params[pkey]" class="form-control form-control-sm font-monospace">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button @click="runEnhancement()" :disabled="busy" class="btn btn-danger w-100 mt-3 fw-bold">
+                        <span v-if="busy"><span class="spinner-border spinner-border-sm me-2"></span>Processing Audio Enhancement Chain...</span>
+                        <span v-else><i class="bi bi-magic me-2"></i>Apply Active Plugins &amp; Audition ({{ enabledCount }} ON)</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- RIGHT COLUMN: A/B Player, Visual Delta, Exports & Isolated Transcription -->
+        <div class="col-lg-7">
+            <div v-if="result" class="card mb-3 border-primary">
+                <div class="card-header bg-primary text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span><i class="bi bi-soundwave me-2"></i>A/B Audition &amp; Export ({{ result.file_count }} file(s){{ result.is_merged ? ' — Merged Continuous' : '' }})</span>
+                    <div class="d-flex gap-1">
+                        <a :href="result.export_wav_url" class="btn btn-light btn-sm py-0 fw-semibold">
+                            <i class="bi bi-download me-1"></i>Export Enhanced .WAV
+                        </a>
+                        <a :href="result.export_zip_url" class="btn btn-warning btn-sm py-0 text-dark fw-semibold">
+                            <i class="bi bi-file-earmark-zip me-1"></i>ZIP + SHA-256
+                        </a>
+                    </div>
+                </div>
+                <div class="card-body small">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <div class="p-2 rounded bg-light border">
+                                <div class="fw-bold text-secondary mb-1"><i class="bi bi-volume-off me-1"></i>ORIGINAL AUDIO (Bypass)</div>
+                                <audio controls :src="result.original_wav_url" class="w-100" style="height:36px;"></audio>
+                                <div class="mt-1 font-monospace" style="font-size:0.72rem;">
+                                    RMS: {{ result.metrics.before.rms_db }} dBFS &bull; SNR: {{ result.metrics.before.snr_est_db }} dB &bull; Mod-SNR: {{ result.metrics.before.mod_snr_db }} dB
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="p-2 rounded bg-primary bg-opacity-10 border border-primary">
+                                <div class="fw-bold text-primary mb-1"><i class="bi bi-volume-up-fill me-1"></i>ENHANCED AUDIO ({{ result.plugins_applied.length }} Plugin(s))</div>
+                                <audio controls :src="result.enhanced_wav_url" class="w-100" style="height:36px;"></audio>
+                                <div class="mt-1 font-monospace" style="font-size:0.72rem;">
+                                    RMS: {{ result.metrics.after.rms_db }} dBFS &bull; SNR: {{ result.metrics.after.snr_est_db }} dB
+                                    (<strong :class="result.metrics.snr_delta_db >= 0 ? 'text-success' : 'text-danger'">{{ result.metrics.snr_delta_db >= 0 ? '+' : '' }}{{ result.metrics.snr_delta_db }} dB</strong>)
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Vibroacoustic & Forensic Metrics Bar -->
+                    <div v-if="result.vibroacoustic_metrics" class="row g-2 mb-3 text-center">
+                        <div class="col-3"><div class="p-2 bg-light rounded border"><div class="text-muted" style="font-size:0.65rem;">dBA (REL)</div><strong>{{ result.vibroacoustic_metrics.dba_relative }} dBA</strong></div></div>
+                        <div class="col-3"><div class="p-2 bg-light rounded border"><div class="text-muted" style="font-size:0.65rem;">EST. SPL / SONES</div><strong>{{ result.vibroacoustic_metrics.spl_est_db }} dB / {{ result.vibroacoustic_metrics.sones_loudness }}</strong></div></div>
+                        <div class="col-3"><div class="p-2 bg-light rounded border"><div class="text-muted" style="font-size:0.65rem;">WWZ PEAK HZ</div><strong>{{ result.vibroacoustic_metrics.wwz_peak_hz }} Hz</strong></div></div>
+                        <div class="col-3"><div class="p-2 bg-light rounded border"><div class="text-muted" style="font-size:0.65rem;">CREST / MOD-SNR</div><strong>{{ result.vibroacoustic_metrics.crest_factor_db }} / {{ result.vibroacoustic_metrics.speech_mod_snr_db }} dB</strong></div></div>
+                    </div>
+
+                    <!-- Interactive Before/After Waveform & Spectrum Comparison -->
+                    <div id="enhWaveformChart" style="height: 210px;" class="mb-2"></div>
+                    <div id="enhSpectrumChart" style="height: 210px;" class="mb-3"></div>
+
+                    <!-- Individual Enhanced Files Table -->
+                    <div v-if="result.individual_files && result.individual_files.length" class="table-responsive mb-3">
+                        <table class="table table-sm table-bordered mb-0" style="font-size:0.75rem;">
+                            <thead class="table-dark">
+                                <tr><th>File</th><th>Station</th><th>Timestamp</th><th>Duration</th><th>SNR Gain</th><th>Actions</th></tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="f in result.individual_files" :key="f.index">
+                                    <td>{{ f.filename }}</td>
+                                    <td><span class="badge bg-dark">{{ f.station_id }}</span></td>
+                                    <td class="font-monospace">{{ f.formatted_timestamp }}</td>
+                                    <td>{{ f.duration_s }}s</td>
+                                    <td class="fw-bold" :class="f.metrics.snr_delta_db >= 0 ? 'text-success' : 'text-danger'">{{ f.metrics.snr_delta_db >= 0 ? '+' : '' }}{{ f.metrics.snr_delta_db }} dB</td>
+                                    <td>
+                                        <a :href="f.enhanced_wav_url" download class="btn btn-outline-primary btn-sm py-0 px-2"><i class="bi bi-download"></i> WAV</a>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Optional Isolated Enhanced Transcription -->
+                    <div class="p-3 rounded bg-warning bg-opacity-10 border border-warning">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div>
+                                <div class="fw-bold text-dark"><i class="bi bi-chat-square-text me-1"></i>Optional Enhanced-Audio Transcription (Separate Log)</div>
+                                <div class="text-muted" style="font-size:0.73rem;">
+                                    Transcribes this enhanced audio with &gt;2 speaker diarization &amp; voice-profile tracking into an <strong>isolated table</strong> so the default master transcription log never duplicates raw files.
+                                </div>
+                            </div>
+                            <button @click="transcribeEnhanced()" :disabled="transcribing" class="btn btn-dark btn-sm fw-semibold">
+                                <span v-if="transcribing"><span class="spinner-border spinner-border-sm me-1"></span>Transcribing...</span>
+                                <span v-else><i class="bi bi-mic-fill me-1"></i>Transcribe Enhanced Audio</span>
+                            </button>
+                        </div>
+                        <div v-if="latestTranscript" class="mt-2">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <span class="badge bg-success">Saved to Isolated Enhanced Log ({{ latestTranscript.speaker_count }} speaker(s))</span>
+                                <a v-if="latestTranscript.transcript_txt_url" :href="latestTranscript.transcript_txt_url" target="_blank" class="btn btn-outline-dark btn-sm py-0">Download .transcript.txt</a>
+                            </div>
+                            <pre class="mb-0" style="max-height: 220px; font-size:0.72rem;">{{ latestTranscriptTxt || latestTranscript.full_text }}</pre>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div v-else class="card text-center p-5 mb-3">
+                <i class="bi bi-sliders2 fs-1 text-primary mb-2"></i>
+                <h5 class="fw-bold">Select .rdvxm File(s) &amp; Toggle Enhancement Plugins</h5>
+                <p class="text-muted small mb-0">
+                    Choose any combination of EV Spectral Denoiser, Multi-Iteration Adaptive Speech Enhancer, REPET Foreground Separator, Order-16 LPC Extractor, Soft-Knee Dynamics, or FastICA/EASI BSS, then click <strong>Apply Active Plugins &amp; Audition</strong>.
+                </p>
+            </div>
+
+            <!-- Isolated Enhanced Transcript History Table -->
+            <div class="card">
+                <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                    <span><i class="bi bi-journal-bookmark me-2"></i>Isolated Enhanced-Audio Transcript Log ({{ enhancedTranscripts.length }})</span>
+                    <span class="badge bg-warning text-dark">Separate from Master Log</span>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover mb-0 small">
+                        <thead class="table-light">
+                            <tr><th>Created</th><th>Source File(s)</th><th>Plugins</th><th>Speakers</th><th>Preview</th><th>Artifacts</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr v-if="!enhancedTranscripts.length">
+                                <td colspan="6" class="text-muted py-3">No enhanced-audio transcripts saved yet.</td>
+                            </tr>
+                            <tr v-for="tr in enhancedTranscripts" :key="tr.id">
+                                <td class="font-monospace" style="font-size:0.72rem;">{{ formatTs(tr.created_at) }}</td>
+                                <td>{{ (tr.source_filenames || []).join(', ') }}</td>
+                                <td><span class="badge bg-info text-dark">{{ (tr.plugins_applied || []).length }} plugin(s)</span></td>
+                                <td>{{ tr.speaker_count }}</td>
+                                <td style="max-width:200px;" class="text-truncate">{{ tr.full_text }}</td>
+                                <td>
+                                    <a v-if="tr.enhanced_wav_url" :href="tr.enhanced_wav_url" download class="btn btn-outline-primary btn-sm py-0 px-1 me-1">WAV</a>
+                                    <a v-if="tr.transcript_txt_url" :href="tr.transcript_txt_url" target="_blank" class="btn btn-outline-dark btn-sm py-0 px-1">TXT</a>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+{% endverbatim %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script>
+const INITIAL_CATALOG_TRACKS = {{ tracks_json|default:"[]"|safe }};
+Vue.createApp({
+    data() {
+        return {
+            catalogTracks: INITIAL_CATALOG_TRACKS,
+            uploadedFiles: [],
+            selectedCatalogIds: [],
+            mergeSequential: true,
+            gapMode: 'skip',
+            plugins: [],
+            presets: [],
+            enhancedTranscripts: [],
+            result: null,
+            latestTranscript: null,
+            latestTranscriptTxt: '',
+            busy: false,
+            transcribing: false,
+            notice: '',
+            noticeErr: false
+        };
+    },
+    computed: {
+        enabledCount() { return this.plugins.filter(p => p.enabled).length; },
+        selectedCountLabel() {
+            const total = this.uploadedFiles.length + this.selectedCatalogIds.length;
+            return total ? `${total} file(s) selected` : 'No files selected';
+        }
+    },
+    mounted() {
+        this.loadPlugins();
+    },
+    methods: {
+        formatTs(v) {
+            return window.RedVoxProfile ? window.RedVoxProfile.formatTimestamp(v) : String(v || '—');
+        },
+        async loadPlugins() {
+            const resp = await fetch('/api/enhancer/plugins/');
+            const data = await resp.json();
+            if (data.success) {
+                this.plugins = (data.transform_plugins || []).map(p => {
+                    const params = {};
+                    Object.entries(p.params_schema || {}).forEach(([k, sc]) => { params[k] = sc.default; });
+                    return Object.assign({}, p, { enabled: p.plugin_id === 'ev_master_enhancer_chain', params });
+                });
+                this.presets = data.presets || [];
+                this.enhancedTranscripts = data.enhanced_transcripts || [];
+            }
+        },
+        onFilesPicked(ev) {
+            this.uploadedFiles = Array.from(ev.target.files || []);
+        },
+        clearAllPlugins() {
+            this.plugins.forEach(p => { p.enabled = false; });
+        },
+        applyPreset(pr) {
+            this.clearAllPlugins();
+            (pr.plugins || []).forEach(step => {
+                const target = this.plugins.find(p => p.plugin_id === step.plugin_id);
+                if (target) {
+                    target.enabled = true;
+                    Object.assign(target.params, step.params || {});
+                }
+            });
+            this.notice = `Loaded preset: ${pr.name}`;
+            this.noticeErr = false;
+        },
+        async runEnhancement() {
+            this.busy = true;
+            this.notice = '';
+            this.latestTranscript = null;
+            this.latestTranscriptTxt = '';
+            try {
+                const fd = new FormData();
+                this.uploadedFiles.forEach(f => fd.append('files', f));
+                fd.append('file_ids', JSON.stringify(this.selectedCatalogIds));
+                fd.append('merge_sequential', this.mergeSequential ? 'true' : 'false');
+                fd.append('gap_mode', this.gapMode);
+                const enabledSteps = this.plugins
+                    .filter(p => p.enabled)
+                    .map(p => ({ plugin_id: p.plugin_id, enabled: true, params: p.params }));
+                fd.append('plugins_json', JSON.stringify(enabledSteps));
+
+                const resp = await fetch('/api/enhancer/process/', { method: 'POST', body: fd });
+                const data = await resp.json();
+                if (!data.success) {
+                    this.notice = data.error || 'Enhancement failed.';
+                    this.noticeErr = true;
+                } else {
+                    this.result = data;
+                    this.notice = `Processed ${data.file_count} file(s) with ${data.plugins_applied.length} plugin(s). Ready for A/B playback & export!`;
+                    this.noticeErr = false;
+                    this.$nextTick(() => this.renderCharts());
+                }
+            } catch (e) {
+                this.notice = 'Error: ' + e.message;
+                this.noticeErr = true;
+            } finally {
+                this.busy = false;
+            }
+        },
+        renderCharts() {
+            if (!this.result || typeof Plotly === 'undefined') return;
+            const wf = this.result.waveform_compare || {};
+            Plotly.newPlot('enhWaveformChart', [
+                { x: wf.t, y: wf.original, name: 'Original', mode: 'lines', line: { color: '#94a3b8', width: 1 } },
+                { x: wf.t, y: wf.enhanced, name: 'Enhanced', mode: 'lines', line: { color: '#2563eb', width: 1.2 } }
+            ], {
+                title: { text: 'Original vs. Enhanced Waveform', font: { size: 12 } },
+                margin: { l: 48, r: 15, t: 32, b: 32 },
+                xaxis: { title: 'Time (s)' },
+                yaxis: { title: 'Amplitude' },
+                legend: { orientation: 'h', y: 1.15 }
+            }, { responsive: true });
+
+            const sp = this.result.spectrum_compare || {};
+            Plotly.newPlot('enhSpectrumChart', [
+                { x: sp.freq_hz, y: sp.original_db, name: 'Original Spectrum (dB)', mode: 'lines', line: { color: '#94a3b8', width: 1 } },
+                { x: sp.freq_hz, y: sp.enhanced_db, name: 'Enhanced Spectrum (dB)', mode: 'lines', line: { color: '#e84855', width: 1.3 } }
+            ], {
+                title: { text: 'Frequency Spectrum Delta (Original vs. Enhanced)', font: { size: 12 } },
+                margin: { l: 48, r: 15, t: 32, b: 32 },
+                xaxis: { title: 'Frequency (Hz)' },
+                yaxis: { title: 'Magnitude (dB)' },
+                legend: { orientation: 'h', y: 1.15 }
+            }, { responsive: true });
+        },
+        async transcribeEnhanced() {
+            if (!this.result) return;
+            this.transcribing = true;
+            try {
+                const resp = await fetch('/api/enhancer/transcribe/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_uid: this.result.session_uid })
+                });
+                const data = await resp.json();
+                if (data.success) {
+                    this.latestTranscript = data.transcript;
+                    this.latestTranscriptTxt = data.transcript_txt || '';
+                    this.enhancedTranscripts.unshift(data.transcript);
+                    this.notice = 'Enhanced audio transcribed and stored in the isolated Enhanced Audio Transcript Log (zero duplication in master log).';
+                    this.noticeErr = false;
+                } else {
+                    this.notice = data.error || 'Enhanced transcription failed.';
+                    this.noticeErr = true;
+                }
+            } catch (e) {
+                this.notice = 'Transcription error: ' + e.message;
+                this.noticeErr = true;
+            } finally {
+                this.transcribing = false;
+            }
+        }
+    }
+}).mount('#enhancerApp');
+</script>
+{% endblock %}

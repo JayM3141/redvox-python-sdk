@@ -226,6 +226,9 @@
                         <option value="pearson">Pearson</option>
                         <option value="spearman">Spearman</option>
                     </select>
+                    <a v-if="heatmapB64" :href="'data:image/png;base64,' + heatmapB64" :download="'redvox_spatial_heatmap_' + corrMode + '_' + corrMethod + '.png'" class="btn btn-outline-info btn-sm text-nowrap">
+                        <i class="bi bi-download me-1"></i>PNG
+                    </a>
                 </div>
             </div>
             <div class="card-body text-center">

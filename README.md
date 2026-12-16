@@ -48,12 +48,28 @@ Designed for profiling the same acoustic environment across multiple concurrent 
 - **Holistic Professionally Formatted PDF Reports**: 4-page branded PDF breakdown for **Overall Archive**, **Selected Date Range**, or **Individual File** (KPI cards, RedPandas table, YAMNet-521 waveform, multi-sensor traces, correlation heatmap, 3D spatial plot, and transcript).
 - **3D Spatial Visualization, Vector-Tile Map & Correlation Heatmaps (`/map/`)**: Interactive **MapLibre GL Vector Tiles**, **Plotly 3D WebGL** spatial plots, **KML/KMZ/GMZ import & export**, YAMNet/sensor event filters, **Freeform Polygon & N-Point Star spatial selection**, and **Pearson/Spearman sensor & cross-sensor correlation heatmaps**.
 
-### 5. Complete RedVox Scientific Web Workbench
-- **File Inspector, Converter, Validator & CLI Runner** (`/inspect/`, `/converter/`, `/validator/`, `/cli/`)
-- **DataWindow Builder & Signal Analysis** (`/data_window/`, `/analysis/`)
-- **Interactive GIS Map & KML/GeoJSON Spatial Filtering** (`/map/`, `/api/gis/filter/`)
-- **3D Spatial Sensor Visualization & FFmpeg Scientific Video Generation** (`/api/generate_3d/`, `/api/generate_video/`)
-- **Multi-Sensor Event Classification (93 event types) & ML Framework** (`/api/classify_sensors/`, `/api/advanced_ml/`, `/api/ml/analyze_audio/`)
+### 5. Interactive 2D/3D Signal Analysis Studio, 3D Phone Orientation & ENF Forensics (`/analysis/`)
+- **Interactive Plotly 2D & 3D Charts**: Multi-file `.rdvxm`/`.rdvxz` analysis with zoom, box/range selection, 3D rotatable Spectrogram Surface (`Time × Freq × Power dB`), 3D Geospatial (`Lon × Lat × Altitude`), **12 color schemes**, Side-by-Side / Stacked / **Superimposed** comparison, chart remove/restore & reorder, **synchronized time-range selection across all charts**, clicked point + range statistics (`Count`, `Min`, `Max`, `Mean`, `Std Dev`, `RMS`), per-chart device metadata, and browser playback (including 80 Hz infrasound auto-resampled to 16 kHz).
+- **3D Device Orientation & Placement Inference (AHRS Sensor Fusion)**: Fuses Gyroscope, Accelerometer/Gravity, Magnetometer, Rotation Vector, Light, and Proximity into a live rotatable **3D Smartphone Model** synchronized to chart clicks, selected time ranges (with Range Excursion metrics & Start-Pose ghost wireframe), and HTML5 audio playback. Integrated into RedPandas tables, Correlation Heatmaps, Multi-Device channel cards, ML feature plugins, and PDF reports.
+- **Electric Network Frequency (ENF) 50/60 Hz Forensics**: Auto-detects 50/60 Hz mains grids, tracks multi-harmonic (`1×–5×`) sub-mHz ENF fluctuations & harmonic SNR, detects sudden splice/discontinuity jumps, and computes cross-file ENF simultaneity correlation across devices. Integrated across charts, RedPandas tables, Correlation Heatmaps, Multi-Device telemetry, ML plugins, and PDF reports.
+- **Executive Visual & AI LLM PDF Exports**: Per-chart PNG/SVG, all-charts ZIP, single combined 8-panel PNG collage, standalone Heatmap / 3D Pose / ENF PNGs, and succinct 5-page customizable PDF reports with **AI LLM NLP/NLU Executive Summary** (Gemini/OpenAI REST + offline NLU synthesizer) and saved persistent custom report metadata fields.
+
+### 6. Standalone Audio Enhancer & `RedVox-Extensibility` DSP Plugin Rack (`/audio-enhancer/`)
+- **Modular ON/OFF Audio Enhancement Control Panel (Separate from ML Studio)**: Integrates 10 DSP & scientific plugins from `RedVox-Extensibility` (EV Spectral Denoiser, Multi-Iteration Adaptive Speech Enhancer, High-Res Wiener+VAD+Formant EQ, Tonal Notch + REPET Foreground Separation + MMSE + Transient Emphasis, Soft-Knee Dynamics/Compressor+EQ, Aggressive Order-16 Toeplitz LPC Extractor, Low-RAM 48 kHz Chunked Enhancer, EV Master Chain, FastICA/EASI Blind Source Separation, and ISLA-UH WWZ Vibroacoustic Metrics).
+- **Live A/B Playback, Sequential Merge WAV Export & Isolated Transcription**: Audition Original vs. Enhanced audio in-browser, export individual or continuous merged `.wav` / ZIP+SHA-256 bundles, and optionally transcribe enhanced audio into the strictly isolated `EnhancedAudioTranscript` table (preserving the master `AudioTranscript` single source of truth without duplicates).
+
+### 7. Unified Persistent Profile, Date-Optional Cloud Sync & Multi-Language Swagger Studio (`/cloud/` & `/swagger/`)
+- **Persistent Profile & Single Unified Login**: Save RedVox Cloud credentials, multiple Station IDs, custom timestamp format (`DD-MM-YYYY-HHmmss` default, e.g. `1921929064_1791672447852734` → `10-10-2026-224727`), chart layout preferences, and custom report fields across sessions and every page.
+- **Date-Optional Cloud Discovery & Future-Proof Data-Driven Years**: Discovers all available sessions & actual data years immediately on login without requiring dates upfront, supporting future years (`2028`, `2029`, `2030`, `2040+`).
+- **Multi-Speaker (`>2`) Diarization + Voice-Profile Tracking & Persistent Master Auto-Transcription**: Tracks up to 12+ speakers against enrolled `VoiceProfile` records and automatically preserves/extends the master transcription log across sessions.
+- **Interactive Swagger / OpenAPI Explorer & 9-Language SDK Generator**: Live Try-It-Out console, embedded `/swagger/` UI, and live code generation for **Python, cURL, Node.js, R, Julia, Go, Rust, Java, and C#**.
+
+### 8. Complete RedVox Scientific Web Workbench & Live Deployments
+- **Live HTTPS Production (Railway + OpenTelemetry Tracing)**: [https://redvox-python-sdk-production.up.railway.app/](https://redvox-python-sdk-production.up.railway.app/)
+- **Streamlit Community Cloud Frontend**: [https://share.streamlit.io/user/jaym3141](https://share.streamlit.io/user/jaym3141) (`streamlit_app.py`)
+- **Docker Hub (Multi-Arch `amd64`/`arm64`)**: `jaymcarthur510/redvox-python-sdk:latest`
+- **GHCR (Multi-Arch `amd64`/`arm64`)**: `ghcr.io/jaym3141/redvox-python-sdk:latest`
+- **File Inspector, Converter, Validator, DataWindow & CLI Runner** (`/inspect/`, `/converter/`, `/validator/`, `/data_window/`, `/cli/`)
 - **Scientific & Enterprise Exports**: HDF5, NetCDF4, PDF Reports, CSV, Excel, Parquet, AWS S3 / GCP Cloud Storage, Expiring Share Links, and Swagger/ReDoc OpenAPI (`/swagger/`, `/redoc/`).
 
 ---
@@ -75,8 +91,9 @@ Open [http://localhost:8000/nextgen/](http://localhost:8000/nextgen/), [http://l
 ### Option A: One-Click Launchers (Windows `.bat` & Single-Container Docker)
 | Launcher / File | Best For | How to Launch |
 |---|---|---|
-| **`launch_redvox_gui.bat`** | **One-click local Windows** (auto-creates `.venv`, migrates DB, starts server, opens browser) | Double-click `launch_redvox_gui.bat` |
-| **`launch_redvox_docker.bat`** | **One-click standalone Docker** (auto-starts Docker Desktop, pulls GHCR image, opens browser) | Double-click `launch_redvox_docker.bat` |
+| **`launch_redvox_gui.bat`** | **One-click local Windows Django App** (auto-creates `.venv`, migrates DB, starts server, opens browser) | Double-click `launch_redvox_gui.bat` |
+| **`launch_redvox_docker.bat`** | **One-click standalone Docker** (auto-starts Docker Desktop, pulls GHCR / Docker Hub image, opens browser) | Double-click `launch_redvox_docker.bat` |
+| **`launch_redvox_streamlit.bat`** | **One-click local Streamlit Frontend** (Audio, 3D Phone Pose, ENF & Railway HTTPS console) | Double-click `launch_redvox_streamlit.bat` |
 | **`docker-deploy.bat`** | **One-click full 5-container stack** (Nginx + Django + Celery + Redis + PostgreSQL) | Double-click `docker-deploy.bat` |
 | **`docker-compose.standalone.yml`** | Cross-platform single-command standalone Docker (macOS / Linux / Windows) | `docker compose -f docker-compose.standalone.yml up -d` |
 | **`Dockerfile`** | Single-command container build or direct `docker run` | `docker run -d --name redvox -p 8000:8000 -v redvox_data:/data ghcr.io/jaym3141/redvox-python-sdk:latest` |
