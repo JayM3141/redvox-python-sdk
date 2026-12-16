@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Swagger API Explorer — RedVox SDK GUI</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css">
+    <style>
+        html, body { margin: 0; padding: 0; background: #f8fafc; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .rv-swagger-topbar {
+            background: linear-gradient(135deg, #0f172a 0%, #1a2744 65%, #3b0764 100%);
+            color: #f8fafc;
+            padding: 0.75rem 1.25rem;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            border-bottom: 3px solid #e84855;
+        }
+        .rv-swagger-brand { font-weight: 800; font-size: 1.05rem; letter-spacing: 0.4px; text-decoration: none; color: #fff; }
+        .rv-swagger-brand span { color: #e84855; }
+        .rv-swagger-pill {
+            display: inline-block;
+            background: rgba(56, 189, 248, 0.16);
+            border: 1px solid rgba(56, 189, 248, 0.4);
+            color: #7dd3fc;
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 0.2rem 0.6rem;
+            border-radius: 999px;
+            margin-left: 0.5rem;
+        }
+        .rv-swagger-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+        .rv-swagger-btn {
+            color: #e2e8f0;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            border-radius: 6px;
+            padding: 0.3rem 0.7rem;
+            font-size: 0.78rem;
+            font-weight: 600;
+            text-decoration: none;
+            transition: background 0.15s;
+        }
+        .rv-swagger-btn:hover { background: rgba(255, 255, 255, 0.22); color: #fff; }
+        .rv-swagger-btn.accent { background: #e84855; border-color: #e84855; color: #fff; }
+        .rv-swagger-btn.accent:hover { background: #c73540; }
+        .swagger-ui .topbar { display: none; }
+        #swagger-ui { max-width: 1360px; margin: 0 auto; padding: 0.5rem 1rem 3rem; }
+    </style>
+</head>
+<body>
+<div class="rv-swagger-topbar">
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:0.4rem;">
+        <a class="rv-swagger-brand" href="/" target="_top">Red<span>Vox</span> OpenAPI 3.0 Swagger UI</a>
+        <span class="rv-swagger-pill">{{ operation_count }} Live Operations</span>
+        <span class="rv-swagger-pill" style="background:rgba(34,197,94,0.16);border-color:rgba(34,197,94,0.45);color:#86efac;">No Basic Auth Required &bull; Ready to Try</span>
+    </div>
+    <div class="rv-swagger-actions">
+        <a class="rv-swagger-btn" href="/swagger.json" target="_blank">OpenAPI JSON</a>
+        <a class="rv-swagger-btn" href="/swagger.yaml" target="_blank">OpenAPI YAML</a>
+        <a class="rv-swagger-btn" href="/redoc/" target="_blank">ReDoc</a>
+        <a class="rv-swagger-btn" href="/settings/" target="_top">Settings &amp; Profile</a>
+        <a class="rv-swagger-btn accent" href="/" target="_top">&larr; Back to RedVox GUI</a>
+    </div>
+</div>
+
+<div id="swagger-ui"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-standalone-preset.js"></script>
+<script>
+window.addEventListener('DOMContentLoaded', function () {
+    function getCookie(name) {
+        const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+        return m ? decodeURIComponent(m[1]) : '';
+    }
+    window.ui = SwaggerUIBundle({
+        url: "{{ spec_url|escapejs }}",
+        dom_id: '#swagger-ui',
+        deepLinking: true,
+        filter: true,
+        displayRequestDuration: true,
+        tryItOutEnabled: true,
+        docExpansion: 'list',
+        defaultModelsExpandDepth: 1,
+        persistAuthorization: true,
+        presets: [
+            SwaggerUIBundle.presets.apis,
+            SwaggerUIStandalonePreset
+        ],
+        layout: "BaseLayout",
+        requestInterceptor: function (req) {
+            const csrf = getCookie('csrftoken');
+            if (csrf && !req.headers['X-CSRFToken']) {
+                req.headers['X-CSRFToken'] = csrf;
+            }
+            return req;
+        }
+    });
+});
+</script>
+</body>
+</html>

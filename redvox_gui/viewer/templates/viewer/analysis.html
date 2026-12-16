@@ -75,8 +75,19 @@
             <a :href="exportUrl('collage')" class="btn btn-warning btn-sm text-dark fw-semibold" title="Single Combined Professional Image Collage">
                 <i class="bi bi-layout-wtf me-1"></i>Single Collage (PNG)
             </a>
+            <select v-model="pdfPresetOverride" class="form-select form-select-sm bg-dark text-white border-danger" style="width:auto;max-width:190px;" title="Choose PDF Report Template Layout">
+                <option value="">PDF: Saved Custom Template</option>
+                <option value="executive_classic">PDF: Executive Classic</option>
+                <option value="scientific_journal">PDF: Scientific Journal (IEEE)</option>
+                <option value="forensic_dossier">PDF: Forensic Dossier</option>
+                <option value="minimalist_brief">PDF: Minimalist Brief</option>
+                <option value="dark_telemetry">PDF: Dark Telemetry HUD</option>
+            </select>
             <a :href="exportUrl('pdf')" class="btn btn-danger btn-sm fw-semibold" title="Succinct AI-Summarized Professional PDF Report">
                 <i class="bi bi-file-earmark-pdf-fill me-1"></i>AI Executive PDF
+            </a>
+            <a href="/settings/#pdf" class="btn btn-outline-light btn-sm" title="Customize PDF Template, Logo, Watermark & Sections">
+                <i class="bi bi-sliders"></i>
             </a>
         </div>
         {% endverbatim %}
@@ -627,6 +638,7 @@ Vue.createApp({
             orientationTimeS: 0.0,
             orientationPlaying: false,
             orientationTimer: null,
+            pdfPresetOverride: '',
             activeDateFormat: (window.RedVoxProfile && window.RedVoxProfile.get().date_format) || 'DD-MM-YYYY-HHmmss'
         };
     },
@@ -761,7 +773,8 @@ Vue.createApp({
             if (kind === 'heatmap') return `/api/analysis/heatmap_png/?${q}`;
             if (kind === 'orientation') return `/api/analysis/orientation_png/?${q}&file_index=${this.orientationFileIdx}&time_s=${encodeURIComponent(this.orientationTimeS.toFixed(3))}`;
             if (kind === 'enf') return `/api/analysis/enf_png/?${q}`;
-            return `/api/analysis/export_pdf/?${q}`;
+            const pl = this.pdfPresetOverride ? `&preset_layout=${encodeURIComponent(this.pdfPresetOverride)}` : '';
+            return `/api/analysis/export_pdf/?${q}${pl}`;
         },
         findNearestIdx(arr, target) {
             if (!arr || !arr.length) return 0;

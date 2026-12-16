@@ -1,0 +1,1367 @@
+{% extends 'viewer/base.html' %}
+{% block title %}Settings & Customisation — RedVox SDK GUI{% endblock %}
+{% block nav_settings %}active{% endblock %}
+{% block nav_version %}{{ sdk_version }}{% endblock %}
+{% block sdk_version %}{{ sdk_version }}{% endblock %}
+
+{% block content %}
+<style>
+    .settings-hero {
+        background: linear-gradient(135deg, var(--rv-primary, #1a2744) 0%, #1e1b4b 58%, #3b0764 100%);
+        color: #f8fafc;
+        border-radius: 14px;
+        padding: 1.25rem 1.5rem;
+        margin-bottom: 1.1rem;
+    }
+    .settings-nav .nav-link {
+        color: var(--rv-text, #1e293b);
+        border-radius: 8px;
+        font-weight: 600;
+        font-size: 0.86rem;
+        padding: 0.6rem 0.9rem;
+        margin-bottom: 0.25rem;
+        text-align: left;
+        border: 1px solid transparent;
+    }
+    .settings-nav .nav-link:hover {
+        background: rgba(148, 163, 184, 0.14);
+    }
+    .settings-nav .nav-link.active {
+        background: var(--rv-accent, #e84855);
+        color: #ffffff !important;
+    }
+    .preset-card {
+        border: 2px solid var(--rv-border, #e2e8f0);
+        border-radius: 10px;
+        padding: 0.75rem;
+        cursor: pointer;
+        transition: all 0.15s;
+        background: var(--rv-card, #ffffff);
+    }
+    .preset-card:hover { border-color: var(--rv-accent, #e84855); transform: translateY(-1px); }
+    .preset-card.selected {
+        border-color: var(--rv-accent, #e84855);
+        box-shadow: 0 0 0 3px rgba(232, 72, 85, 0.2);
+    }
+    .swatch-dot { width: 16px; height: 16px; border-radius: 50%; display: inline-block; border: 1px solid rgba(0,0,0,0.2); }
+    .pdf-preview-frame {
+        border: 1px solid var(--rv-border, #cbd5e1);
+        border-radius: 10px;
+        background: #0f172a;
+        padding: 0.5rem;
+        text-align: center;
+    }
+    .pdf-preview-frame img { max-width: 100%; border-radius: 6px; box-shadow: 0 4px 18px rgba(0,0,0,0.25); }
+    .qr-box { background: #ffffff; padding: 12px; border-radius: 10px; display: inline-block; border: 1px solid #cbd5e1; }
+    .recovery-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.4rem; }
+    .recovery-code { font-family: monospace; font-weight: 700; padding: 0.35rem 0.6rem; border-radius: 6px; background: #0f172a; color: #38bdf8; text-align: center; }
+</style>
+
+{% verbatim %}
+<div id="redvoxSettingsApp">
+    <div class="settings-hero d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div class="d-flex align-items-center gap-3">
+            <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white shadow"
+                 :style="{width:'52px', height:'52px', fontSize:'1.2rem', backgroundColor: profile.avatar_color || '#e84855'}">
+                {{ avatarInitials }}
+            </div>
+            <div>
+                <div class="d-flex flex-wrap gap-2 mb-1">
+                    <span class="badge bg-info text-dark fw-bold">PERSISTENT ACROSS SESSIONS</span>
+                    <span v-if="profile.two_factor_enabled" class="badge bg-success"><i class="bi bi-shield-lock-fill me-1"></i>2FA ACTIVE</span>
+                    <span v-else class="badge bg-warning text-dark"><i class="bi bi-shield-exclamation me-1"></i>2FA OFF</span>
+                    <span v-if="profile.is_connected" class="badge bg-primary">REDVOX CLOUD CONNECTED</span>
+                </div>
+                <h4 class="fw-bold mb-0"><i class="bi bi-sliders me-2 text-info"></i>RedVox Application Settings, Security &amp; PDF Customiser</h4>
+                <p class="text-white-50 small mb-0">
+                    Manage your profile &amp; login credentials, password reset, RFC 6238 2FA, RedVox stations, colour themes, languages, and fully customisable PDF report templates.
+                </p>
+            </div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-success btn-sm fw-semibold" @click="saveAllSettings()" :disabled="saving">
+                <i class="bi bi-check2-circle me-1"></i>{{ saving ? 'Saving...' : 'Save All Settings' }}
+            </button>
+            <a href="/swagger/" target="_blank" class="btn btn-outline-light btn-sm">
+                <i class="bi bi-braces-asterisk me-1"></i>Swagger API UI
+            </a>
+        </div>
+    </div>
+
+    <div v-if="toastMsg" :class="['alert py-2 small d-flex justify-content-between align-items-center', toastErr ? 'alert-danger' : 'alert-success']">
+        <span><i :class="['bi me-2', toastErr ? 'bi-exclamation-triangle-fill' : 'bi-check-circle-fill']"></i>{{ toastMsg }}</span>
+        <button type="button" class="btn-close btn-sm" @click="toastMsg=''"></button>
+    </div>
+
+    <div class="row g-3">
+        <!-- Left Tab Navigation -->
+        <div class="col-lg-3">
+            <div class="card p-2 sticky-top" style="top: 1rem;">
+                <div class="nav flex-column settings-nav">
+                    <button type="button" :class="['nav-link', activeTab==='account' && 'active']" @click="setTab('account')">
+                        <i class="bi bi-person-circle me-2"></i>User Profile &amp; Login
+                    </button>
+                    <button type="button" :class="['nav-link', activeTab==='security' && 'active']" @click="setTab('security')">
+                        <i class="bi bi-shield-lock me-2"></i>2FA &amp; Security
+                        <span v-if="profile.two_factor_enabled" class="badge bg-success float-end">ON</span>
+                    </button>
+                    <button type="button" :class="['nav-link', activeTab==='redvox' && 'active']" @click="setTab('redvox')">
+                        <i class="bi bi-broadcast-pin me-2"></i>RedVox Cloud &amp; Stations
+                    </button>
+                    <button type="button" :class="['nav-link', activeTab==='appearance' && 'active']" @click="setTab('appearance')">
+                        <i class="bi bi-palette2 me-2"></i>Appearance &amp; Colours
+                    </button>
+                    <button type="button" :class="['nav-link', activeTab==='language' && 'active']" @click="setTab('language')">
+                        <i class="bi bi-translate me-2"></i>Language &amp; Date/Time
+                    </button>
+                    <button type="button" :class="['nav-link', activeTab==='pdf' && 'active']" @click="setTab('pdf')">
+                        <i class="bi bi-file-earmark-pdf-fill me-2"></i>PDF Report Customiser
+                        <span class="badge bg-danger float-end">5 Presets</span>
+                    </button>
+                    <button type="button" :class="['nav-link', activeTab==='system' && 'active']" @click="setTab('system')">
+                        <i class="bi bi-hdd-stack me-2"></i>Exports, Cache &amp; System
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Tab Panels -->
+        <div class="col-lg-9">
+
+            <!-- ============================================================ -->
+            <!-- TAB 1: USER PROFILE, LOGIN, CHANGE PASSWORD & PASSWORD RESET -->
+            <!-- ============================================================ -->
+            <div v-show="activeTab==='account'">
+                <div class="card mb-3">
+                    <div class="card-header bg-dark text-white"><i class="bi bi-person-vcard me-2 text-info"></i>Profile Identity</div>
+                    <div class="card-body small">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold mb-1">Display Name</label>
+                                <input type="text" class="form-control form-control-sm" v-model="profile.display_name" placeholder="e.g. Dr. Jay McArthur">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold mb-1">Account Email Address</label>
+                                <input type="email" class="form-control form-control-sm" v-model="profile.account_email" placeholder="you@email.com">
+                            </div>
+                            <div class="col-md-5">
+                                <label class="form-label fw-semibold mb-1">Organization / Lab</label>
+                                <input type="text" class="form-control form-control-sm" v-model="profile.organization_name" placeholder="e.g. RedVox Acoustics Lab">
+                            </div>
+                            <div class="col-md-5">
+                                <label class="form-label fw-semibold mb-1">Role / Title</label>
+                                <input type="text" class="form-control form-control-sm" v-model="profile.role_title" placeholder="e.g. Lead Acoustic Analyst">
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label fw-semibold mb-1">Avatar Colour</label>
+                                <input type="color" class="form-control form-control-sm form-control-color w-100" v-model="profile.avatar_color">
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label fw-semibold mb-1">Bio / Notes</label>
+                                <textarea class="form-control form-control-sm" rows="2" v-model="profile.bio" placeholder="Optional analyst bio or default field notes..."></textarea>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm mt-3 fw-semibold" @click="saveProfileIdentity()">
+                            <i class="bi bi-save me-1"></i>Save Profile Identity
+                        </button>
+                    </div>
+                </div>
+
+                <div class="row g-3">
+                    <!-- Local App Login / Registration -->
+                    <div class="col-md-6">
+                        <div class="card h-100">
+                            <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                                <span><i class="bi bi-box-arrow-in-right me-2 text-success"></i>Local Application Account</span>
+                                <span v-if="localUser.is_authenticated" class="badge bg-success">Signed In: {{ localUser.username }}</span>
+                                <span v-else class="badge bg-secondary">Not Signed In</span>
+                            </div>
+                            <div class="card-body small">
+                                <div v-if="localUser.is_authenticated">
+                                    <p class="mb-2">Signed in as <strong>{{ localUser.username }}</strong> ({{ localUser.email || 'no email set' }}).</p>
+                                    <button type="button" class="btn btn-outline-danger btn-sm" @click="localAuthAction('logout')">
+                                        <i class="bi bi-box-arrow-right me-1"></i>Sign Out Local Account
+                                    </button>
+                                </div>
+                                <div v-else>
+                                    <div class="btn-group btn-group-sm w-100 mb-3">
+                                        <button type="button" :class="['btn', authMode==='login' ? 'btn-primary' : 'btn-outline-secondary']" @click="authMode='login'">Sign In</button>
+                                        <button type="button" :class="['btn', authMode==='register' ? 'btn-primary' : 'btn-outline-secondary']" @click="authMode='register'">Create Account</button>
+                                    </div>
+                                    <div class="mb-2">
+                                        <label class="form-label fw-semibold mb-1">Username</label>
+                                        <input type="text" class="form-control form-control-sm" v-model="authForm.username" placeholder="username">
+                                    </div>
+                                    <div class="mb-2" v-if="authMode==='register'">
+                                        <label class="form-label fw-semibold mb-1">Email</label>
+                                        <input type="email" class="form-control form-control-sm" v-model="authForm.email" placeholder="you@email.com">
+                                    </div>
+                                    <div class="mb-2">
+                                        <label class="form-label fw-semibold mb-1">Password</label>
+                                        <input type="password" class="form-control form-control-sm" v-model="authForm.password" placeholder="Min 6 characters">
+                                    </div>
+                                    <div class="mb-2" v-if="authMode==='login' && (profile.two_factor_enabled || authNeeds2fa)">
+                                        <label class="form-label fw-semibold mb-1 text-danger">2FA Code (Authenticator or Recovery)</label>
+                                        <input type="text" class="form-control form-control-sm font-monospace" v-model="authForm.totp_code" placeholder="6-digit code">
+                                    </div>
+                                    <button type="button" class="btn btn-primary btn-sm w-100 fw-semibold mt-1" @click="localAuthAction(authMode)">
+                                        {{ authMode==='register' ? 'Create Account & Sign In' : 'Sign In' }}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Password Change & Password Reset -->
+                    <div class="col-md-6">
+                        <div class="card h-100">
+                            <div class="card-header bg-dark text-white"><i class="bi bi-key-fill me-2 text-warning"></i>Password Change &amp; Reset</div>
+                            <div class="card-body small">
+                                <h6 class="fw-bold small mb-2">Change Password</h6>
+                                <div class="mb-2">
+                                    <input type="password" class="form-control form-control-sm" v-model="pwdChange.current_password" placeholder="Current password">
+                                </div>
+                                <div class="row g-2 mb-2">
+                                    <div class="col-6"><input type="password" class="form-control form-control-sm" v-model="pwdChange.new_password" placeholder="New password"></div>
+                                    <div class="col-6"><input type="password" class="form-control form-control-sm" v-model="pwdChange.confirm_password" placeholder="Confirm password"></div>
+                                </div>
+                                <button type="button" class="btn btn-outline-primary btn-sm w-100 mb-3" @click="changePassword()">Update Password</button>
+
+                                <hr class="my-2">
+                                <h6 class="fw-bold small mb-2">Password Reset (Signed 15-Min Token)</h6>
+                                <div class="input-group input-group-sm mb-2">
+                                    <input type="text" class="form-control" v-model="pwdReset.email" placeholder="Account email or username">
+                                    <button type="button" class="btn btn-warning text-dark fw-semibold" @click="requestPasswordReset()">Request Reset Token</button>
+                                </div>
+                                <div v-if="pwdReset.issued_token" class="alert alert-info py-1 px-2 mb-2 font-monospace" style="font-size:0.72rem;word-break:break-all;">
+                                    <strong>Reset Token:</strong> {{ pwdReset.issued_token }}
+                                </div>
+                                <div class="mb-2">
+                                    <input type="text" class="form-control form-control-sm font-monospace" v-model="pwdReset.reset_token" placeholder="Paste signed reset token">
+                                </div>
+                                <div class="input-group input-group-sm">
+                                    <input type="password" class="form-control" v-model="pwdReset.new_password" placeholder="New password (min 6 chars)">
+                                    <button type="button" class="btn btn-danger fw-semibold" @click="confirmPasswordReset()">Reset Password</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ============================================================ -->
+            <!-- TAB 2: TWO-FACTOR AUTHENTICATION (2FA) & SECURITY AUDIT      -->
+            <!-- ============================================================ -->
+            <div v-show="activeTab==='security'">
+                <div class="card mb-3">
+                    <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-shield-lock-fill me-2 text-success"></i>Two-Factor Authentication (RFC 6238 TOTP)</span>
+                        <span :class="['badge', profile.two_factor_enabled ? 'bg-success' : 'bg-secondary']">
+                            {{ profile.two_factor_enabled ? 'ACTIVE' : 'DISABLED' }}
+                        </span>
+                    </div>
+                    <div class="card-body small">
+                        <p class="text-muted">
+                            Protect your RedVox account with time-based 6-digit codes from <strong>Google Authenticator</strong>, <strong>Authy</strong>, <strong>Microsoft Authenticator</strong>, or <strong>1Password</strong>, backed by 10 single-use recovery codes.
+                        </p>
+
+                        <div v-if="!profile.two_factor_enabled">
+                            <button type="button" class="btn btn-primary btn-sm fw-semibold mb-3" @click="start2faSetup()">
+                                <i class="bi bi-qr-code me-1"></i>Generate Authenticator QR Code &amp; Secret
+                            </button>
+
+                            <div v-if="tfaSetup.secret_b32" class="row g-3 align-items-center p-3 rounded border bg-light text-dark">
+                                <div class="col-md-4 text-center">
+                                    <div class="qr-box" id="tfaQrContainer"></div>
+                                    <div class="small text-muted mt-1">Scan with Authenticator App</div>
+                                </div>
+                                <div class="col-md-8">
+                                    <div class="mb-2">
+                                        <label class="form-label fw-bold mb-1">Manual Setup Key (Base32)</label>
+                                        <div class="input-group input-group-sm">
+                                            <input type="text" class="form-control font-monospace fw-bold" :value="tfaSetup.secret_b32" readonly>
+                                            <button type="button" class="btn btn-outline-secondary" @click="copyText(tfaSetup.secret_b32)">Copy</button>
+                                        </div>
+                                    </div>
+                                    <div class="mb-2">
+                                        <label class="form-label fw-bold mb-1">Enter 6-Digit Code from App to Activate</label>
+                                        <div class="input-group input-group-sm">
+                                            <input type="text" class="form-control font-monospace" v-model="tfaCode" placeholder="e.g. 482910" maxlength="6">
+                                            <button type="button" class="btn btn-success fw-semibold" @click="verify2fa()">Verify &amp; Enable 2FA</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div v-else>
+                            <div class="alert alert-success py-2 small">
+                                <i class="bi bi-shield-check me-1"></i>
+                                <strong>2FA is Active.</strong> Backup recovery codes remaining: <strong>{{ profile.two_factor_recovery_remaining }}</strong>.
+                            </div>
+                            <div class="row g-2 align-items-end mb-3">
+                                <div class="col-md-5">
+                                    <label class="form-label fw-semibold mb-1">Test or Verify Current 6-Digit Code</label>
+                                    <input type="text" class="form-control form-control-sm font-monospace" v-model="tfaCode" placeholder="6-digit code">
+                                </div>
+                                <div class="col-md-7 d-flex flex-wrap gap-2">
+                                    <button type="button" class="btn btn-outline-primary btn-sm" @click="check2faCode()">Test Code</button>
+                                    <button type="button" class="btn btn-outline-warning btn-sm" @click="regenerateRecoveryCodes()">Regenerate 10 Backup Codes</button>
+                                    <button type="button" class="btn btn-outline-danger btn-sm" @click="disable2fa()">Disable 2FA</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div v-if="tfaRecoveryCodes.length" class="p-3 rounded border border-warning bg-light text-dark mt-3">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <strong class="text-danger"><i class="bi bi-exclamation-diamond-fill me-1"></i>Save These 10 One-Time Recovery Codes Now!</strong>
+                                <button type="button" class="btn btn-outline-dark btn-sm py-0" @click="downloadRecoveryCodes()">Download .txt</button>
+                            </div>
+                            <div class="recovery-grid">
+                                <div v-for="rc in tfaRecoveryCodes" :key="rc" class="recovery-code">{{ rc }}</div>
+                            </div>
+                        </div>
+
+                        <hr>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" id="req2faSwitch" v-model="profile.security_prefs.require_2fa_on_login">
+                                    <label class="form-check-label fw-semibold" for="req2faSwitch">Require 2FA code on local sign-in</label>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold mb-1">Session Timeout (Minutes)</label>
+                                <input type="number" class="form-control form-control-sm" min="15" max="43200" v-model.number="profile.security_prefs.session_timeout_minutes">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header bg-dark text-white"><i class="bi bi-journal-check me-2 text-info"></i>Security Audit Log</div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-striped mb-0 small">
+                            <thead><tr><th>Timestamp (UTC)</th><th>Event</th><th>Details</th></tr></thead>
+                            <tbody>
+                                <tr v-if="!(profile.security_prefs.audit_log || []).length"><td colspan="3" class="text-muted py-3">No security events recorded yet.</td></tr>
+                                <tr v-for="(ev, idx) in (profile.security_prefs.audit_log || [])" :key="idx">
+                                    <td class="font-monospace">{{ ev.timestamp_utc }}</td>
+                                    <td class="fw-bold">{{ ev.event }}</td>
+                                    <td>{{ ev.detail }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ============================================================ -->
+            <!-- TAB 3: REDVOX CLOUD CREDENTIALS & MULTI-DEVICE STATIONS      -->
+            <!-- ============================================================ -->
+            <div v-show="activeTab==='redvox'">
+                <div class="card mb-3">
+                    <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-cloud-check-fill me-2 text-info"></i>RedVox Cloud Account (Unified Across All Pages)</span>
+                        <span :class="['badge', profile.is_connected ? 'bg-success' : 'bg-secondary']">
+                            {{ profile.is_connected ? 'CONNECTED: ' + (profile.cloud_username || 'Token') : 'DISCONNECTED' }}
+                        </span>
+                    </div>
+                    <div class="card-body small">
+                        <div class="row g-2 mb-2">
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold mb-1">RedVox Email / Username</label>
+                                <input type="text" class="form-control form-control-sm" v-model="rvAuth.username" placeholder="you@email.com">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold mb-1">RedVox Password <span v-if="profile.has_saved_password" class="text-success fw-normal">(Saved)</span></label>
+                                <input type="password" class="form-control form-control-sm" v-model="rvAuth.password" placeholder="Leave blank to reuse saved password">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold mb-1">Or Auth Token (v2.public...)</label>
+                                <input type="password" class="form-control form-control-sm font-monospace" v-model="rvAuth.auth_token" :placeholder="profile.token_preview || 'Optional'">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold mb-1">Host</label>
+                                <input type="text" class="form-control form-control-sm" v-model="profile.cloud_host">
+                            </div>
+                            <div class="col-md-1">
+                                <label class="form-label fw-semibold mb-1">Port</label>
+                                <input type="number" class="form-control form-control-sm" v-model.number="profile.cloud_port">
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label fw-semibold mb-1">Protocol</label>
+                                <select class="form-select form-select-sm" v-model="profile.cloud_protocol">
+                                    <option value="https">HTTPS</option>
+                                    <option value="http">HTTP</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2 mt-2">
+                            <button type="button" class="btn btn-danger btn-sm fw-semibold" @click="connectRedVoxCloud()">
+                                <i class="bi bi-cloud-arrow-down me-1"></i>Connect &amp; Discover All Sessions
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @click="disconnectRedVoxCloud()">Disconnect</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card mb-3">
+                    <div class="card-header bg-dark text-white"><i class="bi bi-phone-vibrate me-2 text-warning"></i>Multi-Device Station IDs &amp; Operational Defaults</div>
+                    <div class="card-body small">
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold mb-1">Saved Station IDs (Comma or space separated)</label>
+                            <input type="text" class="form-control form-control-sm font-monospace" v-model="stationIdsInput" placeholder="1637681016, 1637681017, 1921929064">
+                        </div>
+                        <div class="row g-2 mb-3" v-if="parsedStationIds.length">
+                            <div class="col-md-6" v-for="sid in parsedStationIds" :key="sid">
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text font-monospace fw-bold">{{ sid }}</span>
+                                    <input type="text" class="form-control" v-model="profile.station_labels[sid]" placeholder="Device label (e.g. NW Corner Phone 1)">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="row g-3">
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold mb-1">Default RedVox API</label>
+                                <select class="form-select form-select-sm" v-model="profile.redvox_prefs.default_api_type">
+                                    <option value="API_1000">API 1000 (.rdvxm)</option>
+                                    <option value="API_900">API 900 (.rdvxz)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold mb-1">Default ENF Mains Grid</label>
+                                <select class="form-select form-select-sm" v-model="profile.redvox_prefs.default_enf_nominal_hz">
+                                    <option value="">Auto-Detect (50/60 Hz)</option>
+                                    <option value="50">50 Hz (UK / EU / AU / Asia)</option>
+                                    <option value="60">60 Hz (Americas / JP-W)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold mb-1">Passive Poll Interval (s)</label>
+                                <input type="number" min="10" max="3600" class="form-control form-control-sm" v-model.number="profile.redvox_prefs.passive_poll_seconds">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold mb-1">Playback Audio Rate (Hz)</label>
+                                <select class="form-select form-select-sm" v-model.number="profile.redvox_prefs.default_audio_sample_rate">
+                                    <option :value="8000">8,000 Hz</option>
+                                    <option :value="16000">16,000 Hz (Recommended)</option>
+                                    <option :value="44100">44,100 Hz</option>
+                                    <option :value="48000">48,000 Hz</option>
+                                </select>
+                            </div>
+                            <div class="col-12">
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" id="autoTrSwitch" v-model="profile.auto_transcribe_on_startup">
+                                    <label class="form-check-label fw-semibold" for="autoTrSwitch">Automatically transcribe new/unprocessed Station ID files across sessions</label>
+                                </div>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm mt-3 fw-semibold" @click="saveAllSettings()">Save RedVox Preferences</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ============================================================ -->
+            <!-- TAB 4: APPEARANCE & COLOUR CUSTOMISATION                     -->
+            <!-- ============================================================ -->
+            <div v-show="activeTab==='appearance'">
+                <div class="card mb-3">
+                    <div class="card-header bg-dark text-white"><i class="bi bi-palette2 me-2 text-info"></i>Theme Presets &amp; Live Colour Customisation</div>
+                    <div class="card-body small">
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-4" v-for="th in appearancePresets" :key="th.id">
+                                <div :class="['preset-card h-100', profile.appearance.theme_preset === th.id && 'selected']" @click="applyAppearancePreset(th)">
+                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                        <strong style="font-size:0.84rem;">{{ th.name }}</strong>
+                                        <div class="d-flex gap-1">
+                                            <span class="swatch-dot" :style="{backgroundColor: th.primary_color}"></span>
+                                            <span class="swatch-dot" :style="{backgroundColor: th.accent_color}"></span>
+                                            <span class="swatch-dot" :style="{backgroundColor: th.surface_color}"></span>
+                                        </div>
+                                    </div>
+                                    <div class="text-muted" style="font-size:0.72rem;">{{ th.description }}</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <hr>
+                        <h6 class="fw-bold mb-2">Fine-Grained Colour &amp; Interface Controls (Instant Live Preview)</h6>
+                        <div class="row g-3">
+                            <div class="col-md-2 col-6">
+                                <label class="form-label fw-semibold mb-1">Primary / Nav</label>
+                                <input type="color" class="form-control form-control-sm form-control-color w-100" v-model="profile.appearance.primary_color" @input="onCustomColorEdit()">
+                            </div>
+                            <div class="col-md-2 col-6">
+                                <label class="form-label fw-semibold mb-1">Accent</label>
+                                <input type="color" class="form-control form-control-sm form-control-color w-100" v-model="profile.appearance.accent_color" @input="onCustomColorEdit()">
+                            </div>
+                            <div class="col-md-2 col-6">
+                                <label class="form-label fw-semibold mb-1">Page Surface</label>
+                                <input type="color" class="form-control form-control-sm form-control-color w-100" v-model="profile.appearance.surface_color" @input="onCustomColorEdit()">
+                            </div>
+                            <div class="col-md-2 col-6">
+                                <label class="form-label fw-semibold mb-1">Card Surface</label>
+                                <input type="color" class="form-control form-control-sm form-control-color w-100" v-model="profile.appearance.card_bg" @input="onCustomColorEdit()">
+                            </div>
+                            <div class="col-md-2 col-6">
+                                <label class="form-label fw-semibold mb-1">Text Colour</label>
+                                <input type="color" class="form-control form-control-sm form-control-color w-100" v-model="profile.appearance.text_color" @input="onCustomColorEdit()">
+                            </div>
+                            <div class="col-md-2 col-6 d-flex align-items-end">
+                                <div class="form-check form-switch mb-1">
+                                    <input class="form-check-input" type="checkbox" id="darkModeSw" v-model="profile.appearance.dark_mode" @change="applyLiveAppearance()">
+                                    <label class="form-check-label fw-semibold" for="darkModeSw">Dark Mode</label>
+                                </div>
+                            </div>
+
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold mb-1">UI Density</label>
+                                <select class="form-select form-select-sm" v-model="profile.appearance.density" @change="applyLiveAppearance()">
+                                    <option value="comfortable">Comfortable</option>
+                                    <option value="compact">Compact</option>
+                                    <option value="spacious">Spacious</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold mb-1">Font Scale ({{ Math.round(profile.appearance.font_scale * 100) }}%)</label>
+                                <input type="range" class="form-range" min="0.88" max="1.20" step="0.02" v-model.number="profile.appearance.font_scale" @input="applyLiveAppearance()">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold mb-1">Card Corner Radius ({{ profile.appearance.border_radius_px }}px)</label>
+                                <input type="range" class="form-range" min="2" max="18" step="1" v-model.number="profile.appearance.border_radius_px" @input="applyLiveAppearance()">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold mb-1">Table Alignment</label>
+                                <select class="form-select form-select-sm" v-model="profile.appearance.table_align" @change="applyLiveAppearance()">
+                                    <option value="center">Center (Default)</option>
+                                    <option value="left">Left</option>
+                                    <option value="right">Right</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold mb-1">Default Chart Colorscale</label>
+                                <select class="form-select form-select-sm" v-model="profile.appearance.default_chart_colorscale">
+                                    <option v-for="cs in colorscales" :key="cs" :value="cs">{{ cs }}</option>
+                                </select>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm mt-3 fw-semibold" @click="saveAllSettings()">Save Appearance Globally</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ============================================================ -->
+            <!-- TAB 5: LANGUAGE, LOCALE & DATE/TIME FORMATS                  -->
+            <!-- ============================================================ -->
+            <div v-show="activeTab==='language'">
+                <div class="card mb-3">
+                    <div class="card-header bg-dark text-white"><i class="bi bi-translate me-2 text-info"></i>Interface Language, Regional Locale &amp; Timestamp Formats</div>
+                    <div class="card-body small">
+                        <div class="row g-3">
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold mb-1">Interface Language</label>
+                                <select class="form-select form-select-sm" v-model="profile.language_code">
+                                    <option v-for="l in languages" :key="l.code" :value="l.code">{{ l.native }} — {{ l.name }} ({{ l.code }})</option>
+                                </select>
+                                <div class="form-text" style="font-size:0.72rem;">Translates sidebar navigation &amp; UI labels (supports RTL for Arabic).</div>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold mb-1">Display Timezone</label>
+                                <select class="form-select form-select-sm" v-model="profile.timezone_name">
+                                    <option v-for="tz in timezones" :key="tz" :value="tz">{{ tz }}</option>
+                                </select>
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label fw-semibold mb-1">Units</label>
+                                <select class="form-select form-select-sm" v-model="profile.unit_system">
+                                    <option value="metric">Metric (SI)</option>
+                                    <option value="imperial">Imperial</option>
+                                </select>
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label fw-semibold mb-1">Coordinates</label>
+                                <select class="form-select form-select-sm" v-model="profile.coord_format">
+                                    <option value="decimal">Decimal (°)</option>
+                                    <option value="dms">DMS (° ′ ″)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <hr>
+                        <h6 class="fw-bold mb-2">Custom Unix Timestamp &amp; RedVox Filename Date Format</h6>
+                        <div class="row g-2 align-items-end">
+                            <div class="col-md-5">
+                                <label class="form-label fw-semibold mb-1">Preset Date Format</label>
+                                <select class="form-select form-select-sm" v-model="profile.date_format" @change="previewTimestamp()">
+                                    <option v-for="dp in datePresets" :key="dp.id" :value="dp.id">{{ dp.label }}</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold mb-1">Custom Pattern</label>
+                                <input type="text" class="form-control form-control-sm font-monospace" v-model="profile.date_format" @input="previewTimestamp()">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold mb-1">Live Test Preview</label>
+                                <div class="form-control form-control-sm font-monospace bg-dark text-info fw-bold">{{ tsPreview }}</div>
+                            </div>
+                            <div class="col-12 text-muted" style="font-size:0.74rem;">
+                                Sample input: <code>1921929064_1791672447852734</code> &rarr; formatted automatically across Analysis, Cloud, Audio Player, RedPandas &amp; PDF exports.
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm mt-3 fw-semibold" @click="saveAllSettings(true)">Save Language &amp; Date Settings</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ============================================================ -->
+            <!-- TAB 6: FULL PDF REPORT TEMPLATE CUSTOMISER & 5 PRESETS       -->
+            <!-- ============================================================ -->
+            <div v-show="activeTab==='pdf'">
+                <div class="row g-3">
+                    <div class="col-xl-7">
+                        <!-- 1. Five Distinct Preset Template Layouts -->
+                        <div class="card mb-3">
+                            <div class="card-header bg-dark text-white"><i class="bi bi-layout-text-window-reverse me-2 text-danger"></i>1. Choose a Preset PDF Template Layout (5 Distinct Designs)</div>
+                            <div class="card-body small">
+                                <div class="row g-2">
+                                    <div class="col-md-6" v-for="pl in pdfPresets" :key="pl.id">
+                                        <div :class="['preset-card h-100', profile.pdf_template.preset_layout === pl.id && 'selected']" @click="applyPdfPreset(pl)">
+                                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                                <strong style="font-size:0.82rem;">{{ pl.name }}</strong>
+                                                <div class="d-flex gap-1">
+                                                    <span class="swatch-dot" :style="{backgroundColor: pl.primary_color}"></span>
+                                                    <span class="swatch-dot" :style="{backgroundColor: pl.accent_color}"></span>
+                                                </div>
+                                            </div>
+                                            <div class="text-muted mb-1" style="font-size:0.70rem;">{{ pl.tagline }}</div>
+                                            <div class="d-flex gap-1 flex-wrap">
+                                                <span class="badge bg-secondary" style="font-size:0.62rem;">{{ pl.page_size.toUpperCase() }}</span>
+                                                <span class="badge bg-dark" style="font-size:0.62rem;">{{ pl.font_family }}</span>
+                                                <span class="badge bg-info text-dark" style="font-size:0.62rem;">{{ pl.background_mode }}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 2. Branding, Header/Footer, Logo, Watermark & Styling -->
+                        <div class="card mb-3">
+                            <div class="card-header bg-dark text-white"><i class="bi bi-brush-fill me-2 text-info"></i>2. Branding, Typography, Page Geometry, Logo &amp; Watermark</div>
+                            <div class="card-body small">
+                                <div class="row g-2">
+                                    <div class="col-md-6">
+                                        <label class="form-label fw-semibold mb-1">Header Brand Title</label>
+                                        <input type="text" class="form-control form-control-sm" v-model="profile.pdf_template.header_brand_title">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label fw-semibold mb-1">Header Subtitle Label</label>
+                                        <input type="text" class="form-control form-control-sm" v-model="profile.pdf_template.header_subtitle_label">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label fw-semibold mb-1">Custom Running Header Text (optional)</label>
+                                        <input type="text" class="form-control form-control-sm" v-model="profile.pdf_template.custom_header_text" placeholder="Auto-filled from project/stations if blank">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label fw-semibold mb-1">Custom Footer Text</label>
+                                        <input type="text" class="form-control form-control-sm" v-model="profile.pdf_template.custom_footer_text">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label fw-semibold mb-1">Classification / Confidentiality Banner</label>
+                                        <input type="text" class="form-control form-control-sm" v-model="profile.pdf_template.classification_banner" placeholder="e.g. CONFIDENTIAL — INTERNAL ONLY">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label fw-semibold mb-1">Custom Logo (PNG/JPG)</label>
+                                        <div class="d-flex gap-2 align-items-center">
+                                            <input type="file" accept="image/png,image/jpeg" class="form-control form-control-sm" @change="onLogoUpload">
+                                            <button v-if="profile.pdf_template.logo_data_uri" type="button" class="btn btn-outline-danger btn-sm" @click="profile.pdf_template.logo_data_uri=''">Clear</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold mb-1">Page Size</label>
+                                        <select class="form-select form-select-sm" v-model="profile.pdf_template.page_size">
+                                            <option value="letter">US Letter</option>
+                                            <option value="a4">ISO A4</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold mb-1">Orientation</label>
+                                        <select class="form-select form-select-sm" v-model="profile.pdf_template.orientation">
+                                            <option value="portrait">Portrait</option>
+                                            <option value="landscape">Landscape</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold mb-1">Canvas Mode</label>
+                                        <select class="form-select form-select-sm" v-model="profile.pdf_template.background_mode">
+                                            <option value="light">Light (Print)</option>
+                                            <option value="dark">Dark (HUD)</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold mb-1">Font Family</label>
+                                        <select class="form-select form-select-sm" v-model="profile.pdf_template.font_family">
+                                            <option value="sans-serif">Sans-Serif</option>
+                                            <option value="serif">Serif (Academic)</option>
+                                            <option value="monospace">Monospace (Forensic)</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="col-md-2 col-4">
+                                        <label class="form-label fw-semibold mb-1">Primary</label>
+                                        <input type="color" class="form-control form-control-sm form-control-color w-100" v-model="profile.pdf_template.primary_color">
+                                    </div>
+                                    <div class="col-md-2 col-4">
+                                        <label class="form-label fw-semibold mb-1">Accent</label>
+                                        <input type="color" class="form-control form-control-sm form-control-color w-100" v-model="profile.pdf_template.accent_color">
+                                    </div>
+                                    <div class="col-md-2 col-4">
+                                        <label class="form-label fw-semibold mb-1">Secondary</label>
+                                        <input type="color" class="form-control form-control-sm form-control-color w-100" v-model="profile.pdf_template.secondary_color">
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold mb-1">Chart Colorscale</label>
+                                        <select class="form-select form-select-sm" v-model="profile.pdf_template.chart_colorscale">
+                                            <option v-for="cs in colorscales" :key="cs" :value="cs">{{ cs }}</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold mb-1">AI Summary Tone</label>
+                                        <select class="form-select form-select-sm" v-model="profile.pdf_template.ai_summary_tone">
+                                            <option value="executive">Executive</option>
+                                            <option value="scientific">Scientific</option>
+                                            <option value="forensic">Forensic</option>
+                                            <option value="concise">Concise</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="col-md-4">
+                                        <label class="form-label fw-semibold mb-1">Font Scale ({{ Math.round(profile.pdf_template.font_scale * 100) }}%)</label>
+                                        <input type="range" class="form-range" min="0.85" max="1.18" step="0.02" v-model.number="profile.pdf_template.font_scale">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <div class="form-check form-switch mt-3">
+                                            <input class="form-check-input" type="checkbox" id="wmSw" v-model="profile.pdf_template.show_watermark">
+                                            <label class="form-check-label fw-semibold" for="wmSw">Show Watermark</label>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label class="form-label fw-semibold mb-1">Watermark Text</label>
+                                        <input type="text" class="form-control form-control-sm" v-model="profile.pdf_template.watermark_text" placeholder="CONFIDENTIAL">
+                                    </div>
+
+                                    <div class="col-md-4">
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" id="pgNumSw" v-model="profile.pdf_template.show_page_numbers">
+                                            <label class="form-check-label" for="pgNumSw">Page Numbers</label>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" id="tsSw" v-model="profile.pdf_template.show_generated_timestamp">
+                                            <label class="form-check-label" for="tsSw">Generated Timestamp</label>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" id="sigSw" v-model="profile.pdf_template.show_signature_block">
+                                            <label class="form-check-label" for="sigSw">Signature &amp; Sign-Off Page</label>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 3. Toggle All 16 Document Sections -->
+                        <div class="card mb-3">
+                            <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                                <span><i class="bi bi-check2-square me-2 text-success"></i>3. Document Sections (Include / Exclude Any Part)</span>
+                                <div class="btn-group btn-group-sm">
+                                    <button type="button" class="btn btn-outline-light py-0" @click="setAllPdfSections(true)">All On</button>
+                                    <button type="button" class="btn btn-outline-light py-0" @click="setAllPdfSections(false)">Minimal</button>
+                                </div>
+                            </div>
+                            <div class="card-body small">
+                                <div class="row g-2">
+                                    <div class="col-md-6" v-for="sec in pdfSections" :key="sec.id">
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" :id="'sec_' + sec.id" v-model="profile.pdf_template.sections[sec.id]">
+                                            <label class="form-check-label" :for="'sec_' + sec.id" style="font-size:0.78rem;">
+                                                <strong>{{ sec.label }}</strong>
+                                                <span class="text-muted d-block" style="font-size:0.68rem;">{{ sec.group }}</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 4. Saved Default Custom Metadata & Signature Names -->
+                        <div class="card mb-3">
+                            <div class="card-header bg-dark text-white"><i class="bi bi-card-text me-2 text-warning"></i>4. Persistent Custom Report Metadata &amp; Sign-Off Fields</div>
+                            <div class="card-body small">
+                                <div class="row g-2">
+                                    <div class="col-md-6"><input type="text" class="form-control form-control-sm" v-model="profile.custom_report_fields.project_title" placeholder="Default Project / Study Title"></div>
+                                    <div class="col-md-6"><input type="text" class="form-control form-control-sm" v-model="profile.custom_report_fields.analyst_name" placeholder="Analyst / Author Name"></div>
+                                    <div class="col-md-4"><input type="text" class="form-control form-control-sm" v-model="profile.custom_report_fields.organization" placeholder="Organization"></div>
+                                    <div class="col-md-4"><input type="text" class="form-control form-control-sm" v-model="profile.custom_report_fields.site_location" placeholder="Site / Location"></div>
+                                    <div class="col-md-4"><input type="text" class="form-control form-control-sm" v-model="profile.custom_report_fields.case_reference" placeholder="Case / Reference ID"></div>
+                                    <div class="col-md-6"><input type="text" class="form-control form-control-sm" v-model="profile.pdf_template.prepared_by" placeholder="Sign-Off: Prepared By"></div>
+                                    <div class="col-md-6"><input type="text" class="form-control form-control-sm" v-model="profile.pdf_template.reviewed_by" placeholder="Sign-Off: Reviewed / Approved By"></div>
+                                    <div class="col-12"><textarea class="form-control form-control-sm" rows="2" v-model="profile.custom_report_fields.custom_notes" placeholder="Persistent custom report notes / methodology..."></textarea></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right Sticky Live PDF Template Preview -->
+                    <div class="col-xl-5">
+                        <div class="card sticky-top" style="top: 1rem;">
+                            <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                                <span><i class="bi bi-eye-fill me-2 text-info"></i>Live PDF Template Preview</span>
+                                <button type="button" class="btn btn-info btn-sm py-0 fw-semibold text-dark" @click="refreshPdfPreview()" :disabled="previewLoading">
+                                    {{ previewLoading ? 'Rendering...' : 'Refresh Preview' }}
+                                </button>
+                            </div>
+                            <div class="card-body small">
+                                <div class="pdf-preview-frame mb-2">
+                                    <img v-if="pdfPreviewUrl" :src="pdfPreviewUrl" alt="Live PDF Page 1 Preview">
+                                    <div v-else class="text-white-50 py-5">Click <strong>Refresh Preview</strong> to render your custom PDF template.</div>
+                                </div>
+                                <div class="d-grid gap-2">
+                                    <button type="button" class="btn btn-success btn-sm fw-semibold" @click="saveAllSettings(); refreshPdfPreview();">
+                                        <i class="bi bi-check2-circle me-1"></i>Save PDF Template &amp; Refresh Preview
+                                    </button>
+                                    <button type="button" class="btn btn-danger btn-sm fw-semibold" @click="downloadSamplePdf()">
+                                        <i class="bi bi-file-earmark-pdf-fill me-1"></i>Download Full Sample PDF with This Template
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ============================================================ -->
+            <!-- TAB 7: EXPORTS, STORAGE, BACKUP & SYSTEM DIAGNOSTICS         -->
+            <!-- ============================================================ -->
+            <div v-show="activeTab==='system'">
+                <div class="card mb-3">
+                    <div class="card-header bg-dark text-white"><i class="bi bi-file-earmark-arrow-down me-2 text-info"></i>Default Export Formats &amp; AI Settings</div>
+                    <div class="card-body small">
+                        <div class="row g-3">
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold mb-1">Default RedPandas Export</label>
+                                <select class="form-select form-select-sm" v-model="profile.redvox_prefs.default_export_format">
+                                    <option value="parquet">Parquet (.parquet)</option>
+                                    <option value="xlsx">Excel Multi-Sheet (.xlsx)</option>
+                                    <option value="csv">CSV (.csv)</option>
+                                    <option value="json">JSON (.json)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold mb-1">Default WAV Normalization</label>
+                                <select class="form-select form-select-sm" v-model="profile.redvox_prefs.default_wav_normalization">
+                                    <option value="peak">Peak Normalized (Browser Friendly)</option>
+                                    <option value="none">Raw Unmodified Levels (Archival)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4 d-flex align-items-end">
+                                <div class="form-check form-switch mb-1">
+                                    <input class="form-check-input" type="checkbox" id="aiEnSw" v-model="profile.redvox_prefs.ai_summary_enabled">
+                                    <label class="form-check-label fw-semibold" for="aiEnSw">Enable AI Executive Summary</label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card mb-3">
+                    <div class="card-header bg-dark text-white"><i class="bi bi-hdd-fill me-2 text-warning"></i>Storage Usage &amp; Temporary Cache Cleanup</div>
+                    <div class="card-body small">
+                        <div class="table-responsive mb-2">
+                            <table class="table table-sm table-bordered mb-0">
+                                <thead><tr><th>Bucket</th><th>Files</th><th>Size (MB)</th><th>Action</th></tr></thead>
+                                <tbody>
+                                    <tr v-for="(val, key) in (systemInfo.storage?.buckets || {})" :key="key">
+                                        <td class="font-monospace fw-bold">{{ key }}</td>
+                                        <td>{{ val.files }}</td>
+                                        <td>{{ val.size_mb }} MB</td>
+                                        <td>
+                                            <button v-if="['audio_cache','analysis_sessions','enhanced_audio'].includes(key)" type="button" class="btn btn-outline-danger btn-sm py-0" @click="clearCache(key)">Clear</button>
+                                            <span v-else class="text-muted">Protected Archive</span>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span>Total Media Footprint: <strong>{{ systemInfo.storage?.total_mb || 0 }} MB</strong></span>
+                            <button type="button" class="btn btn-outline-danger btn-sm" @click="clearCache('all')">Clear All Temporary Caches</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header bg-dark text-white"><i class="bi bi-cpu me-2 text-success"></i>Backup, Restore &amp; Platform Diagnostics</div>
+                    <div class="card-body small">
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-3"><strong>RedVox SDK:</strong> <code>v{{ systemInfo.sdk_version }}</code></div>
+                            <div class="col-md-3"><strong>Django:</strong> <code>v{{ systemInfo.django_version }}</code></div>
+                            <div class="col-md-3"><strong>Database:</strong> <code>{{ systemInfo.db_engine }}</code></div>
+                            <div class="col-md-3"><strong>OpenAPI:</strong> <a href="/swagger/" target="_blank">/swagger/</a></div>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2 align-items-center">
+                            <a href="/api/settings/backup/?download=1" class="btn btn-outline-primary btn-sm">
+                                <i class="bi bi-download me-1"></i>Export Settings Backup (.json)
+                            </a>
+                            <label class="btn btn-outline-secondary btn-sm mb-0">
+                                <i class="bi bi-upload me-1"></i>Import Settings (.json)
+                                <input type="file" accept=".json" class="d-none" @change="importBackupJson">
+                            </label>
+                            <button type="button" class="btn btn-outline-danger btn-sm ms-auto" @click="resetToDefaults()">
+                                <i class="bi bi-arrow-counterclockwise me-1"></i>Reset Theme, Language &amp; PDF Defaults
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endverbatim %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<script>
+const INIT_PROFILE = {{ initial_profile_json|safe }};
+const INIT_LOCAL_USER = {{ initial_local_user_json|safe }};
+const APPEARANCE_PRESETS = {{ appearance_presets_json|safe }};
+const SUPPORTED_LANGS = {{ languages_json|safe }};
+const SUPPORTED_TZS = {{ timezones_json|safe }};
+const DATE_PRESETS = {{ date_presets_json|safe }};
+const PDF_PRESETS = {{ pdf_presets_json|safe }};
+const PDF_SECTIONS = {{ pdf_sections_json|safe }};
+const COLORSCALES = {{ colorscales_json|safe }};
+const INIT_SYSTEM = {{ system_info_json|safe }};
+
+Vue.createApp({
+    data() {
+        const hashTab = (window.location.hash || '').replace('#', '');
+        const validTabs = ['account', 'security', 'redvox', 'appearance', 'language', 'pdf', 'system'];
+        return {
+            activeTab: validTabs.includes(hashTab) ? hashTab : 'account',
+            profile: INIT_PROFILE,
+            localUser: INIT_LOCAL_USER,
+            appearancePresets: APPEARANCE_PRESETS,
+            languages: SUPPORTED_LANGS,
+            timezones: SUPPORTED_TZS,
+            datePresets: DATE_PRESETS,
+            pdfPresets: PDF_PRESETS,
+            pdfSections: PDF_SECTIONS,
+            colorscales: COLORSCALES,
+            systemInfo: INIT_SYSTEM,
+            stationIdsInput: INIT_PROFILE.station_ids_str || '',
+            rvAuth: {
+                username: INIT_PROFILE.cloud_username || '',
+                password: '',
+                auth_token: ''
+            },
+            authMode: 'login',
+            authNeeds2fa: false,
+            authForm: { username: '', email: '', password: '', totp_code: '' },
+            pwdChange: { current_password: '', new_password: '', confirm_password: '' },
+            pwdReset: { email: '', issued_token: '', reset_token: '', new_password: '' },
+            tfaSetup: { secret_b32: '', otpauth_uri: '' },
+            tfaCode: '',
+            tfaRecoveryCodes: [],
+            tsPreview: '10-10-2026-224727',
+            pdfPreviewUrl: '',
+            previewLoading: false,
+            saving: false,
+            toastMsg: '',
+            toastErr: false
+        };
+    },
+    computed: {
+        avatarInitials() {
+            const src = this.profile.display_name || this.localUser.username || this.profile.cloud_username || 'RV';
+            return src.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(s => s[0].toUpperCase()).join('') || 'RV';
+        },
+        parsedStationIds() {
+            return (this.stationIdsInput || '').split(/[\s,;]+/).map(s => s.trim()).filter((v, i, a) => v && a.indexOf(v) === i);
+        }
+    },
+    mounted() {
+        this.previewTimestamp();
+        if (this.activeTab === 'pdf') {
+            this.refreshPdfPreview();
+        }
+    },
+    methods: {
+        notify(msg, isErr = false) {
+            this.toastMsg = msg;
+            this.toastErr = isErr;
+        },
+        setTab(t) {
+            this.activeTab = t;
+            try { history.replaceState(null, '', '#' + t); } catch (e) {}
+            if (t === 'pdf' && !this.pdfPreviewUrl) {
+                this.refreshPdfPreview();
+            }
+        },
+        async postJson(url, payload) {
+            const resp = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload || {})
+            });
+            const data = await resp.json();
+            return { ok: resp.ok && data.success !== false, data };
+        },
+        async saveAllSettings(reloadAfter = false) {
+            this.saving = true;
+            try {
+                const payload = {
+                    display_name: this.profile.display_name,
+                    account_email: this.profile.account_email,
+                    organization_name: this.profile.organization_name,
+                    role_title: this.profile.role_title,
+                    bio: this.profile.bio,
+                    avatar_color: this.profile.avatar_color,
+                    date_format: this.profile.date_format,
+                    language_code: this.profile.language_code,
+                    timezone_name: this.profile.timezone_name,
+                    unit_system: this.profile.unit_system,
+                    coord_format: this.profile.coord_format,
+                    cloud_host: this.profile.cloud_host,
+                    cloud_port: this.profile.cloud_port,
+                    cloud_protocol: this.profile.cloud_protocol,
+                    station_ids: this.parsedStationIds,
+                    station_labels: this.profile.station_labels,
+                    auto_transcribe_on_startup: this.profile.auto_transcribe_on_startup,
+                    appearance: this.profile.appearance,
+                    redvox_prefs: this.profile.redvox_prefs,
+                    pdf_template: this.profile.pdf_template,
+                    custom_report_fields: this.profile.custom_report_fields,
+                    security_prefs: {
+                        require_2fa_on_login: this.profile.security_prefs.require_2fa_on_login,
+                        session_timeout_minutes: this.profile.security_prefs.session_timeout_minutes
+                    }
+                };
+                const { ok, data } = await this.postJson('/api/profile/settings/', payload);
+                if (!ok) {
+                    this.notify(data.error || 'Could not save settings.', true);
+                } else {
+                    this.profile = data.profile;
+                    this.stationIdsInput = data.profile.station_ids_str || '';
+                    this.applyLiveAppearance();
+                    this.notify('All settings saved persistently across sessions!');
+                    if (reloadAfter) {
+                        setTimeout(() => window.location.reload(), 650);
+                    }
+                }
+            } catch (e) {
+                this.notify('Save failed: ' + e.message, true);
+            } finally {
+                this.saving = false;
+            }
+        },
+        async saveProfileIdentity() {
+            const { ok, data } = await this.postJson('/api/settings/account/', {
+                action: 'update_profile',
+                display_name: this.profile.display_name,
+                account_email: this.profile.account_email,
+                organization_name: this.profile.organization_name,
+                role_title: this.profile.role_title,
+                bio: this.profile.bio,
+                avatar_color: this.profile.avatar_color
+            });
+            if (ok) {
+                this.profile = data.profile;
+                this.notify(data.message || 'Profile saved.');
+            } else {
+                this.notify(data.error || 'Failed to save profile.', true);
+            }
+        },
+        async localAuthAction(action) {
+            const payload = Object.assign({ action, display_name: this.profile.display_name }, this.authForm);
+            const { ok, data } = await this.postJson('/api/settings/account/', payload);
+            if (!ok) {
+                if (data.requires_2fa) this.authNeeds2fa = true;
+                this.notify(data.error || 'Authentication failed.', true);
+                return;
+            }
+            this.localUser = data.local_user || this.localUser;
+            if (data.profile) this.profile = data.profile;
+            this.authForm.password = '';
+            this.authForm.totp_code = '';
+            this.notify(data.message || 'Account updated.');
+        },
+        async changePassword() {
+            const { ok, data } = await this.postJson('/api/settings/password/change/', this.pwdChange);
+            if (ok) {
+                this.pwdChange = { current_password: '', new_password: '', confirm_password: '' };
+                this.notify(data.message);
+            } else {
+                this.notify(data.error || 'Password change failed.', true);
+            }
+        },
+        async requestPasswordReset() {
+            const { ok, data } = await this.postJson('/api/settings/password/reset/', { step: 'request', email: this.pwdReset.email });
+            if (ok) {
+                this.pwdReset.issued_token = data.reset_token;
+                this.pwdReset.reset_token = data.reset_token;
+                this.notify(data.message);
+            } else {
+                this.notify(data.error || 'Password reset request failed.', true);
+            }
+        },
+        async confirmPasswordReset() {
+            const { ok, data } = await this.postJson('/api/settings/password/reset/', {
+                step: 'confirm',
+                reset_token: this.pwdReset.reset_token,
+                new_password: this.pwdReset.new_password
+            });
+            if (ok) {
+                this.pwdReset = { email: '', issued_token: '', reset_token: '', new_password: '' };
+                this.localUser.is_authenticated = true;
+                this.localUser.username = data.username || this.localUser.username;
+                this.notify(data.message);
+            } else {
+                this.notify(data.error || 'Password reset failed.', true);
+            }
+        },
+        async start2faSetup() {
+            const { ok, data } = await this.postJson('/api/settings/2fa/', { action: 'setup' });
+            if (!ok) return this.notify(data.error || '2FA setup failed.', true);
+            this.tfaSetup = data;
+            this.$nextTick(() => {
+                const el = document.getElementById('tfaQrContainer');
+                if (el && window.qrcode) {
+                    const qr = window.qrcode(0, 'M');
+                    qr.addData(data.otpauth_uri);
+                    qr.make();
+                    el.innerHTML = qr.createSvgTag(4, 2);
+                }
+            });
+            this.notify(data.message);
+        },
+        async verify2fa() {
+            const { ok, data } = await this.postJson('/api/settings/2fa/', { action: 'verify', code: this.tfaCode });
+            if (!ok) return this.notify(data.error || 'Invalid 2FA code.', true);
+            this.tfaRecoveryCodes = data.recovery_codes || [];
+            this.tfaCode = '';
+            if (data.profile) this.profile = data.profile;
+            this.notify(data.message);
+        },
+        async check2faCode() {
+            const { ok, data } = await this.postJson('/api/settings/2fa/', { action: 'check_code', code: this.tfaCode });
+            this.notify(data.message, !ok);
+        },
+        async regenerateRecoveryCodes() {
+            const { ok, data } = await this.postJson('/api/settings/2fa/', { action: 'regenerate_codes' });
+            if (!ok) return this.notify(data.error || 'Failed to regenerate codes.', true);
+            this.tfaRecoveryCodes = data.recovery_codes || [];
+            if (data.profile) this.profile = data.profile;
+            this.notify(data.message);
+        },
+        async disable2fa() {
+            const { ok, data } = await this.postJson('/api/settings/2fa/', { action: 'disable', code: this.tfaCode });
+            if (!ok) return this.notify(data.error || 'Failed to disable 2FA.', true);
+            this.tfaRecoveryCodes = [];
+            this.tfaSetup = { secret_b32: '', otpauth_uri: '' };
+            if (data.profile) this.profile = data.profile;
+            this.notify(data.message);
+        },
+        downloadRecoveryCodes() {
+            const txt = "REDVOX 2FA BACKUP RECOVERY CODES (ONE-TIME USE)\n\n" + this.tfaRecoveryCodes.join("\n") + "\n";
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' }));
+            a.download = 'redvox_2fa_recovery_codes.txt';
+            a.click();
+        },
+        copyText(val) {
+            if (navigator.clipboard) navigator.clipboard.writeText(val);
+            this.notify('Copied to clipboard.');
+        },
+        async connectRedVoxCloud() {
+            const { ok, data } = await this.postJson('/api/profile/login/', {
+                username: this.rvAuth.username,
+                password: this.rvAuth.password,
+                auth_token: this.rvAuth.auth_token,
+                host: this.profile.cloud_host,
+                port: this.profile.cloud_port,
+                protocol: this.profile.cloud_protocol,
+                station_ids: this.stationIdsInput
+            });
+            if (!ok) return this.notify(data.error || 'RedVox Cloud connection failed.', true);
+            this.profile = data.profile;
+            this.stationIdsInput = data.profile.station_ids_str || '';
+            this.rvAuth.password = '';
+            this.notify(data.message);
+        },
+        async disconnectRedVoxCloud() {
+            const { ok, data } = await this.postJson('/api/profile/logout/', {});
+            if (ok && data.profile) {
+                this.profile = data.profile;
+                this.notify(data.message);
+            }
+        },
+        applyAppearancePreset(th) {
+            Object.assign(this.profile.appearance, {
+                theme_preset: th.id,
+                dark_mode: th.dark_mode,
+                primary_color: th.primary_color,
+                accent_color: th.accent_color,
+                surface_color: th.surface_color,
+                card_bg: th.card_bg,
+                text_color: th.text_color,
+                muted_color: th.muted_color,
+                border_color: th.border_color
+            });
+            this.applyLiveAppearance();
+        },
+        onCustomColorEdit() {
+            this.profile.appearance.theme_preset = 'custom';
+            this.applyLiveAppearance();
+        },
+        applyLiveAppearance() {
+            const a = this.profile.appearance;
+            const r = document.documentElement.style;
+            r.setProperty('--rv-primary', a.primary_color);
+            r.setProperty('--rv-accent', a.accent_color);
+            r.setProperty('--rv-light', a.surface_color);
+            r.setProperty('--rv-card', a.card_bg);
+            r.setProperty('--rv-text', a.text_color);
+            r.setProperty('--rv-border', a.border_color || '#e2e8f0');
+            r.setProperty('--rv-radius', (a.border_radius_px || 10) + 'px');
+            r.setProperty('--rv-table-align', a.table_align || 'center');
+            document.documentElement.style.fontSize = Math.round((a.font_scale || 1.0) * 100) + '%';
+            document.body.classList.toggle('rv-dark-theme', !!a.dark_mode);
+        },
+        async previewTimestamp() {
+            try {
+                const r = await fetch(`/api/profile/format_timestamp/?value=1921929064_1791672447852734&date_format=${encodeURIComponent(this.profile.date_format)}`);
+                const d = await r.json();
+                if (d.formatted) this.tsPreview = d.formatted;
+            } catch (e) {}
+        },
+        applyPdfPreset(pl) {
+            this.profile.pdf_template.preset_layout = pl.id;
+            this.profile.pdf_template.layout_style = pl.layout_style;
+            this.profile.pdf_template.page_size = pl.page_size;
+            this.profile.pdf_template.orientation = pl.orientation;
+            this.profile.pdf_template.background_mode = pl.background_mode;
+            this.profile.pdf_template.primary_color = pl.primary_color;
+            this.profile.pdf_template.accent_color = pl.accent_color;
+            this.profile.pdf_template.secondary_color = pl.secondary_color;
+            this.profile.pdf_template.font_family = pl.font_family;
+            this.profile.pdf_template.font_scale = pl.font_scale;
+            this.profile.pdf_template.chart_colorscale = pl.chart_colorscale;
+            this.profile.pdf_template.header_brand_title = pl.header_brand_title;
+            this.profile.pdf_template.header_subtitle_label = pl.header_subtitle_label;
+            this.profile.pdf_template.classification_banner = pl.classification_banner;
+            this.profile.pdf_template.show_watermark = pl.show_watermark;
+            this.profile.pdf_template.watermark_text = pl.watermark_text;
+            this.profile.pdf_template.ai_summary_tone = pl.ai_summary_tone;
+            this.profile.pdf_template.sections = Object.assign({}, pl.sections);
+            this.profile.pdf_template.show_signature_block = (pl.id === 'forensic_dossier');
+            this.refreshPdfPreview();
+        },
+        setAllPdfSections(on) {
+            const minimalKeep = ['metadata', 'ai_summary', 'kpi_cards', 'waveform', 'spectrogram_2d', 'device_orientation_3d', 'enf_fluctuations'];
+            this.pdfSections.forEach(s => {
+                this.profile.pdf_template.sections[s.id] = on ? true : minimalKeep.includes(s.id);
+            });
+        },
+        onLogoUpload(ev) {
+            const f = ev.target.files && ev.target.files[0];
+            if (!f) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                this.profile.pdf_template.logo_data_uri = String(reader.result || '');
+                this.refreshPdfPreview();
+            };
+            reader.readAsDataURL(f);
+        },
+        async refreshPdfPreview() {
+            this.previewLoading = true;
+            try {
+                const resp = await fetch('/api/settings/pdf_preview/?format=png', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        pdf_template: this.profile.pdf_template,
+                        custom_report_fields: this.profile.custom_report_fields
+                    })
+                });
+                if (resp.ok) {
+                    const blob = await resp.blob();
+                    if (this.pdfPreviewUrl) URL.revokeObjectURL(this.pdfPreviewUrl);
+                    this.pdfPreviewUrl = URL.createObjectURL(blob);
+                }
+            } catch (e) {
+                this.notify('Preview render failed: ' + e.message, true);
+            } finally {
+                this.previewLoading = false;
+            }
+        },
+        async downloadSamplePdf() {
+            try {
+                const resp = await fetch('/api/settings/pdf_preview/?format=pdf', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        pdf_template: this.profile.pdf_template,
+                        custom_report_fields: this.profile.custom_report_fields
+                    })
+                });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const blob = await resp.blob();
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = `redvox_template_preview_${this.profile.pdf_template.preset_layout || 'custom'}.pdf`;
+                a.click();
+            } catch (e) {
+                this.notify('Sample PDF download failed: ' + e.message, true);
+            }
+        },
+        async clearCache(target) {
+            const { ok, data } = await this.postJson('/api/settings/cache/clear/', { target });
+            if (ok) {
+                this.systemInfo.storage = data.storage;
+                this.notify(data.message);
+            }
+        },
+        async importBackupJson(ev) {
+            const f = ev.target.files && ev.target.files[0];
+            if (!f) return;
+            try {
+                const parsed = JSON.parse(await f.text());
+                const { ok, data } = await this.postJson('/api/settings/backup/', parsed);
+                if (ok) {
+                    this.profile = data.profile;
+                    this.applyLiveAppearance();
+                    this.notify(data.message);
+                }
+            } catch (e) {
+                this.notify('Invalid JSON backup file.', true);
+            }
+        },
+        async resetToDefaults() {
+            const { ok, data } = await this.postJson('/api/settings/backup/', { reset_defaults: true });
+            if (ok) {
+                this.profile = data.profile;
+                this.applyLiveAppearance();
+                this.notify(data.message);
+            }
+        }
+    }
+}).mount('#redvoxSettingsApp');
+</script>
+{% endblock %}

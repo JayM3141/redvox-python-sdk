@@ -655,3 +655,173 @@ class RedVoxPlatformUpgradesTests(TestCase):
             self.assertIn(col, rp["master_df"].columns)
         for col in ("roll_deg", "pitch_deg", "yaw_deg", "tilt_deg", "enf_hz", "enf_dev_mhz"):
             self.assertIn(col, rp["merged_sensors_df"].columns)
+
+    def test_swagger_openapi_full_spec_no_basic_auth_and_working_login_route(self):
+        # 1. Interactive Swagger UI renders cleanly without broken Django Login button
+        r_ui = self.client.get("/swagger/")
+        self.assertEqual(r_ui.status_code, 200)
+        html = r_ui.content.decode("utf-8")
+        self.assertIn("SwaggerUIBundle", html)
+        self.assertIn("/swagger.json", html)
+        self.assertNotIn("Django Login", html)
+
+        # 2. OpenAPI 3.0.3 JSON exposes 60+ live operations & zero Basic Auth gate
+        r_json = self.client.get("/swagger.json")
+        self.assertEqual(r_json.status_code, 200)
+        spec = r_json.json()
+        self.assertEqual(spec["openapi"], "3.0.3")
+        self.assertGreaterEqual(len(spec["paths"]), 60)
+        self.assertEqual(spec.get("security"), [])
+        self.assertIn("/api/analysis/interactive/", spec["paths"])
+        self.assertIn("/api/settings/2fa/", spec["paths"])
+        self.assertIn("/api/report/holistic_pdf/", spec["paths"])
+        self.assertNotIn('"type": "basic"', r_json.content.decode("utf-8"))
+
+        # 3. YAML schema, ReDoc & /accounts/login/ all return 200 (never 404!)
+        r_yaml = self.client.get("/swagger.yaml")
+        self.assertEqual(r_yaml.status_code, 200)
+        self.assertIn("openapi: 3.0.3", r_yaml.content.decode("utf-8"))
+
+        self.assertEqual(self.client.get("/redoc/").status_code, 200)
+        self.assertEqual(self.client.get("/accounts/login/").status_code, 200)
+
+    def test_settings_tab_account_password_reset_and_rfc6238_2fa(self):
+        from .settings_catalog import compute_totp_code
+
+        # Settings page renders with all 7 customisation tabs
+        r_pg = self.client.get("/settings/")
+        self.assertEqual(r_pg.status_code, 200)
+        body = r_pg.content.decode("utf-8")
+        for marker in ("User Profile", "2FA &amp; Security", "Appearance &amp; Colours", "PDF Report Customiser"):
+            self.assertIn(marker, body)
+
+        # Register local account, change password, request & confirm signed password reset
+        r_reg = self.client.post(
+            "/api/settings/account/",
+            data=json.dumps({
+                "action": "register",
+                "username": "rv_tester",
+                "email": "tester@redvox.test",
+                "password": "InitialPassword123!",
+                "display_name": "Dr. RedVox",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(r_reg.status_code, 200, r_reg.content)
+
+        r_chg = self.client.post(
+            "/api/settings/password/change/",
+            data=json.dumps({
+                "current_password": "InitialPassword123!",
+                "new_password": "ChangedPassword456!",
+                "confirm_password": "ChangedPassword456!",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(r_chg.status_code, 200, r_chg.content)
+
+        r_req = self.client.post(
+            "/api/settings/password/reset/",
+            data=json.dumps({"step": "request", "email": "tester@redvox.test"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_req.status_code, 200, r_req.content)
+        reset_tok = r_req.json()["reset_token"]
+
+        r_conf = self.client.post(
+            "/api/settings/password/reset/",
+            data=json.dumps({"step": "confirm", "reset_token": reset_tok, "new_password": "ResetPassword789!"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_conf.status_code, 200, r_conf.content)
+
+        # 2FA RFC 6238 TOTP Setup -> Verify -> Recovery Code Login -> Disable
+        r_s2 = self.client.post("/api/settings/2fa/", data=json.dumps({"action": "setup"}), content_type="application/json")
+        self.assertEqual(r_s2.status_code, 200)
+        d2 = r_s2.json()
+        secret_b32 = d2["secret_b32"]
+        self.assertTrue(d2["otpauth_uri"].startswith("otpauth://totp/"))
+
+        valid_code = compute_totp_code(secret_b32)
+        r_v2 = self.client.post(
+            "/api/settings/2fa/",
+            data=json.dumps({"action": "verify", "code": valid_code}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_v2.status_code, 200, r_v2.content)
+        rec_codes = r_v2.json()["recovery_codes"]
+        self.assertEqual(len(rec_codes), 10)
+
+        # Sign out then verify 2FA blocks login without code and succeeds with backup recovery code
+        self.client.post("/api/settings/account/", data=json.dumps({"action": "logout"}), content_type="application/json")
+        r_fail = self.client.post(
+            "/api/settings/account/",
+            data=json.dumps({"action": "login", "username": "rv_tester", "password": "ResetPassword789!", "totp_code": "000000"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_fail.status_code, 401)
+
+        r_ok = self.client.post(
+            "/api/settings/account/",
+            data=json.dumps({"action": "login", "username": "rv_tester", "password": "ResetPassword789!", "totp_code": rec_codes[0]}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_ok.status_code, 200, r_ok.content)
+        self.assertEqual(r_ok.json()["profile"]["two_factor_recovery_remaining"], 9)
+
+        # Disable 2FA cleanly
+        r_dis = self.client.post(
+            "/api/settings/2fa/",
+            data=json.dumps({"action": "disable", "code": compute_totp_code(secret_b32)}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_dis.status_code, 200)
+        self.assertFalse(r_dis.json()["two_factor_enabled"])
+
+    def test_appearance_language_i18n_and_all_five_customizable_pdf_presets(self):
+        # Save dark appearance + French UI language + custom forensic PDF template
+        r_save = self.client.post(
+            "/api/profile/settings/",
+            data=json.dumps({
+                "language_code": "fr",
+                "appearance": {"theme_preset": "midnight", "accent_color": "#00e5ff", "dark_mode": True},
+                "pdf_template": {
+                    "preset_layout": "forensic_dossier",
+                    "page_size": "a4",
+                    "classification_banner": "RESTRICTED — LAB EVIDENCE",
+                    "show_watermark": True,
+                    "watermark_text": "LAB COPY",
+                    "show_signature_block": True,
+                    "prepared_by": "Dr. Tester",
+                },
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(r_save.status_code, 200, r_save.content)
+
+        # Verify dark theme CSS variables & French navigation appear across pages
+        r_home = self.client.get("/")
+        self.assertEqual(r_home.status_code, 200)
+        home_html = r_home.content.decode("utf-8")
+        self.assertIn("rv-dark-theme", home_html)
+        self.assertIn("#00e5ff", home_html)
+        self.assertIn("Paramètres &amp; Profil", home_html)
+
+        # Verify live PNG preview + valid PDF output across ALL 5 distinct preset layouts
+        for preset_id in ("executive_classic", "scientific_journal", "forensic_dossier", "minimalist_brief", "dark_telemetry"):
+            r_png = self.client.get(f"/api/settings/pdf_preview/?format=png&preset_layout={preset_id}")
+            self.assertEqual(r_png.status_code, 200, f"PNG preview failed for {preset_id}")
+            self.assertTrue(r_png.content.startswith(b"\x89PNG"))
+
+            r_pdf = self.client.get(f"/api/settings/pdf_preview/?format=pdf&preset_layout={preset_id}")
+            self.assertEqual(r_pdf.status_code, 200, f"PDF preview failed for {preset_id}")
+            self.assertTrue(r_pdf.content.startswith(b"%PDF-"))
+            self.assertGreater(len(r_pdf.content), 8000)
+
+        # Verify settings backup export & reset-to-defaults
+        r_bk = self.client.get("/api/settings/backup/")
+        self.assertEqual(r_bk.status_code, 200)
+        self.assertTrue(r_bk.json()["success"])
+        r_rst = self.client.post("/api/settings/backup/", data=json.dumps({"reset_defaults": True}), content_type="application/json")
+        self.assertEqual(r_rst.status_code, 200)
+        self.assertEqual(r_rst.json()["profile"]["language_code"], "en-GB")

@@ -1,0 +1,64 @@
+{% extends 'viewer/base.html' %}
+{% block title %}Sign In / Account — RedVox SDK GUI{% endblock %}
+{% block nav_settings %}active{% endblock %}
+{% block nav_version %}{{ sdk_version }}{% endblock %}
+{% block sdk_version %}{{ sdk_version }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center py-4">
+    <div class="col-md-6 col-lg-5">
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-3">
+                <span class="fw-bold"><i class="bi bi-shield-lock-fill text-danger me-2"></i>RedVox Account Sign In</span>
+                <a href="{% url 'settings_page' %}" class="btn btn-outline-light btn-sm py-0 px-2">Full Settings</a>
+            </div>
+            <div class="card-body p-4">
+                {% if error %}
+                <div class="alert alert-danger py-2 small">{{ error }}</div>
+                {% endif %}
+                {% if message %}
+                <div class="alert alert-success py-2 small">{{ message }}</div>
+                {% endif %}
+
+                {% if user.is_authenticated %}
+                <div class="alert alert-info py-2 small">
+                    Signed in as <strong>{{ user.username }}</strong>{% if user.email %} ({{ user.email }}){% endif %}.
+                </div>
+                <div class="d-flex gap-2">
+                    <a href="{{ next_url|default:'/settings/' }}" class="btn btn-primary btn-sm flex-grow-1">Continue to Application</a>
+                    <a href="{% url 'account_logout' %}" class="btn btn-outline-danger btn-sm">Sign Out</a>
+                </div>
+                {% else %}
+                <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ next_url }}">
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Username or Email</label>
+                        <input type="text" name="username" class="form-control form-control-sm" value="{{ username_prefill }}" placeholder="username or email@example.com" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Password</label>
+                        <input type="password" name="password" class="form-control form-control-sm" placeholder="Enter your password" required>
+                    </div>
+                    {% if requires_2fa %}
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold text-danger"><i class="bi bi-key-fill me-1"></i>2FA Authenticator or Recovery Code</label>
+                        <input type="text" name="totp_code" class="form-control form-control-sm font-monospace" placeholder="6-digit code or XXXX-XXXX recovery code" autocomplete="one-time-code">
+                    </div>
+                    {% endif %}
+                    <button type="submit" class="btn btn-primary w-100 fw-semibold mb-3">
+                        <i class="bi bi-box-arrow-in-right me-1"></i>Sign In
+                    </button>
+                </form>
+
+                <hr>
+                <div class="d-flex justify-content-between small">
+                    <a href="{% url 'settings_page' %}#account" class="text-decoration-none">Create Account / Reset Password &rarr;</a>
+                    <a href="/swagger/" class="text-decoration-none">Open Swagger API &rarr;</a>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

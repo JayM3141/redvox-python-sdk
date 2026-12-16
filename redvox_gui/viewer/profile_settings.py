@@ -28,6 +28,22 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from django.core import signing
 from django.utils import timezone as dj_tz
 
+from .settings_catalog import (
+    ALL_PDF_SECTIONS,
+    APPEARANCE_PRESETS,
+    DEFAULT_APPEARANCE,
+    DEFAULT_PDF_TEMPLATE_CONFIG,
+    DEFAULT_REDVOX_PREFS,
+    DEFAULT_SECURITY_PREFS,
+    PDF_PRESET_LAYOUTS,
+    SUPPORTED_LANGUAGES,
+    SUPPORTED_TIMEZONES,
+    get_language_direction,
+    get_ui_translations,
+    merge_appearance_config,
+    merge_pdf_template_config,
+)
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_DATE_FORMAT = "DD-MM-YYYY-HHmmss"
@@ -350,8 +366,21 @@ def get_saved_chart_preferences() -> Dict[str, Any]:
     return base
 
 
+def get_saved_appearance() -> Dict[str, Any]:
+    prof = get_or_create_profile()
+    return merge_appearance_config(getattr(prof, "appearance_json", None) if prof is not None else None)
+
+
+def get_saved_pdf_template_config(preset_override: Optional[str] = None) -> Dict[str, Any]:
+    prof = get_or_create_profile()
+    return merge_pdf_template_config(
+        getattr(prof, "pdf_template_config_json", None) if prof is not None else None,
+        preset_override=preset_override,
+    )
+
+
 def serialize_profile(profile, include_token_preview: bool = True) -> Dict[str, Any]:
-    """Return a JSON-safe representation of ``UserAppProfile`` (never leaks raw password!)."""
+    """Return a JSON-safe representation of ``UserAppProfile`` (never leaks raw password or TOTP secret!)."""
     if profile is None:
         return {
             "is_connected": False,
@@ -371,6 +400,24 @@ def serialize_profile(profile, include_token_preview: bool = True) -> Dict[str, 
             "date_format_presets": DATE_FORMAT_PRESETS,
             "chart_preferences": dict(DEFAULT_CHART_PREFERENCES),
             "custom_report_fields": dict(DEFAULT_CUSTOM_REPORT_FIELDS),
+            "display_name": "",
+            "account_email": "",
+            "organization_name": "",
+            "role_title": "",
+            "bio": "",
+            "avatar_color": "#e84855",
+            "appearance": dict(DEFAULT_APPEARANCE),
+            "language_code": "en-GB",
+            "language_dir": "ltr",
+            "timezone_name": "UTC",
+            "unit_system": "metric",
+            "coord_format": "decimal",
+            "redvox_prefs": dict(DEFAULT_REDVOX_PREFS),
+            "pdf_template": dict(DEFAULT_PDF_TEMPLATE_CONFIG),
+            "two_factor_enabled": False,
+            "two_factor_verified_at": None,
+            "two_factor_recovery_remaining": 0,
+            "security_prefs": dict(DEFAULT_SECURITY_PREFS),
             "auto_transcribe_on_startup": True,
             "last_cloud_sync_at": None,
         }
@@ -382,7 +429,19 @@ def serialize_profile(profile, include_token_preview: bool = True) -> Dict[str, 
     report_fields = dict(DEFAULT_CUSTOM_REPORT_FIELDS)
     if isinstance(profile.custom_report_fields_json, dict):
         report_fields.update(profile.custom_report_fields_json)
+    appearance = merge_appearance_config(getattr(profile, "appearance_json", None))
+    pdf_tpl = merge_pdf_template_config(getattr(profile, "pdf_template_config_json", None))
+    rv_prefs = dict(DEFAULT_REDVOX_PREFS)
+    if isinstance(getattr(profile, "redvox_prefs_json", None), dict):
+        rv_prefs.update(profile.redvox_prefs_json)
+    sec_prefs = dict(DEFAULT_SECURITY_PREFS)
+    if isinstance(getattr(profile, "security_prefs_json", None), dict):
+        sec_prefs.update(profile.security_prefs_json)
+    lang_code = getattr(profile, "language_code", "en-GB") or "en-GB"
     token = (profile.cloud_auth_token or "").strip()
+    rec_codes = getattr(profile, "two_factor_recovery_codes_json", None)
+    rec_remaining = len(rec_codes) if isinstance(rec_codes, list) else 0
+    tf_verified = getattr(profile, "two_factor_verified_at", None)
 
     return {
         "is_connected": bool(profile.is_connected and (token or profile.cloud_username)),
@@ -402,6 +461,24 @@ def serialize_profile(profile, include_token_preview: bool = True) -> Dict[str, 
         "date_format_presets": DATE_FORMAT_PRESETS,
         "chart_preferences": chart_prefs,
         "custom_report_fields": report_fields,
+        "display_name": getattr(profile, "display_name", "") or "",
+        "account_email": getattr(profile, "account_email", "") or profile.cloud_username or "",
+        "organization_name": getattr(profile, "organization_name", "") or report_fields.get("organization", ""),
+        "role_title": getattr(profile, "role_title", "") or "",
+        "bio": getattr(profile, "bio", "") or "",
+        "avatar_color": getattr(profile, "avatar_color", "#e84855") or "#e84855",
+        "appearance": appearance,
+        "language_code": lang_code,
+        "language_dir": get_language_direction(lang_code),
+        "timezone_name": getattr(profile, "timezone_name", "UTC") or "UTC",
+        "unit_system": getattr(profile, "unit_system", "metric") or "metric",
+        "coord_format": getattr(profile, "coord_format", "decimal") or "decimal",
+        "redvox_prefs": rv_prefs,
+        "pdf_template": pdf_tpl,
+        "two_factor_enabled": bool(getattr(profile, "two_factor_enabled", False)),
+        "two_factor_verified_at": tf_verified.isoformat() if tf_verified else None,
+        "two_factor_recovery_remaining": rec_remaining,
+        "security_prefs": sec_prefs,
         "auto_transcribe_on_startup": bool(profile.auto_transcribe_on_startup),
         "last_cloud_sync_at": profile.last_cloud_sync_at.isoformat() if profile.last_cloud_sync_at else None,
     }
@@ -693,9 +770,10 @@ class UnifiedRedVoxProfileMiddleware:
 
 
 def profile_context(request) -> Dict[str, Any]:
-    """Inject persistent profile, auth state, station IDs, and custom date format into all templates."""
+    """Inject persistent profile, auth state, appearance theme, i18n, PDF presets & station IDs into all templates."""
     prof = get_or_create_profile()
     data = serialize_profile(prof)
+    lang_code = data.get("language_code", "en-GB")
     return {
         "rv_profile": data,
         "rv_profile_json": json.dumps(data),
@@ -706,4 +784,11 @@ def profile_context(request) -> Dict[str, Any]:
         "rv_date_presets": DATE_FORMAT_PRESETS,
         "rv_station_ids": data["station_ids"],
         "rv_station_ids_str": data["station_ids_str"],
+        "rv_appearance": data["appearance"],
+        "rv_lang_code": lang_code,
+        "rv_lang_dir": data["language_dir"],
+        "rv_i18n": get_ui_translations(lang_code),
+        "rv_pdf_presets": list(PDF_PRESET_LAYOUTS.values()),
+        "rv_pdf_template": data["pdf_template"],
+        "rv_2fa_enabled": data["two_factor_enabled"],
     }

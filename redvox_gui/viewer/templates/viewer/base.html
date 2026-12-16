@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ rv_lang_code|default:'en-GB' }}" dir="{{ rv_lang_dir|default:'ltr' }}" style="font-size: calc(16px * {{ rv_appearance.font_scale|default:1.0 }});">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -12,11 +12,22 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
     <style>
         :root {
-            --rv-primary: #1a2744;
-            --rv-accent: #e84855;
-            --rv-light: #f0f2f8;
+            --rv-primary: {{ rv_appearance.primary_color|default:"#1a2744" }};
+            --rv-accent: {{ rv_appearance.accent_color|default:"#e84855" }};
+            --rv-light: {{ rv_appearance.surface_color|default:"#f0f2f8" }};
+            --rv-card: {{ rv_appearance.card_bg|default:"#ffffff" }};
+            --rv-text: {{ rv_appearance.text_color|default:"#111827" }};
+            --rv-border: {{ rv_appearance.border_color|default:"#e2e8f0" }};
+            --rv-radius: {{ rv_appearance.border_radius_px|default:10 }}px;
+            --rv-table-align: {{ rv_appearance.table_align|default:"center" }};
         }
-        body { background-color: var(--rv-light); font-family: 'Segoe UI', system-ui, sans-serif; margin: 0; }
+        body { background-color: var(--rv-light); color: var(--rv-text); font-family: 'Segoe UI', system-ui, sans-serif; margin: 0; }
+        body.rv-dark-theme .card { background-color: var(--rv-card); color: var(--rv-text); border: 1px solid var(--rv-border); }
+        body.rv-dark-theme .card-body, body.rv-dark-theme .list-group-item { color: var(--rv-text); background-color: var(--rv-card); }
+        body.rv-dark-theme .table { --bs-table-bg: var(--rv-card); --bs-table-color: var(--rv-text); --bs-table-striped-color: var(--rv-text); border-color: var(--rv-border); }
+        body.rv-dark-theme .form-control, body.rv-dark-theme .form-select { background-color: #0f172a; color: #f1f5f9; border-color: var(--rv-border); }
+        body.rv-dark-theme .bg-light { background-color: #162238 !important; color: #f1f5f9 !important; }
+        body.rv-dark-theme .text-muted { color: #94a3b8 !important; }
         .navbar { background: var(--rv-primary) !important; padding: 0 1rem; }
         .navbar-brand { color: #fff !important; font-weight: 700; letter-spacing: 0.5px; font-size: 1.1rem; }
         .navbar-brand span { color: var(--rv-accent); }
@@ -35,8 +46,8 @@
             letter-spacing: 1px; padding: 0.8rem 1rem 0.2rem;
         }
         .content-area { padding: 1.5rem 2rem; flex-grow: 1; min-width: 0; }
-        .card { border: none; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.06); }
-        .card-header { border-radius: 10px 10px 0 0 !important; font-weight: 600; font-size: 0.9rem; }
+        .card { border: none; border-radius: var(--rv-radius, 10px); background-color: var(--rv-card, #ffffff); box-shadow: 0 2px 10px rgba(0,0,0,0.06); }
+        .card-header { border-radius: var(--rv-radius, 10px) var(--rv-radius, 10px) 0 0 !important; font-weight: 600; font-size: 0.9rem; }
         .btn-primary { background-color: var(--rv-accent); border-color: var(--rv-accent); }
         .btn-primary:hover { background-color: #c73540; border-color: #c73540; }
         .btn-outline-danger { color: var(--rv-accent); border-color: var(--rv-accent); }
@@ -53,8 +64,8 @@
         .field-key { color: #6b7280; font-size: 0.78rem; width: 180px; min-width: 180px; font-weight: 500; }
         .field-val { font-size: 0.82rem; font-weight: 600; color: #111827; word-break: break-all; }
         .layout { display: flex; }
-        /* Global center alignment for table headers and column data */
-        table.table th, table.table td { text-align: center !important; vertical-align: middle !important; }
+        /* Global customizable alignment for table headers and column data (Center by default) */
+        table.table th, table.table td { text-align: var(--rv-table-align, center) !important; vertical-align: middle !important; }
         table.table th.text-start-force, table.table td.text-start-force { text-align: left !important; }
         .rv-profile-pill {
             background: rgba(255,255,255,0.1);
@@ -69,10 +80,15 @@
         .rv-profile-pill:hover { background: rgba(255,255,255,0.2); color: #fff; }
     </style>
 </head>
-<body>
+<body class="{% if rv_appearance.dark_mode %}rv-dark-theme{% endif %}">
 <nav class="navbar d-flex align-items-center gap-2" role="navigation" aria-label="Main Navigation">
     <a class="navbar-brand py-2" href="/" aria-label="RedVox SDK GUI Home">Red<span>Vox</span> SDK &mdash; GUI</a>
     <div class="ms-auto d-flex align-items-center gap-2 flex-wrap py-1">
+        <a href="{% url 'settings_page' %}" class="rv-profile-pill text-decoration-none d-flex align-items-center gap-1" title="Open Full Settings, 2FA, Themes & PDF Customiser">
+            <i class="bi bi-sliders"></i>
+            <span>{{ rv_i18n.nav_settings|default:"Settings" }}</span>
+            {% if rv_2fa_enabled %}<span class="badge bg-success" style="font-size:0.60rem;">2FA</span>{% endif %}
+        </a>
         <button type="button" class="rv-profile-pill d-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#rvGlobalProfileModal" id="rvProfileNavBtn">
             <span class="rounded-circle d-inline-block" style="width:8px;height:8px;background:{% if rv_connected %}#22c55e{% else %}#94a3b8{% endif %};"></span>
             <span id="rvNavStatusText">
@@ -94,10 +110,14 @@
         <div class="section-label">Navigation</div>
         <nav class="nav flex-column mt-1">
             <a href="{% url 'dashboard' %}" class="nav-link {% block nav_home %}{% endblock %}">
-                <i class="bi bi-house-door"></i> Dashboard
+                <i class="bi bi-house-door"></i> {{ rv_i18n.nav_dashboard|default:"Dashboard" }}
             </a>
             <a href="{% url 'map_dashboard' %}" class="nav-link {% block nav_map %}{% endblock %}">
-                <i class="bi bi-geo-alt"></i> Interactive Map
+                <i class="bi bi-geo-alt"></i> {{ rv_i18n.nav_map|default:"Interactive Map" }}
+            </a>
+            <a href="{% url 'settings_page' %}" class="nav-link {% block nav_settings %}{% endblock %}">
+                <i class="bi bi-gear-wide-connected" style="color: #fbbf24;"></i> {{ rv_i18n.nav_settings|default:"Settings & Profile" }}
+                {% if rv_2fa_enabled %}<span class="badge rounded-pill bg-success ms-auto" style="font-size: 0.58rem;">2FA</span>{% endif %}
             </a>
         </nav>
 

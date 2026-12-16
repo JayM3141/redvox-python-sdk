@@ -31,6 +31,12 @@ from .profile_settings import (
     sync_profile_stations_to_passive_monitor,
     sync_profile_to_session,
 )
+from .settings_catalog import (
+    DEFAULT_REDVOX_PREFS,
+    DEFAULT_SECURITY_PREFS,
+    merge_appearance_config,
+    merge_pdf_template_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +113,62 @@ def api_profile_settings(request):
             prof.cloud_protocol = str(body["cloud_protocol"]).strip()
         if "cloud_username" in body and body.get("cloud_username") is not None:
             prof.cloud_username = str(body["cloud_username"]).strip()
+
+        # Extended Settings Tab fields (Profile Identity, Appearance, Language/Locale, RedVox Prefs, PDF Template, Security)
+        for str_field, max_len in (
+            ("display_name", 128),
+            ("account_email", 255),
+            ("organization_name", 255),
+            ("role_title", 128),
+            ("bio", 2000),
+            ("avatar_color", 24),
+            ("language_code", 16),
+            ("timezone_name", 64),
+            ("unit_system", 16),
+            ("coord_format", 16),
+        ):
+            if str_field in body and body.get(str_field) is not None:
+                setattr(prof, str_field, str(body[str_field]).strip()[:max_len])
+
+        if "appearance" in body and isinstance(body.get("appearance"), dict):
+            cur_app = merge_appearance_config(prof.appearance_json)
+            cur_app.update(body["appearance"])
+            prof.appearance_json = merge_appearance_config(cur_app)
+
+        if "redvox_prefs" in body and isinstance(body.get("redvox_prefs"), dict):
+            cur_rv = dict(DEFAULT_REDVOX_PREFS)
+            if isinstance(prof.redvox_prefs_json, dict):
+                cur_rv.update(prof.redvox_prefs_json)
+            cur_rv.update(body["redvox_prefs"])
+            prof.redvox_prefs_json = cur_rv
+
+        if "pdf_template" in body and isinstance(body.get("pdf_template"), dict):
+            incoming_pdf = dict(body["pdf_template"])
+            # Guard logo upload size (< 750 KB data URI)
+            logo_uri = str(incoming_pdf.get("logo_data_uri") or "")
+            if len(logo_uri) > 750_000:
+                incoming_pdf["logo_data_uri"] = ""
+            if incoming_pdf.get("apply_preset_defaults") and incoming_pdf.get("preset_layout"):
+                merged_pdf = merge_pdf_template_config(prof.pdf_template_config_json, preset_override=str(incoming_pdf["preset_layout"]))
+            else:
+                merged_pdf = merge_pdf_template_config(prof.pdf_template_config_json)
+                for k, v in incoming_pdf.items():
+                    if k == "sections" and isinstance(v, dict):
+                        merged_pdf["sections"].update({sk: bool(sv) for sk, sv in v.items()})
+                    elif k == "section_order" and isinstance(v, list) and v:
+                        merged_pdf["section_order"] = [str(x) for x in v]
+                    elif k != "apply_preset_defaults" and v is not None:
+                        merged_pdf[k] = v
+            prof.pdf_template_config_json = merged_pdf
+
+        if "security_prefs" in body and isinstance(body.get("security_prefs"), dict):
+            cur_sec = dict(DEFAULT_SECURITY_PREFS)
+            if isinstance(prof.security_prefs_json, dict):
+                cur_sec.update(prof.security_prefs_json)
+            for k in ("require_2fa_on_login", "session_timeout_minutes"):
+                if k in body["security_prefs"]:
+                    cur_sec[k] = body["security_prefs"][k]
+            prof.security_prefs_json = cur_sec
 
         prof.save()
         sync_profile_to_session(request, prof)

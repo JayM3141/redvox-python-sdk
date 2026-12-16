@@ -451,12 +451,14 @@ def api_holistic_pdf_report(request):
     if not items:
         return JsonResponse({"success": False, "error": "No RedVox files available for the selected PDF report scope."}, status=404)
 
+    preset_layout = str(params.get("preset_layout") or "").strip() or None
     try:
         pdf_bytes = generate_holistic_pdf_report(
             items,
             scope=scope,
             range_label=range_label,
             title=params.get("title") or None,
+            preset_layout=preset_layout,
         )
     except Exception as e:  # noqa: BLE001
         logger.exception("Holistic PDF generation failed")

@@ -90,7 +90,7 @@ jobs:
           [ "$(docker inspect --format='{{.State.Health.Status}}' redvox_smoke)" = "healthy" ]
 
           echo "Verifying core UI & API endpoints..."
-          for path in "/" "/nextgen/" "/nextgen/spa/" "/audio-enhancer/" "/analysis/" "/passive-ingest/" "/selective-studio/" "/ml-studio/" "/map/" "/cloud/" "/api/info/" "/api/profile/settings/" "/api/profile/available_years/" "/api/enhancer/plugins/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/api/selective/discover/" "/api/redpandas/master/" "/api/gis/spatial_data/" "/api/ml-studio/status/" "/api/ml-studio/finetune/catalog/" "/api/ml-studio/plugins/" "/api/ml-studio/quantum/status/" "/swagger/"; do
+          for path in "/" "/nextgen/" "/nextgen/spa/" "/audio-enhancer/" "/analysis/" "/passive-ingest/" "/selective-studio/" "/ml-studio/" "/map/" "/cloud/" "/settings/" "/accounts/login/" "/api/info/" "/api/profile/settings/" "/api/profile/available_years/" "/api/settings/account/" "/api/settings/2fa/" "/api/enhancer/plugins/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/api/selective/discover/" "/api/redpandas/master/" "/api/gis/spatial_data/" "/api/ml-studio/status/" "/api/ml-studio/finetune/catalog/" "/api/ml-studio/plugins/" "/api/ml-studio/quantum/status/" "/swagger/" "/swagger.json" "/redoc/"; do
             code=$(curl -sS --max-time 30 -o /tmp/ci_get_body.txt -w "%{http_code}" "http://127.0.0.1:8000${path}")
             echo "GET ${path} -> HTTP ${code}"
             if [ "$code" != "200" ]; then
@@ -99,6 +99,11 @@ jobs:
               exit 1
             fi
           done
+
+          # Verify Swagger OpenAPI 3.0.3 spec contains live operations (never "No operations defined in spec!") and no Basic Auth gate
+          curl -fsS --max-time 30 http://127.0.0.1:8000/swagger.json | grep -q '"/api/analysis/interactive/"'
+          curl -fsS --max-time 30 http://127.0.0.1:8000/swagger.json | grep -q '"/api/settings/2fa/"'
+          ! curl -fsS --max-time 30 http://127.0.0.1:8000/swagger.json | grep -q '"type": "basic"'
 
           # Verify embedded Passive Ingest Daemon is actively running inside the standalone container
           curl -fsS --max-time 30 http://127.0.0.1:8000/api/passive/status/ | grep -q '"running": true'

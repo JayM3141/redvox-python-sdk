@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ReDoc API Reference — RedVox SDK GUI</title>
+    <style>
+        body { margin: 0; padding: 0; }
+        .rv-redoc-bar {
+            background: #1a2744; color: #fff; padding: 0.6rem 1.25rem;
+            display: flex; justify-content: space-between; align-items: center;
+            font-family: 'Segoe UI', system-ui, sans-serif; border-bottom: 3px solid #e84855;
+        }
+        .rv-redoc-bar a { color: #7dd3fc; text-decoration: none; font-weight: 600; margin-left: 1rem; font-size: 0.85rem; }
+    </style>
+</head>
+<body>
+<div class="rv-redoc-bar">
+    <strong>RedVox SDK &amp; Scientific Platform — ReDoc API Reference</strong>
+    <div>
+        <a href="/swagger/">Swagger Interactive UI</a>
+        <a href="/swagger.json" target="_blank">OpenAPI JSON</a>
+        <a href="/settings/">Settings</a>
+        <a href="/">RedVox GUI</a>
+    </div>
+</div>
+<redoc spec-url="{{ spec_url }}"></redoc>
+<script src="https://cdn.jsdelivr.net/npm/redoc@2.1.5/bundles/redoc.standalone.js"></script>
+</body>
+</html>

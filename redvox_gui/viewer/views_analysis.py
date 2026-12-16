@@ -835,10 +835,16 @@ def api_analysis_export_pdf(request):
     from .holistic_pdf_report import generate_analysis_session_pdf_report
 
     session_id = request.GET.get("session_id") or request.POST.get("session_id") or ""
-    colorscale = request.GET.get("colorscale") or request.POST.get("colorscale") or "Viridis"
+    colorscale = request.GET.get("colorscale") or request.POST.get("colorscale") or None
+    preset_layout = (request.GET.get("preset_layout") or request.POST.get("preset_layout") or "").strip() or None
     sess = _load_session_payload(session_id)
     cf = get_saved_custom_report_fields()
-    pdf_bytes = generate_analysis_session_pdf_report(sess, colorscale=colorscale, custom_fields=cf)
+    pdf_bytes = generate_analysis_session_pdf_report(
+        sess,
+        colorscale=colorscale,
+        custom_fields=cf,
+        preset_layout=preset_layout,
+    )
     resp = HttpResponse(pdf_bytes, content_type="application/pdf")
     resp["Content-Disposition"] = f'attachment; filename="redvox_signal_report_{session_id}.pdf"'
     resp["Content-Length"] = str(len(pdf_bytes))

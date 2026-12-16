@@ -1,7 +1,4 @@
 from django.urls import path, re_path
-from rest_framework import permissions
-from drf_yasg.views import get_schema_view
-from drf_yasg import openapi
 from . import views
 from . import auth_views
 from . import views_audio
@@ -11,16 +8,8 @@ from . import views_ml_studio
 from . import views_profile
 from . import views_enhancer
 from . import views_analysis
-
-schema_view = get_schema_view(
-   openapi.Info(
-      title="RedVox SDK GUI API",
-      default_version='v1',
-      description="API documentation for RedVox GUI",
-   ),
-   public=True,
-   permission_classes=(permissions.AllowAny,),
-)
+from . import views_settings
+from . import openapi_spec
 
 urlpatterns = [
     path('', views.dashboard, name='dashboard'),
@@ -49,6 +38,16 @@ urlpatterns = [
     path('api/profile/logout/', views_profile.api_profile_logout, name='api_profile_logout'),
     path('api/profile/available_years/', views_profile.api_profile_available_years, name='api_profile_available_years'),
     path('api/profile/format_timestamp/', views_profile.api_profile_format_timestamp, name='api_profile_format_timestamp'),
+    path('settings/', views_settings.settings_page_view, name='settings_page'),
+    path('accounts/login/', views_settings.account_login_view, name='account_login'),
+    path('accounts/logout/', views_settings.account_logout_view, name='account_logout'),
+    path('api/settings/account/', views_settings.api_settings_account, name='api_settings_account'),
+    path('api/settings/password/change/', views_settings.api_settings_password_change, name='api_settings_password_change'),
+    path('api/settings/password/reset/', views_settings.api_settings_password_reset, name='api_settings_password_reset'),
+    path('api/settings/2fa/', views_settings.api_settings_2fa, name='api_settings_2fa'),
+    path('api/settings/pdf_preview/', views_settings.api_settings_pdf_preview, name='api_settings_pdf_preview'),
+    path('api/settings/backup/', views_settings.api_settings_backup, name='api_settings_backup'),
+    path('api/settings/cache/clear/', views_settings.api_settings_cache_clear, name='api_settings_cache_clear'),
     path('cloud/', views.cloud, name='cloud'),
     path('nextgen/', views_audio.nextgen_player_view, name='nextgen_player'),
     path('nextgen/spa/', views_audio.nextgen_spa_view, name='nextgen_spa'),
@@ -132,7 +131,7 @@ urlpatterns = [
     path('api/auth/login/', auth_views.api_login, name='api_login'),
     path('api/auth/logout/', auth_views.api_logout, name='api_logout'),
     path('api/auth/check/', auth_views.check_auth, name='check_auth'),
-    re_path(r'^swagger(?P<format>\.json|\.yaml)$', schema_view.without_ui(cache_timeout=0), name='schema-json'),
-    path('swagger/', schema_view.with_ui('swagger', cache_timeout=0), name='schema-swagger-ui'),
-    path('redoc/', schema_view.with_ui('redoc', cache_timeout=0), name='schema-redoc'),
+    re_path(r'^swagger(?P<format>\.json|\.yaml)$', openapi_spec.openapi_schema_view, name='schema-json'),
+    path('swagger/', openapi_spec.swagger_ui_view, name='schema-swagger-ui'),
+    path('redoc/', openapi_spec.redoc_ui_view, name='schema-redoc'),
 ]

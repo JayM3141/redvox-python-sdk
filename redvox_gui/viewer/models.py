@@ -689,6 +689,36 @@ class UserAppProfile(models.Model):
     # Persistent custom report & collage text/metadata fields (analyst, project, site, notes, extra)
     custom_report_fields_json = models.JSONField(default=dict)
 
+    # Local User Profile details (display name, email, org, role, bio, avatar color)
+    display_name = models.CharField(max_length=128, blank=True, default="")
+    account_email = models.CharField(max_length=255, blank=True, default="")
+    organization_name = models.CharField(max_length=255, blank=True, default="")
+    role_title = models.CharField(max_length=128, blank=True, default="")
+    bio = models.TextField(blank=True, default="")
+    avatar_color = models.CharField(max_length=24, default="#e84855")
+
+    # Appearance & Colour Customisation (theme preset, colors, dark mode, density, font scale, alignment)
+    appearance_json = models.JSONField(default=dict)
+
+    # Language, Timezone, Units & Regional Locale
+    language_code = models.CharField(max_length=16, default="en-GB")
+    timezone_name = models.CharField(max_length=64, default="UTC")
+    unit_system = models.CharField(max_length=16, default="metric")
+    coord_format = models.CharField(max_length=16, default="decimal")
+
+    # RedVox operational defaults (API 1000/900, ENF 50/60/auto, polling, export defaults, AI tone)
+    redvox_prefs_json = models.JSONField(default=dict)
+
+    # Fully customizable PDF Report Template & Preset Layout configuration
+    pdf_template_config_json = models.JSONField(default=dict)
+
+    # Two-Factor Authentication (RFC 6238 TOTP) & Security Audit Preferences
+    two_factor_enabled = models.BooleanField(default=False, db_index=True)
+    two_factor_secret_stored = models.TextField(blank=True, default="")
+    two_factor_recovery_codes_json = models.JSONField(default=list)
+    two_factor_verified_at = models.DateTimeField(null=True, blank=True)
+    security_prefs_json = models.JSONField(default=dict)
+
     # Automatic startup & cross-session transcription of station data
     auto_transcribe_on_startup = models.BooleanField(default=True)
     last_cloud_sync_at = models.DateTimeField(null=True, blank=True)

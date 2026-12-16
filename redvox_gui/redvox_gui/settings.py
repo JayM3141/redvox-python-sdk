@@ -152,6 +152,24 @@ if _force_https and not DEBUG:
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+LOGIN_URL = '/accounts/login/'
+LOGIN_REDIRECT_URL = '/settings/'
+LOGOUT_REDIRECT_URL = '/'
+
+SWAGGER_SETTINGS = {
+    'USE_SESSION_AUTH': False,
+    'SECURITY_DEFINITIONS': {
+        'RedVoxTokenAuth': {
+            'type': 'apiKey',
+            'name': 'X-RedVox-Auth-Token',
+            'in': 'header',
+        },
+    },
+    'DOC_EXPANSION': 'list',
+    'DEEP_LINKING': True,
+    'PERSIST_AUTH': True,
+}
+
 # Cache settings (Redis only when REDIS_URL is configured; instant LocMemCache fallback in standalone mode)
 redis_url = os.getenv('REDIS_URL', '').strip()
 if redis_url and importlib.util.find_spec('django_redis') is not None:
