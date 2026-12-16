@@ -27,6 +27,7 @@ LABEL org.opencontainers.image.title="RedVox Python SDK & Next-Gen Django Web Ap
 ARG INSTALL_ASR=0
 ARG INSTALL_GPU_TRAINING=0
 ARG INSTALL_QUANTUM=0
+ARG INSTALL_CHROMA=0
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -93,7 +94,8 @@ RUN pip install --no-cache-dir --upgrade pip \
     && opentelemetry-bootstrap -a install \
     && if [ "$INSTALL_ASR" = "1" ]; then pip install --no-cache-dir "faster-whisper>=1.0.0"; fi \
     && if [ "$INSTALL_GPU_TRAINING" = "1" ]; then pip install --no-cache-dir "torch>=2.4.0" "torchaudio>=2.4.0" "tensorflow>=2.17.0" "tensorflow-hub>=0.16.1" "keras>=3.5.0"; fi \
-    && if [ "$INSTALL_QUANTUM" = "1" ]; then pip install --no-cache-dir "qiskit>=1.2.0"; fi
+    && if [ "$INSTALL_QUANTUM" = "1" ]; then pip install --no-cache-dir "qiskit>=1.2.0"; fi \
+    && if [ "$INSTALL_CHROMA" = "1" ]; then pip install --no-cache-dir "chromadb>=0.5.0" "huggingface-hub>=0.25.0"; fi
 
 # Copy Django Web Application and compiled Vue 3 SPA assets
 COPY redvox_gui /app/redvox_gui

@@ -825,3 +825,196 @@ class RedVoxPlatformUpgradesTests(TestCase):
         r_rst = self.client.post("/api/settings/backup/", data=json.dumps({"reset_defaults": True}), content_type="application/json")
         self.assertEqual(r_rst.status_code, 200)
         self.assertEqual(r_rst.json()["profile"]["language_code"], "en-GB")
+
+    def test_specialised_ml_router_huggingface_local_models_and_self_rl(self):
+        from unittest.mock import MagicMock
+
+        # 1. Curated specialised model index is seeded with 18+ domain-specialised models
+        r_idx = self.client.get("/api/ml-studio/routing/index/")
+        self.assertEqual(r_idx.status_code, 200)
+        d_idx = r_idx.json()
+        self.assertGreaterEqual(d_idx["count"], 18)
+        mids = {m["model_id"] for m in d_idx["models"]}
+        self.assertIn("hf:MIT/ast-finetuned-audioset-10-10-0.4593", mids)
+        self.assertIn("local:infrasound_cwt_cnn_onnx", mids)
+
+        # 2. Save & verify HuggingFace token via mocked whoami-v2 endpoint (never leaks raw token)
+        mock_whoami = MagicMock(status_code=200)
+        mock_whoami.json.return_value = {"name": "redvox_researcher", "type": "user", "orgs": []}
+        with patch("viewer.specialised_model_router.requests.get", return_value=mock_whoami):
+            r_hf = self.client.post(
+                "/api/ml-studio/routing/huggingface/config/",
+                data=json.dumps({"token": "hf_test_secret_token_1234567890", "ml_routing_policy": "auto_rl"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r_hf.status_code, 200)
+            dhf = r_hf.json()
+            self.assertTrue(dhf["verified"])
+            self.assertEqual(dhf["config"]["username"], "redvox_researcher")
+            self.assertNotIn("hf_test_secret_token_1234567890", json.dumps(dhf))
+
+        # 3. Register a local model & import a HuggingFace model (mocked metadata)
+        local_onnx = self.media_dir / "custom_sensor.onnx"
+        local_onnx.write_bytes(b"ONNX" + b"\x00" * 1024)
+        r_loc = self.client.post(
+            "/api/ml-studio/routing/local/register/",
+            data=json.dumps({"local_path": str(local_onnx), "display_name": "Field Drone ONNX", "domain_specialty": "acoustic_event"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_loc.status_code, 200)
+        self.assertTrue(r_loc.json()["model"]["supports_offline"])
+
+        mock_repo = MagicMock(status_code=200)
+        mock_repo.json.return_value = {"id": "org/bio-whale-net", "pipeline_tag": "audio-classification", "downloads": 4200, "likes": 88, "tags": ["bioacoustics"]}
+        with patch("viewer.specialised_model_router.requests.get", return_value=mock_repo):
+            r_imp = self.client.post(
+                "/api/ml-studio/routing/huggingface/import/",
+                data=json.dumps({"repo_id": "org/bio-whale-net", "domain_specialty": "bioacoustics"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r_imp.status_code, 200)
+            self.assertEqual(r_imp.json()["model"]["repo_id"], "org/bio-whale-net")
+
+        # 4. Execute HF cloud-first route when remote API fails -> automatic local offline fallback + RL update
+        with patch("viewer.specialised_model_router.requests.post", side_effect=OSError("offline simulated")):
+            r_exec = self.client.post(
+                "/api/ml-studio/routing/execute/",
+                data=json.dumps({"task_domain": "acoustic_event", "policy": "huggingface_cloud", "query_text": "engine rumble drone"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r_exec.status_code, 200, r_exec.content)
+            de = r_exec.json()
+            self.assertTrue(de["success"])
+            self.assertTrue(de["fallback_used"])
+            self.assertTrue(de["memory_uid"].startswith("mem_"))
+            dec_uid = de["decision_uid"]
+
+        # 5. Human-in-the-loop RL feedback + experience replay
+        r_fb = self.client.post(
+            "/api/ml-studio/routing/feedback/",
+            data=json.dumps({"decision_uid": dec_uid, "reward": 1.0, "note": "Great fallback accuracy"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_fb.status_code, 200)
+        self.assertEqual(r_fb.json()["decision"]["human_reward"], 1.0)
+
+        r_rep = self.client.post("/api/ml-studio/routing/replay/", data=json.dumps({"limit": 50}), content_type="application/json")
+        self.assertEqual(r_rep.status_code, 200)
+        self.assertGreaterEqual(r_rep.json()["events_replayed"], 1)
+
+    def test_hybrid_memory_interoperable_vectors_elastic_consolidation_and_cloud_sync(self):
+        import hashlib
+        import hmac
+        from unittest.mock import MagicMock
+        from .hybrid_memory_engine import (
+            check_and_auto_sync_all,
+            dequantize_int8,
+            project_vector_interoperable,
+            quantize_int8,
+        )
+
+        # 1. Cross-space deterministic JL projection (384-D & 1024-D -> 128-D) & INT8 quantization fidelity
+        rng = np.random.default_rng(7)
+        v384 = rng.standard_normal(384).astype(np.float32)
+        p1 = project_vector_interoperable(v384, "BAAI/bge-small-en-v1.5", target_dim=128)
+        p2 = project_vector_interoperable(v384, "BAAI/bge-small-en-v1.5", target_dim=128)
+        self.assertEqual(p1.size, 128)
+        self.assertTrue(np.allclose(p1, p2, atol=1e-6))
+        qb64, qsc = quantize_int8(p1)
+        p_rec = dequantize_int8(qb64, qsc)
+        self.assertGreater(float(np.dot(p1, p_rec)), 0.995)
+
+        # 2. Store memories locally offline (including a duplicate & a private full-text memory)
+        r_m1 = self.client.post(
+            "/api/ml-studio/memory/upsert/",
+            data=json.dumps({"content_text": "SECRET_FIELD_NOTE: Volcanic infrasound spike at 1.4 Hz", "namespace": "acoustic_events", "reward_score": 0.9, "pinned": True}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_m1.status_code, 200)
+        self.client.post(
+            "/api/ml-studio/memory/upsert/",
+            data=json.dumps({"content_text": "Routine ambient wind noise near sensor 2", "namespace": "memories", "reward_score": 0.1}),
+            content_type="application/json",
+        )
+        self.client.post(
+            "/api/ml-studio/memory/upsert/",
+            data=json.dumps({"content_text": "Routine ambient wind noise near sensor 2", "namespace": "memories", "reward_score": 0.1}),
+            content_type="application/json",
+        )
+
+        # 3. Semantic k-NN recall retrieves the volcanic infrasound note first
+        r_q = self.client.post(
+            "/api/ml-studio/memory/query/",
+            data=json.dumps({"query_text": "volcanic infrasound spike 1.4 Hz", "top_k": 3}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_q.status_code, 200)
+        hits = r_q.json()["results"]
+        self.assertGreaterEqual(len(hits), 1)
+        self.assertIn("Volcanic infrasound", hits[0]["content_text"])
+
+        # 4. Elastic consolidation merges near-duplicate & enforces local watermark spillover to archive
+        r_con = self.client.post(
+            "/api/ml-studio/memory/consolidate/",
+            data=json.dumps({"max_local_memories": 1, "dedup_threshold": 0.96}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_con.status_code, 200)
+        d_con = r_con.json()
+        self.assertGreaterEqual(d_con["merged_duplicates"], 1)
+        self.assertGreaterEqual(d_con["offloaded_to_archive"], 1)
+
+        # 5. vectors_only export strictly strips raw text while full_memory retains it; verify all 6 formats!
+        r_vo = self.client.get("/api/ml-studio/memory/export/?format=rvx_json&sync_mode=vectors_only&vector_encoding=int8_quantized")
+        self.assertEqual(r_vo.status_code, 200)
+        self.assertNotIn("SECRET_FIELD_NOTE", r_vo.content.decode("utf-8"))
+        vo_env = r_vo.json()
+        self.assertEqual(vo_env["schema"], "rvx-vec/1.0")
+        self.assertEqual(vo_env["items"][0]["vector_encoding"], "int8_quantized")
+
+        for fmt in ("jsonl_gz", "parquet", "pinecone", "qdrant", "chroma"):
+            rx = self.client.get(f"/api/ml-studio/memory/export/?format={fmt}&sync_mode=vectors_only")
+            self.assertEqual(rx.status_code, 200, f"Export failed for {fmt}")
+            self.assertGreater(len(rx.content), 20)
+
+        # 6. Configure HMAC-signed middleware target, verify receiver HMAC check & offline->online auto-sync!
+        r_t = self.client.post(
+            "/api/ml-studio/memory/sync/targets/",
+            data=json.dumps({
+                "name": "CloudMiddleware",
+                "provider": "generic_middleware_webhook",
+                "ecosystem_mode": "separate_ecosystem",
+                "uses_middleware": True,
+                "endpoint_url": "https://sync.example.com/ingest",
+                "hmac_secret": "super-secret-hmac",
+                "sync_mode": "vectors_only",
+                "sync_direction": "bidirectional",
+                "vector_encoding": "int8_quantized",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(r_t.status_code, 200)
+
+        # Symmetric peer receiver rejects bad HMAC and accepts valid HMAC + returns pull_envelope
+        body_bytes = json.dumps({"schema": "rvx-vec/1.0", "origin_ecosystem": "partner_app", "sync_mode": "vectors_only", "want_pull": True, "since_version": 0, "items": []}).encode("utf-8")
+        r_bad = self.client.post("/api/ml-studio/memory/sync/receive/", data=body_bytes, content_type="application/json", HTTP_X_RVX_SIGNATURE="deadbeef")
+        self.assertEqual(r_bad.status_code, 403)
+        good_sig = hmac.new(b"super-secret-hmac", body_bytes, hashlib.sha256).hexdigest()
+        r_good = self.client.post("/api/ml-studio/memory/sync/receive/", data=body_bytes, content_type="application/json", HTTP_X_RVX_SIGNATURE=good_sig)
+        self.assertEqual(r_good.status_code, 200)
+        self.assertIn("pull_envelope", r_good.json())
+
+        # Offline -> Online auto-reconnect flush clears dirty queue cleanly
+        mock_head = MagicMock(status_code=200)
+        mock_post = MagicMock(status_code=200)
+        mock_post.raise_for_status.return_value = None
+        mock_post.json.return_value = {"success": True}
+        with patch("viewer.hybrid_memory_engine.requests.head", return_value=mock_head), \
+             patch("viewer.hybrid_memory_engine.requests.post", return_value=mock_post) as patched_post:
+            runs = check_and_auto_sync_all(trigger="reconnect_online")
+            self.assertEqual(len(runs), 1)
+            self.assertTrue(runs[0]["success"])
+            # Ensure HMAC header and vectors_only payload (NO secret text!) were sent
+            sent_kwargs = patched_post.call_args.kwargs
+            self.assertIn("X-RVX-Signature", sent_kwargs["headers"])
+            self.assertNotIn(b"SECRET_FIELD_NOTE", sent_kwargs["data"])

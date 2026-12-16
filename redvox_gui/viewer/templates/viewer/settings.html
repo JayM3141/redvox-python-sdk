@@ -406,6 +406,24 @@
                     </div>
                 </div>
 
+                <div class="card mb-3 border-warning">
+                    <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-robot me-2 text-warning"></i>HuggingFace Hub API &amp; Self-RL Model Routing</span>
+                        <span :class="['badge', profile.has_huggingface_token ? 'bg-success' : 'bg-secondary']">
+                            {{ profile.has_huggingface_token ? ('Connected: ' + (profile.huggingface_username || 'Token Saved')) : 'Not Configured' }}
+                        </span>
+                    </div>
+                    <div class="card-body small d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div>
+                            <div><strong>Active Routing Policy:</strong> <code>{{ profile.ml_routing_policy || 'auto_rl' }}</code></div>
+                            <div class="text-muted">Manage your <code>hf_...</code> API token, search/import specialised HuggingFace audio models, register local ONNX models, and configure Hybrid Chroma/Cloud vector sync.</div>
+                        </div>
+                        <a href="/ml-studio/" class="btn btn-warning btn-sm text-dark fw-semibold">
+                            <i class="bi bi-signpost-split-fill me-1"></i>Open ML Router &amp; Hybrid Memory &rarr;
+                        </a>
+                    </div>
+                </div>
+
                 <div class="card mb-3">
                     <div class="card-header bg-dark text-white"><i class="bi bi-phone-vibrate me-2 text-warning"></i>Multi-Device Station IDs &amp; Operational Defaults</div>
                     <div class="card-body small">

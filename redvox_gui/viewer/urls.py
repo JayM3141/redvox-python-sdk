@@ -9,6 +9,7 @@ from . import views_profile
 from . import views_enhancer
 from . import views_analysis
 from . import views_settings
+from . import views_ml_routing_memory
 from . import openapi_spec
 
 urlpatterns = [
@@ -109,6 +110,23 @@ urlpatterns = [
     path('api/ml-studio/quantum/status/', views_ml_studio.api_quantum_status, name='api_quantum_status'),
     path('api/ml-studio/quantum/kernel_benchmark/', views_ml_studio.api_quantum_kernel_benchmark, name='api_quantum_kernel_benchmark'),
     path('api/ml-studio/quantum/array_optimize/', views_ml_studio.api_quantum_array_optimize, name='api_quantum_array_optimize'),
+    path('api/ml-studio/routing/index/', views_ml_routing_memory.api_routing_index, name='api_routing_index'),
+    path('api/ml-studio/routing/huggingface/config/', views_ml_routing_memory.api_routing_huggingface_config, name='api_routing_huggingface_config'),
+    path('api/ml-studio/routing/huggingface/search/', views_ml_routing_memory.api_routing_huggingface_search, name='api_routing_huggingface_search'),
+    path('api/ml-studio/routing/huggingface/import/', views_ml_routing_memory.api_routing_huggingface_import, name='api_routing_huggingface_import'),
+    path('api/ml-studio/routing/local/register/', views_ml_routing_memory.api_routing_local_register, name='api_routing_local_register'),
+    path('api/ml-studio/routing/execute/', views_ml_routing_memory.api_routing_execute, name='api_routing_execute'),
+    path('api/ml-studio/routing/feedback/', views_ml_routing_memory.api_routing_feedback, name='api_routing_feedback'),
+    path('api/ml-studio/routing/replay/', views_ml_routing_memory.api_routing_rl_replay, name='api_routing_rl_replay'),
+    path('api/ml-studio/memory/status/', views_ml_routing_memory.api_memory_status, name='api_memory_status'),
+    path('api/ml-studio/memory/upsert/', views_ml_routing_memory.api_memory_upsert, name='api_memory_upsert'),
+    path('api/ml-studio/memory/query/', views_ml_routing_memory.api_memory_query, name='api_memory_query'),
+    path('api/ml-studio/memory/consolidate/', views_ml_routing_memory.api_memory_consolidate, name='api_memory_consolidate'),
+    path('api/ml-studio/memory/sync/targets/', views_ml_routing_memory.api_memory_sync_targets, name='api_memory_sync_targets'),
+    path('api/ml-studio/memory/sync/run/', views_ml_routing_memory.api_memory_sync_run, name='api_memory_sync_run'),
+    path('api/ml-studio/memory/sync/receive/', views_ml_routing_memory.api_memory_sync_receive, name='api_memory_sync_receive'),
+    path('api/ml-studio/memory/export/', views_ml_routing_memory.api_memory_export, name='api_memory_export'),
+    path('api/ml-studio/memory/import/', views_ml_routing_memory.api_memory_import, name='api_memory_import'),
     path('samples/', views.samples, name='samples'),
     path('samples/download/<str:filename>/', views.download_sample, name='download_sample'),
     path('api/info/', views.api_info, name='api_info'),

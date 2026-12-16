@@ -144,6 +144,8 @@ def build_openapi_spec(request=None) -> Dict[str, Any]:
         {"name": "Holistic PDF Reports & Scientific Exports", "description": "Customizable multi-layout AI Executive PDF reports, correlation heatmaps, HDF5, NetCDF, 3D plots, and cloud exports."},
         {"name": "GIS Spatial & KML/KMZ/GMZ", "description": "3D spatial sensor distribution, N-point star/polygon spatial filters, and KML/KMZ/GMZ import & export."},
         {"name": "ML Studio, YAMNet-521, Voice Forensics & Quantum", "description": "ONNX Runtime INT8 model routing, 521-class YAMNet overlays, voice unmasking/diarization, personalized fine-tuning, drift MLOps, and Qiskit quantum optimization."},
+        {"name": "Specialised Model Routing, HuggingFace & Self-RL", "description": "Curated domain-specialised model index, HuggingFace Hub/Inference Router token connectivity & search, local model registration, and memory-augmented Contextual LinUCB self-RL routing."},
+        {"name": "Hybrid Vector Memory (Chroma) & Cloud Sync", "description": "Multi-tier local Chroma/SQLite vector store, elastic memory consolidation & spillover, RVX-VEC/1.0 interoperable projection & INT8 quantization, and automatic offline-to-online cloud sync (full_memory or vectors_only)."},
     ]
 
     paths: Dict[str, Dict[str, Any]] = {
@@ -1086,6 +1088,153 @@ def build_openapi_spec(request=None) -> Dict[str, Any]:
         },
         "/api/advanced_analytics/": {
             "post": _op("ML Studio, YAMNet-521, Voice Forensics & Quantum", "Run spectral/statistical advanced analytics", request_body=_json_body({"file_id": {"type": "string"}}), operation_id="runAdvancedAnalytics")
+        },
+
+        # ------------------------------------------------------------------
+        # 12. Specialised Model Routing, HuggingFace & Self-RL
+        # ------------------------------------------------------------------
+        "/api/ml-studio/routing/index/": {
+            "get": _op(
+                "Specialised Model Routing, HuggingFace & Self-RL",
+                "List specialised domain model routing index, policies & RL stats",
+                parameters=[
+                    _param("domain", "query", "string", "Filter by domain specialty", default="all"),
+                    _param("provider", "query", "string", "Filter by provider", default="all"),
+                    _param("offline_only", "query", "boolean", "Restrict to offline-capable models"),
+                    _param("q", "query", "string", "Search query"),
+                ],
+                operation_id="getSpecialisedRoutingIndex",
+            ),
+            "post": _op(
+                "Specialised Model Routing, HuggingFace & Self-RL",
+                "Enable, disable, pin, or tune a model in the specialised index",
+                request_body=_json_body({"model_id": {"type": "string"}, "enabled": {"type": "boolean"}, "pinned": {"type": "boolean"}}, required=["model_id"]),
+                operation_id="updateSpecialisedRoutingModel",
+            ),
+        },
+        "/api/ml-studio/routing/huggingface/config/": {
+            "get": _op("Specialised Model Routing, HuggingFace & Self-RL", "Get HuggingFace connectivity status & default routing policy", operation_id="getHfConfig"),
+            "post": _op(
+                "Specialised Model Routing, HuggingFace & Self-RL",
+                "Save & verify HuggingFace API token, inference endpoint & RL routing policy",
+                request_body=_json_body({"token": {"type": "string"}, "endpoint_url": {"type": "string"}, "ml_routing_policy": {"type": "string"}, "verify": {"type": "boolean", "default": True}}),
+                operation_id="saveHfConfig",
+            ),
+        },
+        "/api/ml-studio/routing/huggingface/search/": {
+            "get": _op(
+                "Specialised Model Routing, HuggingFace & Self-RL",
+                "Search live HuggingFace Hub filtered to specialised audio/speech/embedding tags",
+                parameters=[
+                    _param("q", "query", "string", "Search keywords", example="whisper"),
+                    _param("pipeline_tag", "query", "string", "HF pipeline tag", default="audio-classification"),
+                    _param("limit", "query", "integer", "Max results", default=12),
+                ],
+                operation_id="searchHfHub",
+            )
+        },
+        "/api/ml-studio/routing/huggingface/import/": {
+            "post": _op(
+                "Specialised Model Routing, HuggingFace & Self-RL",
+                "Import a HuggingFace Hub repository into the specialised routing index",
+                request_body=_json_body({"repo_id": {"type": "string"}, "domain_specialty": {"type": "string", "default": "acoustic_event"}}, required=["repo_id"]),
+                operation_id="importHfModel",
+            )
+        },
+        "/api/ml-studio/routing/local/register/": {
+            "post": _op(
+                "Specialised Model Routing, HuggingFace & Self-RL",
+                "Register a local ONNX / safetensors / HF snapshot model for offline routing",
+                request_body=_json_body({"local_path": {"type": "string"}, "display_name": {"type": "string"}, "domain_specialty": {"type": "string"}}, required=["local_path"]),
+                operation_id="registerLocalModel",
+            )
+        },
+        "/api/ml-studio/routing/execute/": {
+            "post": _op(
+                "Specialised Model Routing, HuggingFace & Self-RL",
+                "Execute memory-augmented Contextual LinUCB self-RL routing (with offline fallback)",
+                request_body=_json_body(
+                    {
+                        "task_domain": {"type": "string", "default": "auto"},
+                        "policy": {"type": "string", "enum": ["auto_rl", "offline_first", "huggingface_cloud", "lowest_latency", "highest_accuracy", "cost_saver", "pinned"]},
+                        "query_text": {"type": "string"},
+                        "file_id": {"type": "string"},
+                        "allow_cloud": {"type": "boolean", "default": True},
+                    },
+                    example={"task_domain": "acoustic_event", "policy": "auto_rl", "query_text": "low frequency engine hum"},
+                ),
+                operation_id="executeSpecialisedRlRoute",
+            )
+        },
+        "/api/ml-studio/routing/feedback/": {
+            "post": _op(
+                "Specialised Model Routing, HuggingFace & Self-RL",
+                "Submit human-in-the-loop RL reward feedback (-1.0 to +1.0)",
+                request_body=_json_body({"decision_uid": {"type": "string"}, "reward": {"type": "number"}, "corrected_label": {"type": "string"}}, required=["decision_uid", "reward"]),
+                operation_id="submitRlFeedback",
+            )
+        },
+        "/api/ml-studio/routing/replay/": {
+            "post": _op("Specialised Model Routing, HuggingFace & Self-RL", "Run RL experience-replay consolidation over routing history", request_body=_json_body({"limit": {"type": "integer", "default": 200}}), operation_id="runRlReplay")
+        },
+
+        # ------------------------------------------------------------------
+        # 13. Hybrid Vector Memory (Chroma) & Cloud Sync
+        # ------------------------------------------------------------------
+        "/api/ml-studio/memory/status/": {
+            "get": _op("Hybrid Vector Memory (Chroma) & Cloud Sync", "Get Chroma/SQLite hybrid memory status, tier counts, dirty queue & sync logs", operation_id="getHybridMemoryStatus")
+        },
+        "/api/ml-studio/memory/upsert/": {
+            "post": _op(
+                "Hybrid Vector Memory (Chroma) & Cloud Sync",
+                "Vectorise and store/update a local hybrid memory record",
+                request_body=_json_body({"content_text": {"type": "string"}, "namespace": {"type": "string", "default": "memories"}, "tier": {"type": "string", "default": "episodic"}, "reward_score": {"type": "number", "default": 0.5}, "vector": {"type": "array", "items": {"type": "number"}}, "embedding_space": {"type": "string"}}),
+                operation_id="upsertHybridMemory",
+            ),
+            "delete": _op("Hybrid Vector Memory (Chroma) & Cloud Sync", "Soft-delete (tombstone) a memory record", parameters=[_param("memory_uid", "query", "string", "Memory UID", required=True)], operation_id="deleteHybridMemory"),
+        },
+        "/api/ml-studio/memory/query/": {
+            "post": _op(
+                "Hybrid Vector Memory (Chroma) & Cloud Sync",
+                "Semantic k-NN cosine recall across hybrid memory tiers (cross-space interoperable)",
+                request_body=_json_body({"query_text": {"type": "string"}, "namespace": {"type": "string"}, "top_k": {"type": "integer", "default": 8}}, example={"query_text": "infrasound pressure anomaly", "top_k": 5}),
+                operation_id="queryHybridMemory",
+            )
+        },
+        "/api/ml-studio/memory/consolidate/": {
+            "post": _op("Hybrid Vector Memory (Chroma) & Cloud Sync", "Run elastic memory deduplication, promotion & archive spillover", request_body=_json_body({"max_local_memories": {"type": "integer", "default": 2500}, "prune_offloaded_content": {"type": "boolean", "default": False}}), operation_id="consolidateHybridMemory")
+        },
+        "/api/ml-studio/memory/sync/targets/": {
+            "get": _op("Hybrid Vector Memory (Chroma) & Cloud Sync", "List configured cloud sync backends (same or separate ecosystem)", operation_id="listMemorySyncTargets"),
+            "post": _op(
+                "Hybrid Vector Memory (Chroma) & Cloud Sync",
+                "Create or update a cloud vector sync backend (RedVox peer, Pinecone, Qdrant, Chroma HTTP, Middleware)",
+                request_body=_json_body({"name": {"type": "string"}, "provider": {"type": "string", "enum": ["redvox_peer_direct", "pinecone_rest", "qdrant_rest", "chroma_http", "generic_middleware_webhook"]}, "ecosystem_mode": {"type": "string", "enum": ["same_ecosystem", "separate_ecosystem"]}, "endpoint_url": {"type": "string"}, "sync_mode": {"type": "string", "enum": ["vectors_only", "full_memory"]}, "sync_direction": {"type": "string", "enum": ["bidirectional", "push_only", "pull_only"]}, "vector_encoding": {"type": "string", "enum": ["float32", "int8_quantized"]}}, required=["name", "endpoint_url"]),
+                operation_id="upsertMemorySyncTarget",
+            ),
+            "delete": _op("Hybrid Vector Memory (Chroma) & Cloud Sync", "Delete a cloud sync target", parameters=[_param("id", "query", "integer", "Target ID", required=True)], operation_id="deleteMemorySyncTarget"),
+        },
+        "/api/ml-studio/memory/sync/run/": {
+            "post": _op("Hybrid Vector Memory (Chroma) & Cloud Sync", "Run manual or offline-to-online reconnect delta sync", request_body=_json_body({"target_id": {"type": "integer"}, "force_full": {"type": "boolean", "default": False}}), operation_id="runMemorySync")
+        },
+        "/api/ml-studio/memory/sync/receive/": {
+            "post": _op("Hybrid Vector Memory (Chroma) & Cloud Sync", "Symmetric peer-to-peer RVX-VEC/1.0 sync receiver (HMAC-SHA256 optional)", request_body=_json_body({"schema": {"type": "string", "default": "rvx-vec/1.0"}, "sync_mode": {"type": "string"}, "items": {"type": "array", "items": {"type": "object"}}}), operation_id="receiveMemorySyncEnvelope")
+        },
+        "/api/ml-studio/memory/export/": {
+            "get": _op(
+                "Hybrid Vector Memory (Chroma) & Cloud Sync",
+                "Export interoperable vector bundle (RVX-VEC JSON, JSONL.GZ, Parquet, Pinecone, Qdrant, Chroma)",
+                parameters=[
+                    _param("format", "query", "string", "Export format", default="rvx_json", enum=["rvx_json", "jsonl_gz", "parquet", "pinecone", "qdrant", "chroma"]),
+                    _param("sync_mode", "query", "string", "`vectors_only` or `full_memory`", default="vectors_only", enum=["vectors_only", "full_memory"]),
+                    _param("vector_encoding", "query", "string", "`float32` or `int8_quantized`", default="float32", enum=["float32", "int8_quantized"]),
+                ],
+                response_content_type="application/octet-stream",
+                operation_id="exportHybridMemoryBundle",
+            )
+        },
+        "/api/ml-studio/memory/import/": {
+            "post": _op("Hybrid Vector Memory (Chroma) & Cloud Sync", "Import an air-gapped RVX-VEC, Pinecone, Qdrant, or Chroma vector bundle", request_body=_json_body({"items": {"type": "array", "items": {"type": "object"}}}), operation_id="importHybridMemoryBundle")
         },
     }
 

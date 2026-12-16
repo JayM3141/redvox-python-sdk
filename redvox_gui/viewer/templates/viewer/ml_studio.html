@@ -31,6 +31,8 @@
     <li class="nav-item"><button class="nav-link" :class="{active: tab==='corpus'}" @click="tab='corpus'"><i class="bi bi-file-earmark-text"></i> 4. Corpus, Alignment &amp; CLAP</button></li>
     <li class="nav-item"><button class="nav-link" :class="{active: tab==='plugins'}" @click="tab='plugins'"><i class="bi bi-plug"></i> 5. Audio Plugins &amp; MLOps Drift</button></li>
     <li class="nav-item"><button class="nav-link" :class="{active: tab==='quantum'}" @click="tab='quantum'"><i class="bi bi-stars"></i> 6. Quantum (Qiskit) Lab</button></li>
+    <li class="nav-item"><button class="nav-link" :class="{active: tab==='hf_router'}" @click="tab='hf_router'; loadRoutingIndex()"><i class="bi bi-signpost-split-fill"></i> 7. Specialised Router &amp; HF (RL)</button></li>
+    <li class="nav-item"><button class="nav-link" :class="{active: tab==='hybrid_mem'}" @click="tab='hybrid_mem'; loadMemoryStatus()"><i class="bi bi-database-fill-gear"></i> 8. Hybrid Memory &amp; Cloud Sync</button></li>
   </ul>
 
   <!-- TAB 1: ONNX Runtime, Intelligent Router, Late-Fusion & Activity Graph CNNs -->
@@ -401,6 +403,408 @@
       </div>
     </div>
   </div>
+
+  {% verbatim %}
+  <!-- TAB 7: Specialised Model Routing Index, HuggingFace Connectivity & Self-RL (LinUCB) -->
+  <div v-show="tab==='hf_router'">
+    <div v-if="rlBanner" class="alert alert-info py-2 small d-flex justify-content-between align-items-center mb-3">
+      <span>{{ rlBanner }}</span>
+      <button type="button" class="btn-close btn-sm" @click="rlBanner=''"></button>
+    </div>
+
+    <div class="row g-3 mb-3">
+      <!-- HuggingFace API / Token Connectivity -->
+      <div class="col-lg-5">
+        <div class="card h-100">
+          <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-robot me-2 text-warning"></i>HuggingFace API &amp; Token Connectivity</span>
+            <span :class="['badge', hfCfg.has_token ? 'bg-success' : 'bg-secondary']">
+              {{ hfCfg.has_token ? ('CONNECTED: ' + (hfCfg.username || 'Token Saved')) : 'OFFLINE / NO TOKEN' }}
+            </span>
+          </div>
+          <div class="card-body small">
+            <div class="mb-2">
+              <label class="form-label fw-semibold mb-1">HuggingFace Access Token (<code>hf_...</code>)</label>
+              <input type="password" class="form-control form-control-sm font-monospace" v-model="hfForm.token" :placeholder="hfCfg.token_preview || 'hf_xxxxxxxxxxxxxxxxxxxxxxxx'">
+            </div>
+            <div class="mb-2">
+              <label class="form-label fw-semibold mb-1">Inference Router / Custom Endpoint Base URL</label>
+              <input type="text" class="form-control form-control-sm font-monospace" v-model="hfForm.endpoint_url">
+            </div>
+            <div class="mb-2">
+              <label class="form-label fw-semibold mb-1">Default Self-RL Routing Policy</label>
+              <select class="form-select form-select-sm" v-model="hfForm.ml_routing_policy">
+                <option v-for="p in routingPolicies" :key="p.id" :value="p.id">{{ p.name }}</option>
+              </select>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <button class="btn btn-warning btn-sm text-dark fw-semibold" @click="saveHfToken(true)" :disabled="busy">Save &amp; Verify Token</button>
+              <button class="btn btn-outline-secondary btn-sm" @click="saveHfToken(false)" :disabled="busy">Save Offline</button>
+              <button v-if="hfCfg.has_token" class="btn btn-outline-danger btn-sm ms-auto" @click="clearHfToken()">Clear Token</button>
+            </div>
+            <hr class="my-2">
+            <h6 class="fw-bold small mb-1">Register Local Model (<code>.onnx</code> / <code>.safetensors</code> / HF Snapshot)</h6>
+            <div class="row g-1">
+              <div class="col-12"><input class="form-control form-control-sm font-monospace" v-model="localModelForm.local_path" placeholder="/models/my_acoustic_model.onnx"></div>
+              <div class="col-6"><input class="form-control form-control-sm" v-model="localModelForm.display_name" placeholder="Display name"></div>
+              <div class="col-6">
+                <select class="form-select form-select-sm" v-model="localModelForm.domain_specialty">
+                  <option v-for="d in routingDomains" :key="d.id" :value="d.id">{{ d.id }}</option>
+                </select>
+              </div>
+              <div class="col-12 mt-1"><button class="btn btn-outline-primary btn-sm w-100" @click="registerLocalModel()" :disabled="busy">Add Local Model to Offline Index</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Memory-Augmented Contextual LinUCB Self-RL Execution & Feedback -->
+      <div class="col-lg-7">
+        <div class="card h-100">
+          <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-signpost-split-fill me-2 text-info"></i>Memory-Augmented Self-RL Model Router</span>
+            <button class="btn btn-outline-info btn-sm py-0" @click="runRlReplay()" :disabled="busy">Run RL Experience Replay</button>
+          </div>
+          <div class="card-body small">
+            <div class="row g-2 mb-2">
+              <div class="col-md-4">
+                <label class="form-label fw-semibold mb-1">Specialised Domain</label>
+                <select class="form-select form-select-sm" v-model="rlExec.task_domain">
+                  <option value="auto">Auto-Detect Specialty</option>
+                  <option v-for="d in routingDomains" :key="d.id" :value="d.id">{{ d.label }}</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label fw-semibold mb-1">Routing Policy</label>
+                <select class="form-select form-select-sm" v-model="rlExec.policy">
+                  <option v-for="p in routingPolicies" :key="p.id" :value="p.id">{{ p.name }}</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label fw-semibold mb-1">Audio File (optional)</label>
+                <select class="form-select form-select-sm" v-model="rlExec.file_id">
+                  <option value="">-- Probe / Text Query --</option>
+                  <option v-for="t in tracks" :key="t.id" :value="t.id">{{ t.station_id }} | {{ t.filename }}</option>
+                </select>
+              </div>
+              <div class="col-12">
+                <input class="form-control form-control-sm" v-model="rlExec.query_text" placeholder="Optional context prompt / zero-shot query / transcript text (used for k-NN memory recall)...">
+              </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+              <button class="btn btn-primary btn-sm fw-semibold" @click="executeRlRoute()" :disabled="busy"><i class="bi bi-play-fill"></i> Route &amp; Execute (Self-RL)</button>
+              <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="rlCloudSw" v-model="rlExec.allow_cloud">
+                <label class="form-check-label" for="rlCloudSw">Allow HF Cloud (auto local fallback)</label>
+              </div>
+            </div>
+
+            <div v-if="rlExecResult" class="p-2 rounded border bg-light mt-2">
+              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div>
+                  <span class="badge bg-success me-1">Executed: {{ rlExecResult.executed_model_id }}</span>
+                  <span v-if="rlExecResult.fallback_used" class="badge bg-warning text-dark me-1">Fallback from {{ rlExecResult.chosen_model?.model_id }}</span>
+                  <span class="badge bg-info text-dark me-1">Auto Reward: {{ rlExecResult.auto_reward }}</span>
+                  <span class="badge bg-dark">{{ rlExecResult.latency_ms }} ms</span>
+                </div>
+                <div class="btn-group btn-group-sm">
+                  <button class="btn btn-outline-success" @click="sendRlFeedback(rlExecResult.decision_uid, 1.0)" title="Positive RL Reward (+1.0)"><i class="bi bi-hand-thumbs-up-fill"></i> +1.0</button>
+                  <button class="btn btn-outline-warning" @click="sendRlFeedback(rlExecResult.decision_uid, 0.2)" title="Neutral (+0.2)">0.2</button>
+                  <button class="btn btn-outline-danger" @click="sendRlFeedback(rlExecResult.decision_uid, -1.0)" title="Negative RL Reward (-1.0)"><i class="bi bi-hand-thumbs-down-fill"></i> -1.0</button>
+                </div>
+              </div>
+              <div class="small mb-1"><strong>Top Output:</strong> {{ rlExecResult.result?.top_label }} (conf {{ ((rlExecResult.result?.confidence || 0)*100).toFixed(1) }}%)</div>
+              <div class="table-responsive">
+                <table class="table table-sm table-bordered mb-0" style="font-size:0.74rem;">
+                  <thead><tr><th>Candidate</th><th>Provider</th><th>Total UCB</th><th>LinUCB Mean</th><th>Explore</th><th>Memory Prior</th><th>Pulls</th></tr></thead>
+                  <tbody>
+                    <tr v-for="c in (rlExecResult.candidate_ranking || [])" :key="c.model_id" :class="c.model_id===rlExecResult.executed_model_id && 'table-success'">
+                      <td><code>{{ c.model_id }}</code></td>
+                      <td>{{ c.provider }}</td>
+                      <td class="fw-bold">{{ c.total_score }}</td>
+                      <td>{{ c.linucb_mean }}</td>
+                      <td>{{ c.linucb_explore }}</td>
+                      <td>{{ c.memory_bonus }}</td>
+                      <td>{{ c.rl_pulls }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live HuggingFace Hub Specialised Model Search & 1-Click Import -->
+    <div class="card mb-3">
+      <div class="card-header bg-dark text-white"><i class="bi bi-search me-2 text-warning"></i>Search HuggingFace Hub &amp; Import Into Specialised Routing Index</div>
+      <div class="card-body small">
+        <div class="row g-2 mb-2">
+          <div class="col-md-5"><input class="form-control form-control-sm" v-model="hfSearch.q" placeholder="Search specialised models (e.g. whisper, wavlm, clap, ast, bge, bird, sepformer)"></div>
+          <div class="col-md-3">
+            <select class="form-select form-select-sm" v-model="hfSearch.pipeline_tag">
+              <option value="audio-classification">audio-classification</option>
+              <option value="automatic-speech-recognition">automatic-speech-recognition</option>
+              <option value="zero-shot-audio-classification">zero-shot-audio-classification</option>
+              <option value="audio-to-audio">audio-to-audio</option>
+              <option value="feature-extraction">feature-extraction</option>
+              <option value="summarization">summarization</option>
+            </select>
+          </div>
+          <div class="col-md-2">
+            <select class="form-select form-select-sm" v-model="hfSearch.target_domain">
+              <option v-for="d in routingDomains" :key="d.id" :value="d.id">{{ d.id }}</option>
+            </select>
+          </div>
+          <div class="col-md-2"><button class="btn btn-warning btn-sm text-dark fw-semibold w-100" @click="searchHfHub()" :disabled="busy">Search HF Hub</button></div>
+        </div>
+        <div v-if="hfSearchResults.length" class="table-responsive" style="max-height:220px;">
+          <table class="table table-sm table-striped mb-0" style="font-size:0.76rem;">
+            <thead><tr><th>Repo ID</th><th>Pipeline</th><th>Downloads</th><th>Likes</th><th>Action</th></tr></thead>
+            <tbody>
+              <tr v-for="m in hfSearchResults" :key="m.repo_id">
+                <td class="font-monospace fw-bold">{{ m.repo_id }}</td>
+                <td>{{ m.pipeline_tag }}</td>
+                <td>{{ m.downloads.toLocaleString() }}</td>
+                <td>{{ m.likes }}</td>
+                <td>
+                  <span v-if="m.already_indexed" class="badge bg-success">Indexed</span>
+                  <button v-else class="btn btn-outline-primary btn-sm py-0" @click="importHfModel(m)">+ Import</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Specialised Model Index Repository Table -->
+    <div class="card">
+      <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-collection me-2 text-info"></i>Specialised Model Routing Repository ({{ routingModels.length }} Models)</span>
+        <div class="d-flex flex-wrap gap-1">
+          <select class="form-select form-select-sm" style="width:auto;" v-model="indexFilter.domain" @change="loadRoutingIndex()">
+            <option value="all">All Specialties</option>
+            <option v-for="d in routingDomains" :key="d.id" :value="d.id">{{ d.id }}</option>
+          </select>
+          <select class="form-select form-select-sm" style="width:auto;" v-model="indexFilter.provider" @change="loadRoutingIndex()">
+            <option value="all">All Providers</option>
+            <option value="local_onnx">local_onnx</option>
+            <option value="local_sklearn">local_sklearn</option>
+            <option value="huggingface_inference">huggingface_inference</option>
+            <option value="huggingface_local_cache">huggingface_local_cache</option>
+          </select>
+          <input class="form-control form-control-sm" style="width:170px;" v-model="indexFilter.q" placeholder="Filter index..." @input="loadRoutingIndex()">
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover mb-0" style="font-size:0.78rem;">
+          <thead><tr><th>Model</th><th>Specialty</th><th>Provider</th><th>Offline</th><th>Dim / SR</th><th>RL Pulls</th><th>Mean Reward</th><th>Enabled / Pin</th></tr></thead>
+          <tbody>
+            <tr v-for="m in routingModels" :key="m.model_id">
+              <td><strong>{{ m.display_name }}</strong><div class="text-muted font-monospace" style="font-size:0.68rem;">{{ m.repo_id }}</div></td>
+              <td><span class="badge bg-secondary">{{ m.domain_specialty }}</span></td>
+              <td><code>{{ m.provider }}</code></td>
+              <td><span :class="['badge', m.supports_offline ? 'bg-success' : 'bg-info text-dark']">{{ m.supports_offline ? 'Offline' : 'Cloud API' }}</span></td>
+              <td>{{ m.embedding_dim }}D / {{ m.sample_rate_hz }}Hz</td>
+              <td>{{ m.rl_pulls }}</td>
+              <td class="fw-bold">{{ m.rl_mean_reward }}</td>
+              <td>
+                <button class="btn btn-sm py-0 me-1" :class="m.enabled ? 'btn-success' : 'btn-outline-secondary'" @click="toggleModel(m, 'enabled')">{{ m.enabled ? 'ON' : 'OFF' }}</button>
+                <button class="btn btn-sm py-0" :class="m.pinned ? 'btn-warning text-dark' : 'btn-outline-warning'" @click="toggleModel(m, 'pinned')"><i class="bi bi-pin-angle-fill"></i></button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 8: Hybrid Memory (Chroma / SQLite) & Interoperable Cloud Sync (RVX-VEC/1.0) -->
+  <div v-show="tab==='hybrid_mem'">
+    <div v-if="memBanner" class="alert alert-info py-2 small d-flex justify-content-between align-items-center mb-3">
+      <span>{{ memBanner }}</span>
+      <button type="button" class="btn-close btn-sm" @click="memBanner=''"></button>
+    </div>
+
+    <!-- Memory Tier KPIs -->
+    <div class="row g-2 mb-3">
+      <div class="col-md-2 col-6"><div class="card p-2 text-center"><div class="text-muted" style="font-size:0.7rem;">VECTOR BACKEND</div><div class="fw-bold small text-primary">{{ memStats.backend || 'sqlite_numpy' }}</div></div></div>
+      <div class="col-md-2 col-6"><div class="card p-2 text-center"><div class="text-muted" style="font-size:0.7rem;">ACTIVE MEMORIES</div><div class="fw-bold fs-5">{{ memStats.total_active || 0 }}</div></div></div>
+      <div class="col-md-2 col-6"><div class="card p-2 text-center"><div class="text-muted" style="font-size:0.7rem;">SEMANTIC / EPISODIC</div><div class="fw-bold">{{ (memStats.tiers?.semantic || 0) }} / {{ (memStats.tiers?.episodic || 0) }}</div></div></div>
+      <div class="col-md-2 col-6"><div class="card p-2 text-center"><div class="text-muted" style="font-size:0.7rem;">ARCHIVE SPILLOVER</div><div class="fw-bold text-warning">{{ memStats.tiers?.archive || 0 }}</div></div></div>
+      <div class="col-md-2 col-6"><div class="card p-2 text-center"><div class="text-muted" style="font-size:0.7rem;">OFFLINE DIRTY QUEUE</div><div class="fw-bold text-danger">{{ memStats.sync_dirty_queue || 0 }}</div></div></div>
+      <div class="col-md-2 col-6"><div class="card p-2 text-center"><div class="text-muted" style="font-size:0.7rem;">INTEROP SCHEMA</div><div class="fw-bold small text-success">{{ memStats.schema_version || 'rvx-vec/1.0' }}</div></div></div>
+    </div>
+
+    <div class="row g-3 mb-3">
+      <!-- Add / Vectorise Memory -->
+      <div class="col-lg-5">
+        <div class="card h-100">
+          <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-plus-circle me-2 text-success"></i>Vectorise &amp; Store Local Memory</span>
+            <button class="btn btn-outline-warning btn-sm py-0" @click="consolidateMemory()" :disabled="busy">Elastic Consolidate</button>
+          </div>
+          <div class="card-body small">
+            <div class="mb-2">
+              <textarea class="form-control form-control-sm" rows="3" v-model="memForm.content_text" placeholder="Enter acoustic observation, forensic note, transcript excerpt, or RL knowledge to embed into local Chroma/SQLite vector memory..."></textarea>
+            </div>
+            <div class="row g-2 mb-2">
+              <div class="col-4">
+                <select class="form-select form-select-sm" v-model="memForm.namespace">
+                  <option value="memories">memories</option>
+                  <option value="acoustic_events">acoustic_events</option>
+                  <option value="rl_experiences">rl_experiences</option>
+                  <option value="voice_profiles">voice_profiles</option>
+                  <option value="transcripts">transcripts</option>
+                </select>
+              </div>
+              <div class="col-4">
+                <select class="form-select form-select-sm" v-model="memForm.tier">
+                  <option value="working">working</option>
+                  <option value="episodic">episodic</option>
+                  <option value="semantic">semantic</option>
+                </select>
+              </div>
+              <div class="col-4">
+                <input type="number" step="0.1" min="-1" max="1" class="form-control form-control-sm" v-model.number="memForm.reward_score" placeholder="Reward">
+              </div>
+            </div>
+            <div class="d-flex gap-2 align-items-center">
+              <button class="btn btn-success btn-sm fw-semibold" @click="saveMemory()" :disabled="busy">Embed &amp; Store Locally</button>
+              <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="memPinSw" v-model="memForm.pinned">
+                <label class="form-check-label" for="memPinSw">Pin locally (never offload)</label>
+              </div>
+            </div>
+            <hr class="my-2">
+            <h6 class="fw-bold small mb-1">Semantic k-NN Recall (Cross-Space Interoperable)</h6>
+            <div class="input-group input-group-sm mb-2">
+              <input class="form-control" v-model="memQuery" placeholder="Search memories by meaning...">
+              <button class="btn btn-primary" @click="searchMemory()" :disabled="busy">Recall</button>
+            </div>
+            <div v-if="memHits.length" class="list-group list-group-flush" style="max-height:200px;overflow-y:auto;">
+              <div v-for="h in memHits" :key="h.memory_uid" class="list-group-item px-1 py-1">
+                <div class="d-flex justify-content-between"><span class="badge bg-info text-dark">sim {{ h.similarity }}</span><span class="badge bg-secondary">{{ h.namespace }} / {{ h.tier }}</span></div>
+                <div class="mt-1">{{ h.content_text || '[vectors-only record — hash ' + h.content_sha256.slice(0,12) + ']' }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cloud Sync Targets (Same Ecosystem OR Separate Ecosystem, Direct OR Middleware) -->
+      <div class="col-lg-7">
+        <div class="card h-100">
+          <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-cloud-arrow-up-fill me-2 text-info"></i>Offline &rarr; Online Cloud Sync Backends (<code>RVX-VEC/1.0</code>)</span>
+            <button class="btn btn-info btn-sm py-0 text-dark fw-semibold" @click="runMemorySync(null)" :disabled="busy">Auto-Sync All Online Targets</button>
+          </div>
+          <div class="card-body small">
+            <div class="row g-2 mb-2">
+              <div class="col-md-4"><input class="form-control form-control-sm" v-model="tgtForm.name" placeholder="Target name (e.g. Cloud Peer)"></div>
+              <div class="col-md-4">
+                <select class="form-select form-select-sm" v-model="tgtForm.provider">
+                  <option value="redvox_peer_direct">RedVox Peer Direct (No Middleware)</option>
+                  <option value="pinecone_rest">Pinecone REST (Separate Ecosystem)</option>
+                  <option value="qdrant_rest">Qdrant REST (Separate Ecosystem)</option>
+                  <option value="chroma_http">Chroma Cloud / HTTP</option>
+                  <option value="generic_middleware_webhook">Middleware Webhook (HMAC-SHA256)</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <select class="form-select form-select-sm" v-model="tgtForm.ecosystem_mode">
+                  <option value="same_ecosystem">Same Product Ecosystem</option>
+                  <option value="separate_ecosystem">Separate Product Ecosystem</option>
+                </select>
+              </div>
+              <div class="col-md-6"><input class="form-control form-control-sm font-monospace" v-model="tgtForm.endpoint_url" placeholder="https://peer-or-vectordb.example.com"></div>
+              <div class="col-md-3"><input type="password" class="form-control form-control-sm" v-model="tgtForm.api_key" placeholder="API Key / Bearer"></div>
+              <div class="col-md-3"><input class="form-control form-control-sm" v-model="tgtForm.namespace_or_index" placeholder="Index / Namespace"></div>
+              <div class="col-md-3">
+                <select class="form-select form-select-sm" v-model="tgtForm.sync_mode">
+                  <option value="vectors_only">Vectors Only (No Raw Text)</option>
+                  <option value="full_memory">Full Memory (All Content)</option>
+                </select>
+              </div>
+              <div class="col-md-3">
+                <select class="form-select form-select-sm" v-model="tgtForm.sync_direction">
+                  <option value="bidirectional">Bidirectional</option>
+                  <option value="push_only">Push Only</option>
+                  <option value="pull_only">Pull Only</option>
+                </select>
+              </div>
+              <div class="col-md-3">
+                <select class="form-select form-select-sm" v-model="tgtForm.vector_encoding">
+                  <option value="float32">Float32 Vectors</option>
+                  <option value="int8_quantized">INT8 Quantized (4× smaller)</option>
+                </select>
+              </div>
+              <div class="col-md-3"><button class="btn btn-primary btn-sm w-100 fw-semibold" @click="saveSyncTarget()" :disabled="busy">+ Save Target</button></div>
+            </div>
+
+            <div class="table-responsive mb-2" v-if="syncTargets.length">
+              <table class="table table-sm table-bordered mb-0" style="font-size:0.75rem;">
+                <thead><tr><th>Name</th><th>Provider</th><th>Mode</th><th>Encoding</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody>
+                  <tr v-for="t in syncTargets" :key="t.id">
+                    <td class="fw-bold">{{ t.name }}</td>
+                    <td><code>{{ t.provider }}</code></td>
+                    <td><span class="badge bg-secondary">{{ t.sync_mode }}</span></td>
+                    <td>{{ t.vector_encoding }}</td>
+                    <td><span :class="['badge', t.last_online_state ? 'bg-success' : 'bg-warning text-dark']">{{ t.last_online_state ? 'Online' : 'Offline/Idle' }}</span></td>
+                    <td>
+                      <button class="btn btn-outline-primary btn-sm py-0 me-1" @click="runMemorySync(t.id)">Sync Now</button>
+                      <button class="btn btn-outline-danger btn-sm py-0" @click="deleteSyncTarget(t.id)">Del</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <hr class="my-2">
+            <h6 class="fw-bold small mb-1">Air-Gapped Interoperable Vector Export / Import</h6>
+            <div class="d-flex flex-wrap gap-1 align-items-center">
+              <select class="form-select form-select-sm" style="width:auto;" v-model="expMode">
+                <option value="vectors_only">Vectors Only</option>
+                <option value="full_memory">Full Memories</option>
+              </select>
+              <a :href="`/api/ml-studio/memory/export/?format=rvx_json&sync_mode=${expMode}`" class="btn btn-outline-dark btn-sm">RVX-VEC JSON</a>
+              <a :href="`/api/ml-studio/memory/export/?format=jsonl_gz&sync_mode=${expMode}`" class="btn btn-outline-dark btn-sm">JSONL.GZ</a>
+              <a :href="`/api/ml-studio/memory/export/?format=parquet&sync_mode=${expMode}`" class="btn btn-outline-dark btn-sm">Parquet</a>
+              <a :href="`/api/ml-studio/memory/export/?format=pinecone&sync_mode=${expMode}`" class="btn btn-outline-primary btn-sm">Pinecone</a>
+              <a :href="`/api/ml-studio/memory/export/?format=qdrant&sync_mode=${expMode}`" class="btn btn-outline-primary btn-sm">Qdrant</a>
+              <a :href="`/api/ml-studio/memory/export/?format=chroma&sync_mode=${expMode}`" class="btn btn-outline-primary btn-sm">Chroma</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recent Sync Audit Log -->
+    <div class="card">
+      <div class="card-header bg-dark text-white"><i class="bi bi-clock-history me-2 text-warning"></i>Memory Sync &amp; Elastic Spillover Audit Log</div>
+      <div class="table-responsive">
+        <table class="table table-sm table-striped mb-0" style="font-size:0.76rem;">
+          <thead><tr><th>Target</th><th>Mode</th><th>Direction</th><th>Trigger</th><th>Status</th><th>Pushed / Pulled / Offloaded</th><th>Bytes</th></tr></thead>
+          <tbody>
+            <tr v-if="!syncLogs.length"><td colspan="7" class="text-muted py-2">No sync runs logged yet.</td></tr>
+            <tr v-for="lg in syncLogs" :key="lg.id">
+              <td class="fw-bold">{{ lg.target_name }}</td>
+              <td>{{ lg.sync_mode }}</td>
+              <td>{{ lg.direction }}</td>
+              <td>{{ lg.trigger }}</td>
+              <td><span :class="['badge', lg.status==='success' ? 'bg-success' : 'bg-danger']">{{ lg.status }}</span></td>
+              <td>{{ lg.pushed_count }} / {{ lg.pulled_count }} / {{ lg.offloaded_count }}</td>
+              <td>{{ lg.bytes_transferred.toLocaleString() }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% endverbatim %}
 </div>
 
 {{ tracks|json_script:"rv-ml-tracks" }}
@@ -446,6 +850,29 @@ Vue.createApp({
       quantumForm: { n_qubits: 4, reps: 2, budget_k: 3, p_layers: 1 },
       qKernelResult: null,
       qArrayResult: null,
+      // Tab 7: Specialised Routing, HuggingFace & Self-RL
+      rlBanner: '',
+      routingModels: [],
+      routingDomains: [],
+      routingPolicies: [],
+      hfCfg: { has_token: false, username: '', endpoint_url: 'https://router.huggingface.co/hf-inference/models', ml_routing_policy: 'auto_rl' },
+      hfForm: { token: '', endpoint_url: 'https://router.huggingface.co/hf-inference/models', ml_routing_policy: 'auto_rl' },
+      localModelForm: { local_path: '', display_name: '', domain_specialty: 'acoustic_event' },
+      indexFilter: { domain: 'all', provider: 'all', q: '' },
+      hfSearch: { q: 'audio', pipeline_tag: 'audio-classification', target_domain: 'acoustic_event' },
+      hfSearchResults: [],
+      rlExec: { task_domain: 'auto', policy: 'auto_rl', file_id: '', query_text: '', allow_cloud: true },
+      rlExecResult: null,
+      // Tab 8: Hybrid Memory & Cloud Sync
+      memBanner: '',
+      memStats: {},
+      memForm: { content_text: '', namespace: 'memories', tier: 'episodic', reward_score: 0.7, pinned: false },
+      memQuery: '',
+      memHits: [],
+      syncTargets: [],
+      syncLogs: [],
+      expMode: 'vectors_only',
+      tgtForm: { name: '', provider: 'redvox_peer_direct', ecosystem_mode: 'same_ecosystem', endpoint_url: '', api_key: '', namespace_or_index: 'redvox-memory', sync_mode: 'vectors_only', sync_direction: 'bidirectional', vector_encoding: 'float32' },
     };
   },
   mounted() { this.loadAll(); },
@@ -504,6 +931,104 @@ Vue.createApp({
     async runDriftCheck() { this.driftResult = await this.postJson('/api/ml-studio/drift/', { model_id: 'yamnet_audio_onnx_int8' }); },
     async runQuantumKernel() { this.qKernelResult = await this.postJson('/api/ml-studio/quantum/kernel_benchmark/', this.quantumForm); },
     async runQuantumArray() { this.qArrayResult = await this.postJson('/api/ml-studio/quantum/array_optimize/', this.quantumForm); },
+    // Tab 7 Methods
+    async loadRoutingIndex() {
+      const qs = new URLSearchParams({ domain: this.indexFilter.domain, provider: this.indexFilter.provider, q: this.indexFilter.q }).toString();
+      const d = await fetch('/api/ml-studio/routing/index/?' + qs).then(r => r.json());
+      this.routingModels = d.models || [];
+      this.routingDomains = d.domains || [];
+      this.routingPolicies = d.policies || [];
+      if (d.huggingface) {
+        this.hfCfg = d.huggingface;
+        this.hfForm.endpoint_url = d.huggingface.endpoint_url || this.hfForm.endpoint_url;
+        this.hfForm.ml_routing_policy = d.huggingface.ml_routing_policy || 'auto_rl';
+      }
+    },
+    async saveHfToken(verify) {
+      const payload = { endpoint_url: this.hfForm.endpoint_url, ml_routing_policy: this.hfForm.ml_routing_policy, verify };
+      if (this.hfForm.token) payload.token = this.hfForm.token;
+      const d = await this.postJson('/api/ml-studio/routing/huggingface/config/', payload);
+      this.rlBanner = d.message || d.error || 'Updated HuggingFace settings.';
+      this.hfForm.token = '';
+      await this.loadRoutingIndex();
+    },
+    async clearHfToken() {
+      const d = await this.postJson('/api/ml-studio/routing/huggingface/config/', { token: '' });
+      this.rlBanner = d.message || 'Cleared.';
+      await this.loadRoutingIndex();
+    },
+    async searchHfHub() {
+      const qs = new URLSearchParams({ q: this.hfSearch.q, pipeline_tag: this.hfSearch.pipeline_tag, limit: '12' }).toString();
+      const d = await fetch('/api/ml-studio/routing/huggingface/search/?' + qs).then(r => r.json());
+      this.hfSearchResults = d.models || [];
+      if (!d.success) this.rlBanner = d.error || 'HF search failed.';
+    },
+    async importHfModel(m) {
+      const d = await this.postJson('/api/ml-studio/routing/huggingface/import/', { repo_id: m.repo_id, domain_specialty: this.hfSearch.target_domain, pipeline_tag: m.pipeline_tag });
+      this.rlBanner = d.message || d.error;
+      m.already_indexed = !!d.success;
+      await this.loadRoutingIndex();
+    },
+    async registerLocalModel() {
+      const d = await this.postJson('/api/ml-studio/routing/local/register/', this.localModelForm);
+      this.rlBanner = d.message || d.error;
+      if (d.success) { this.localModelForm.local_path = ''; this.localModelForm.display_name = ''; }
+      await this.loadRoutingIndex();
+    },
+    async toggleModel(m, field) {
+      await this.postJson('/api/ml-studio/routing/index/', { model_id: m.model_id, [field]: !m[field] });
+      await this.loadRoutingIndex();
+    },
+    async executeRlRoute() {
+      this.rlExecResult = await this.postJson('/api/ml-studio/routing/execute/', this.rlExec);
+      await this.loadRoutingIndex();
+    },
+    async sendRlFeedback(uid, reward) {
+      const d = await this.postJson('/api/ml-studio/routing/feedback/', { decision_uid: uid, reward });
+      this.rlBanner = d.success ? `Recorded RL reward (${reward >= 0 ? '+' : ''}${reward}); LinUCB delta ${d.reward_delta_applied} applied!` : (d.error || 'Failed');
+      await this.loadRoutingIndex();
+    },
+    async runRlReplay() {
+      const d = await this.postJson('/api/ml-studio/routing/replay/', { limit: 200 });
+      this.rlBanner = `Replayed ${d.events_replayed} RL routing decisions across ${d.models_updated} model(s).`;
+      await this.loadRoutingIndex();
+    },
+    // Tab 8 Methods
+    async loadMemoryStatus() {
+      const d = await fetch('/api/ml-studio/memory/status/').then(r => r.json());
+      this.memStats = d.stats || {};
+      this.syncTargets = d.targets || [];
+      this.syncLogs = d.sync_logs || [];
+    },
+    async saveMemory() {
+      const d = await this.postJson('/api/ml-studio/memory/upsert/', this.memForm);
+      if (d.success) { this.memForm.content_text = ''; this.memBanner = `Stored ${d.memory.memory_uid} (${d.memory.interoperable_dim}D, queued for sync).`; }
+      await this.loadMemoryStatus();
+    },
+    async searchMemory() {
+      const d = await this.postJson('/api/ml-studio/memory/query/', { query_text: this.memQuery, top_k: 8 });
+      this.memHits = d.results || [];
+    },
+    async consolidateMemory() {
+      const d = await this.postJson('/api/ml-studio/memory/consolidate/', {});
+      this.memBanner = `Consolidated: ${d.merged_duplicates} merged, ${d.promoted_to_semantic} promoted to semantic, ${d.offloaded_to_archive} offloaded to archive.`;
+      await this.loadMemoryStatus();
+    },
+    async saveSyncTarget() {
+      const d = await this.postJson('/api/ml-studio/memory/sync/targets/', this.tgtForm);
+      this.memBanner = d.message || d.error;
+      if (d.success) { this.tgtForm.name = ''; this.tgtForm.endpoint_url = ''; this.tgtForm.api_key = ''; }
+      await this.loadMemoryStatus();
+    },
+    async runMemorySync(targetId) {
+      const d = await this.postJson('/api/ml-studio/memory/sync/run/', targetId ? { target_id: targetId } : {});
+      this.memBanner = targetId ? `Sync status: ${d.log?.status} (pushed ${d.log?.pushed_count}, pulled ${d.log?.pulled_count}).` : `Checked auto-sync targets (${(d.runs || []).length} synced).`;
+      await this.loadMemoryStatus();
+    },
+    async deleteSyncTarget(id) {
+      await fetch('/api/ml-studio/memory/sync/targets/?id=' + id, { method: 'DELETE' });
+      await this.loadMemoryStatus();
+    },
   }
 }).mount('#mlStudioApp');
 </script>

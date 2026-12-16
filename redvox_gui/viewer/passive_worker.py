@@ -101,6 +101,12 @@ class PassiveIngestDaemon:
                 self._last_cycle_utc = datetime.now(timezone.utc).isoformat()
                 self._cycles_completed += 1
                 self._last_error = run.error_message or ""
+                # Automatically flush dirty local hybrid vector memories when reconnecting online
+                try:
+                    from .hybrid_memory_engine import check_and_auto_sync_all
+                    check_and_auto_sync_all(trigger="passive_daemon")
+                except Exception as mem_exc:  # noqa: BLE001
+                    logger.debug("Hybrid memory auto-sync check skipped: %s", mem_exc)
             except Exception as e:  # noqa: BLE001
                 logger.warning("Passive ingest daemon cycle error: %s", e)
                 self._last_error = str(e)

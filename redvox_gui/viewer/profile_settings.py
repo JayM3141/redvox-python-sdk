@@ -420,6 +420,10 @@ def serialize_profile(profile, include_token_preview: bool = True) -> Dict[str, 
             "security_prefs": dict(DEFAULT_SECURITY_PREFS),
             "auto_transcribe_on_startup": True,
             "last_cloud_sync_at": None,
+            "has_huggingface_token": False,
+            "huggingface_username": "",
+            "huggingface_endpoint_url": "https://router.huggingface.co/hf-inference/models",
+            "ml_routing_policy": "auto_rl",
         }
 
     station_ids = parse_station_ids(profile.station_ids_json)
@@ -481,6 +485,10 @@ def serialize_profile(profile, include_token_preview: bool = True) -> Dict[str, 
         "security_prefs": sec_prefs,
         "auto_transcribe_on_startup": bool(profile.auto_transcribe_on_startup),
         "last_cloud_sync_at": profile.last_cloud_sync_at.isoformat() if profile.last_cloud_sync_at else None,
+        "has_huggingface_token": bool(getattr(profile, "huggingface_token_stored", "")),
+        "huggingface_username": getattr(profile, "huggingface_username", "") or "",
+        "huggingface_endpoint_url": getattr(profile, "huggingface_endpoint_url", "") or "https://router.huggingface.co/hf-inference/models",
+        "ml_routing_policy": getattr(profile, "ml_routing_policy", "auto_rl") or "auto_rl",
     }
 
 

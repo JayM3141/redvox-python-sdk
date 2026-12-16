@@ -723,6 +723,17 @@ class UserAppProfile(models.Model):
     auto_transcribe_on_startup = models.BooleanField(default=True)
     last_cloud_sync_at = models.DateTimeField(null=True, blank=True)
 
+    # HuggingFace Hub / Inference Router connectivity & ML RL routing defaults
+    huggingface_token_stored = models.TextField(blank=True, default="")
+    huggingface_username = models.CharField(max_length=128, blank=True, default="")
+    huggingface_endpoint_url = models.CharField(
+        max_length=512,
+        blank=True,
+        default="https://router.huggingface.co/hf-inference/models",
+    )
+    ml_routing_policy = models.CharField(max_length=64, default="auto_rl")
+    ml_routing_prefs_json = models.JSONField(default=dict)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -793,5 +804,321 @@ class EnhancedAudioTranscript(models.Model):
             "segments": self.segments_json,
             "sound_labels": self.sound_labels_json,
             "metrics": self.metrics_json,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+# ---------------------------------------------------------------------------------------------
+# Specialised ML Model Routing Index, Self-RL Policy & Hybrid Chroma/Cloud Vector Memory
+# ---------------------------------------------------------------------------------------------
+
+
+class SpecialisedModelEntry(models.Model):
+    """
+    Domain-specialised ML model routing repository entry (local ONNX/sklearn artifacts,
+    HuggingFace Hub inference models, local HF/ONNX weight snapshots, or custom endpoints).
+    Maintains persistent Contextual LinUCB / bandit self-reinforcement learning statistics.
+    """
+
+    model_id = models.CharField(max_length=192, unique=True, db_index=True)
+    display_name = models.CharField(max_length=255)
+    repo_id = models.CharField(max_length=255, blank=True, default="", db_index=True)
+    provider = models.CharField(max_length=64, default="local_onnx", db_index=True)
+    domain_specialty = models.CharField(max_length=64, default="acoustic_event", db_index=True)
+    modality = models.CharField(max_length=32, default="audio", db_index=True)
+    pipeline_tag = models.CharField(max_length=64, blank=True, default="audio-classification")
+    local_path = models.CharField(max_length=512, blank=True, default="")
+    endpoint_url = models.CharField(max_length=512, blank=True, default="")
+    embedding_dim = models.PositiveIntegerField(default=128)
+    sample_rate_hz = models.PositiveIntegerField(default=16000)
+    latency_ms_est = models.FloatField(default=25.0)
+    ram_mb_est = models.FloatField(default=18.0)
+    quality_prior = models.FloatField(default=0.75)
+    cost_tier = models.CharField(max_length=24, default="free")
+    supports_offline = models.BooleanField(default=True, db_index=True)
+    supports_streaming = models.BooleanField(default=False)
+    license_name = models.CharField(max_length=64, blank=True, default="apache-2.0")
+    description = models.TextField(blank=True, default="")
+    tags_json = models.JSONField(default=list)
+    metrics_json = models.JSONField(default=dict)
+    enabled = models.BooleanField(default=True, db_index=True)
+    pinned = models.BooleanField(default=False, db_index=True)
+    source_origin = models.CharField(max_length=64, default="curated_index")
+
+    # Persistent Self-RL (Contextual LinUCB + EMA) routing statistics
+    rl_pulls = models.PositiveIntegerField(default=0)
+    rl_reward_sum = models.FloatField(default=0.0)
+    rl_success_count = models.PositiveIntegerField(default=0)
+    rl_avg_latency_ms = models.FloatField(default=0.0)
+    rl_linucb_a_json = models.JSONField(default=list)
+    rl_linucb_b_json = models.JSONField(default=list)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-pinned", "-enabled", "domain_specialty", "display_name"]
+
+    def to_dict(self) -> dict:
+        mean_r = (self.rl_reward_sum / self.rl_pulls) if self.rl_pulls > 0 else self.quality_prior
+        succ_r = (self.rl_success_count / self.rl_pulls) if self.rl_pulls > 0 else 1.0
+        return {
+            "id": self.id,
+            "model_id": self.model_id,
+            "display_name": self.display_name,
+            "repo_id": self.repo_id,
+            "provider": self.provider,
+            "domain_specialty": self.domain_specialty,
+            "modality": self.modality,
+            "pipeline_tag": self.pipeline_tag,
+            "local_path": self.local_path,
+            "endpoint_url": self.endpoint_url,
+            "embedding_dim": int(self.embedding_dim),
+            "sample_rate_hz": int(self.sample_rate_hz),
+            "latency_ms_est": round(float(self.latency_ms_est), 1),
+            "ram_mb_est": round(float(self.ram_mb_est), 1),
+            "quality_prior": round(float(self.quality_prior), 3),
+            "cost_tier": self.cost_tier,
+            "supports_offline": bool(self.supports_offline),
+            "supports_streaming": bool(self.supports_streaming),
+            "license_name": self.license_name,
+            "description": self.description,
+            "tags": self.tags_json if isinstance(self.tags_json, list) else [],
+            "metrics": self.metrics_json if isinstance(self.metrics_json, dict) else {},
+            "enabled": bool(self.enabled),
+            "pinned": bool(self.pinned),
+            "source_origin": self.source_origin,
+            "rl_pulls": int(self.rl_pulls),
+            "rl_mean_reward": round(float(mean_r), 4),
+            "rl_success_rate": round(float(succ_r), 4),
+            "rl_avg_latency_ms": round(float(self.rl_avg_latency_ms or self.latency_ms_est), 1),
+            "last_used_at": self.last_used_at.isoformat() if self.last_used_at else None,
+        }
+
+
+class RoutingDecisionEvent(models.Model):
+    """Audit trail and RL experience-replay tuple for each specialised model routing decision."""
+
+    decision_uid = models.CharField(max_length=64, unique=True, db_index=True)
+    task_domain = models.CharField(max_length=64, db_index=True)
+    policy_used = models.CharField(max_length=64, default="auto_rl")
+    context_json = models.JSONField(default=dict)
+    context_vector_json = models.JSONField(default=list)
+    chosen_model_id = models.CharField(max_length=192, db_index=True)
+    chosen_provider = models.CharField(max_length=64, default="local_onnx")
+    fallback_used = models.BooleanField(default=False)
+    fallback_model_id = models.CharField(max_length=192, blank=True, default="")
+    candidate_scores_json = models.JSONField(default=list)
+    memory_prior_json = models.JSONField(default=dict)
+    top_label = models.CharField(max_length=192, blank=True, default="")
+    confidence = models.FloatField(default=0.0)
+    latency_ms = models.FloatField(default=0.0)
+    success = models.BooleanField(default=True, db_index=True)
+    auto_reward = models.FloatField(default=0.0)
+    human_reward = models.FloatField(null=True, blank=True)
+    effective_reward = models.FloatField(default=0.0)
+    feedback_note = models.TextField(blank=True, default="")
+    corrected_label = models.CharField(max_length=192, blank=True, default="")
+    offline_mode = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def to_dict(self) -> dict:
+        return {
+            "decision_uid": self.decision_uid,
+            "task_domain": self.task_domain,
+            "policy_used": self.policy_used,
+            "context": self.context_json,
+            "chosen_model_id": self.chosen_model_id,
+            "chosen_provider": self.chosen_provider,
+            "fallback_used": bool(self.fallback_used),
+            "fallback_model_id": self.fallback_model_id,
+            "candidate_scores": self.candidate_scores_json,
+            "memory_prior": self.memory_prior_json,
+            "top_label": self.top_label,
+            "confidence": round(float(self.confidence), 4),
+            "latency_ms": round(float(self.latency_ms), 2),
+            "success": bool(self.success),
+            "auto_reward": round(float(self.auto_reward), 4),
+            "human_reward": round(float(self.human_reward), 4) if self.human_reward is not None else None,
+            "effective_reward": round(float(self.effective_reward), 4),
+            "feedback_note": self.feedback_note,
+            "corrected_label": self.corrected_label,
+            "offline_mode": bool(self.offline_mode),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class VectorMemoryRecord(models.Model):
+    """
+    Hybrid multi-tier local vector memory record (mirrored to ChromaDB when installed, with
+    a zero-bloat SQLite + NumPy cosine backend and standardized `RVX-VEC/1.0` interoperable
+    vector projection + INT8 quantization for efficient offline-to-online cloud sync).
+    """
+
+    memory_uid = models.CharField(max_length=96, unique=True, db_index=True)
+    namespace = models.CharField(max_length=64, default="memories", db_index=True)
+    tier = models.CharField(max_length=24, default="episodic", db_index=True)
+    content_text = models.TextField(blank=True, default="")
+    content_sha256 = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    metadata_json = models.JSONField(default=dict)
+    embedding_space = models.CharField(max_length=128, default="redvox-hybrid-128d", db_index=True)
+    native_dim = models.PositiveIntegerField(default=128)
+    interoperable_dim = models.PositiveIntegerField(default=128)
+    vector_json = models.JSONField(default=list)
+    native_vector_json = models.JSONField(default=list)
+    quantized_int8_b64 = models.TextField(blank=True, default="")
+    quant_scale = models.FloatField(default=1.0)
+    metric = models.CharField(max_length=16, default="cosine")
+    reward_score = models.FloatField(default=0.5, db_index=True)
+    importance_score = models.FloatField(default=0.5, db_index=True)
+    access_count = models.PositiveIntegerField(default=0)
+    pinned = models.BooleanField(default=False, db_index=True)
+    version = models.PositiveIntegerField(default=1, db_index=True)
+    origin_ecosystem = models.CharField(max_length=64, default="redvox")
+    is_vectors_only = models.BooleanField(default=False, db_index=True)
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    sync_dirty = models.BooleanField(default=True, db_index=True)
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    cloud_target_id = models.CharField(max_length=96, blank=True, default="")
+    last_accessed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+
+    def to_summary(self, include_vector: bool = False) -> dict:
+        out = {
+            "memory_uid": self.memory_uid,
+            "namespace": self.namespace,
+            "tier": self.tier,
+            "content_text": self.content_text if not self.is_vectors_only else "",
+            "content_sha256": self.content_sha256,
+            "metadata": self.metadata_json if isinstance(self.metadata_json, dict) else {},
+            "embedding_space": self.embedding_space,
+            "native_dim": int(self.native_dim),
+            "interoperable_dim": int(self.interoperable_dim),
+            "metric": self.metric,
+            "reward_score": round(float(self.reward_score), 4),
+            "importance_score": round(float(self.importance_score), 4),
+            "access_count": int(self.access_count),
+            "pinned": bool(self.pinned),
+            "version": int(self.version),
+            "origin_ecosystem": self.origin_ecosystem,
+            "is_vectors_only": bool(self.is_vectors_only),
+            "is_deleted": bool(self.is_deleted),
+            "sync_dirty": bool(self.sync_dirty),
+            "last_synced_at": self.last_synced_at.isoformat() if self.last_synced_at else None,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+        if include_vector:
+            out["vector"] = self.vector_json
+        return out
+
+
+class CloudMemorySyncTarget(models.Model):
+    """
+    Pluggable cloud vector/memory sync target supporting both same-ecosystem (RedVox peer
+    direct) and separate-ecosystem (Pinecone, Qdrant, Chroma HTTP, or generic middleware
+    webhook) backends with `full_memory` or `vectors_only` interoperable sync.
+    """
+
+    name = models.CharField(max_length=128, unique=True, db_index=True)
+    provider = models.CharField(max_length=48, default="redvox_peer_direct", db_index=True)
+    ecosystem_mode = models.CharField(max_length=32, default="same_ecosystem")
+    uses_middleware = models.BooleanField(default=False)
+    endpoint_url = models.CharField(max_length=512)
+    api_key_stored = models.TextField(blank=True, default="")
+    hmac_secret_stored = models.TextField(blank=True, default="")
+    namespace_or_index = models.CharField(max_length=128, blank=True, default="redvox-memory")
+    sync_mode = models.CharField(max_length=24, default="vectors_only")
+    sync_direction = models.CharField(max_length=24, default="bidirectional")
+    conflict_policy = models.CharField(max_length=32, default="latest_version_wins")
+    vector_encoding = models.CharField(max_length=24, default="float32")
+    target_dim = models.PositiveIntegerField(default=128)
+    auto_sync_on_reconnect = models.BooleanField(default=True)
+    elastic_spillover_enabled = models.BooleanField(default=True)
+    max_local_memories = models.PositiveIntegerField(default=2500)
+    enabled = models.BooleanField(default=True, db_index=True)
+    last_online_state = models.BooleanField(default=False)
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    last_synced_version = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-enabled", "name"]
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "provider": self.provider,
+            "ecosystem_mode": self.ecosystem_mode,
+            "uses_middleware": bool(self.uses_middleware),
+            "endpoint_url": self.endpoint_url,
+            "has_api_key": bool(self.api_key_stored),
+            "has_hmac_secret": bool(self.hmac_secret_stored),
+            "namespace_or_index": self.namespace_or_index,
+            "sync_mode": self.sync_mode,
+            "sync_direction": self.sync_direction,
+            "conflict_policy": self.conflict_policy,
+            "vector_encoding": self.vector_encoding,
+            "target_dim": int(self.target_dim),
+            "auto_sync_on_reconnect": bool(self.auto_sync_on_reconnect),
+            "elastic_spillover_enabled": bool(self.elastic_spillover_enabled),
+            "max_local_memories": int(self.max_local_memories),
+            "enabled": bool(self.enabled),
+            "last_online_state": bool(self.last_online_state),
+            "last_checked_at": self.last_checked_at.isoformat() if self.last_checked_at else None,
+            "last_synced_at": self.last_synced_at.isoformat() if self.last_synced_at else None,
+            "last_synced_version": int(self.last_synced_version),
+            "last_error": self.last_error,
+        }
+
+
+class MemorySyncLog(models.Model):
+    """Audit log of every offline-to-online sync, elastic spillover offload, and bundle exchange."""
+
+    target_name = models.CharField(max_length=128, db_index=True)
+    provider = models.CharField(max_length=48, default="")
+    sync_mode = models.CharField(max_length=24, default="vectors_only")
+    direction = models.CharField(max_length=24, default="bidirectional")
+    trigger = models.CharField(max_length=32, default="manual")
+    status = models.CharField(max_length=24, default="success", db_index=True)
+    pushed_count = models.PositiveIntegerField(default=0)
+    pulled_count = models.PositiveIntegerField(default=0)
+    skipped_count = models.PositiveIntegerField(default=0)
+    offloaded_count = models.PositiveIntegerField(default=0)
+    conflicts_resolved = models.PositiveIntegerField(default=0)
+    bytes_transferred = models.PositiveIntegerField(default=0)
+    error_message = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "target_name": self.target_name,
+            "provider": self.provider,
+            "sync_mode": self.sync_mode,
+            "direction": self.direction,
+            "trigger": self.trigger,
+            "status": self.status,
+            "pushed_count": int(self.pushed_count),
+            "pulled_count": int(self.pulled_count),
+            "skipped_count": int(self.skipped_count),
+            "offloaded_count": int(self.offloaded_count),
+            "conflicts_resolved": int(self.conflicts_resolved),
+            "bytes_transferred": int(self.bytes_transferred),
+            "error_message": self.error_message,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
