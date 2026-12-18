@@ -727,7 +727,13 @@ def _get_yamnet_classifier() -> Any:
     import importlib.util
     import os
 
+    # ONNX Runtime + native RedVox ML EventStreams + 521-class acoustic taxonomy are the primary
+    # serving path; TF-Hub YAMNet (which imports TensorFlow and downloads from tfhub.dev) is
+    # opt-in via REDVOX_ENABLE_TFHUB_YAMNET=1 so background USB/passive ingest never stalls or
+    # contends on Python's import lock during Django startup.
     if os.getenv("REDVOX_DISABLE_LIVE_YAMNET", "0").lower() in ("1", "true", "yes"):
+        return None
+    if os.getenv("REDVOX_ENABLE_TFHUB_YAMNET", "0").lower() not in ("1", "true", "yes"):
         return None
     if importlib.util.find_spec("tensorflow") is None or importlib.util.find_spec("tensorflow_hub") is None:
         return None

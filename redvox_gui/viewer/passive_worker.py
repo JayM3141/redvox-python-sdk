@@ -80,8 +80,8 @@ class PassiveIngestDaemon:
         from .passive_ingest import poll_all_active_stations
         from .telemetry import start_span
 
-        # Brief initial delay so Django startup & migrations finish cleanly
-        if self._stop_event.wait(timeout=3.0):
+        # Delay briefly so Django startup, URL imports & port binding finish cleanly before background work
+        if self._stop_event.wait(timeout=8.0):
             return
 
         while not self._stop_event.is_set():

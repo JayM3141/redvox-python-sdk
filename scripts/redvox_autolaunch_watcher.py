@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -133,9 +134,7 @@ def launch_redvox_app(mode: str = "auto", server_url: str = "http://127.0.0.1:80
     if is_server_healthy(server_url):
         return True
     gui_dir = REPO_ROOT / "redvox_gui"
-    venv_py = REPO_ROOT / ".venv" / ("Scripts/pythonw.exe" if os.name == "nt" else "bin/python")
-    if os.name == "nt" and not venv_py.is_file():
-        venv_py = REPO_ROOT / ".venv" / "Scripts" / "python.exe"
+    venv_py = REPO_ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not venv_py.is_file():
         venv_py = Path(sys.executable)
 
@@ -147,13 +146,16 @@ def launch_redvox_app(mode: str = "auto", server_url: str = "http://127.0.0.1:80
         env["PYTHONUNBUFFERED"] = "1"
         env["REDVOX_PASSIVE_INGEST_ENABLED"] = "1"
         env["REDVOX_DEVICE_SYNC_ENABLED"] = "1"
+        env["TF_ENABLE_ONEDNN_OPTS"] = "0"
+        env["REDVOX_DISABLE_LIVE_YAMNET"] = "1"
+        srv_log = open(Path.home() / ".redvox_server.log", "a", encoding="utf-8", errors="replace")
         logger.info("Auto-launching local RedVox Django server via %s", venv_py)
         subprocess.Popen(
-            [str(venv_py), "manage.py", "runserver", "127.0.0.1:8000", "--noreload"],
+            [str(venv_py), "manage.py", "runserver", "127.0.0.1:8000", "--noreload", "--skip-checks"],
             cwd=str(gui_dir),
             env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=srv_log,
+            stderr=srv_log,
             creationflags=_no_window_flags() | getattr(subprocess, "DETACHED_PROCESS", 0),
             close_fds=True,
         )
@@ -176,12 +178,13 @@ def launch_redvox_app(mode: str = "auto", server_url: str = "http://127.0.0.1:80
         logger.warning("Could not locate local manage.py or docker-compose.standalone.yml to launch.")
         return False
 
-    deadline = time.time() + 45.0
+    deadline = time.time() + 180.0
     while time.time() < deadline:
-        if is_server_healthy(server_url, timeout=2.0):
+        # Once TCP port is listening, allow a longer HTTP timeout for Django's first cold URL import
+        if is_server_healthy(server_url, timeout=20.0):
             logger.info("RedVox server is now healthy at %s", server_url)
             return True
-        time.sleep(1.0)
+        time.sleep(2.0)
     logger.warning("Timed out waiting for RedVox server to become healthy.")
     return False
 
@@ -196,8 +199,9 @@ def trigger_device_sync(server_url: str, serial: str) -> bool:
         method="POST",
     )
     try:
-        with opener.open(req, timeout=180) as resp:
-            logger.info("Triggered sync for android:%s -> HTTP %s", serial, resp.status)
+        with opener.open(req, timeout=600) as resp:
+            raw_body = resp.read().decode("utf-8", errors="replace")[:400]
+            logger.info("Triggered sync for android:%s -> HTTP %s (%s)", serial, resp.status, raw_body)
             return resp.status == 200
     except Exception as exc:  # noqa: BLE001
         logger.warning("Sync trigger failed for android:%s: %s", serial, exc)
@@ -227,9 +231,40 @@ def handle_new_serial(
         try:
             webbrowser.open(f"{server_url.rstrip('/')}/devices/")
             last_browser_open[0] = time.time()
+            logger.info("Opened %s/devices/ in default browser", server_url.rstrip("/"))
         except Exception:  # noqa: BLE001
             pass
     trigger_device_sync(server_url, serial)
+
+
+def _recv_exact(sock: socket.socket, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise EOFError("ADB track-devices socket closed")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _iter_adb_track_events(adb_host: str = "127.0.0.1", adb_port: int = 5037):
+    """
+    Connect directly to the ADB server binary TCP protocol (`host:track-devices`).
+    Avoids Windows `adb.exe` stdout CRLF translation which adds an extra byte per line
+    and desynchronizes the 4-hex-digit length prefix.
+    """
+    with socket.create_connection((adb_host, adb_port), timeout=10.0) as sock:
+        sock.settimeout(None)
+        req = b"host:track-devices"
+        sock.sendall(f"{len(req):04x}".encode("ascii") + req)
+        status = _recv_exact(sock, 4)
+        if status != b"OKAY":
+            raise RuntimeError(f"ADB server rejected track-devices: {status!r}")
+        while True:
+            hdr = _recv_exact(sock, 4)
+            length = int(hdr.decode("ascii"), 16)
+            payload = _recv_exact(sock, length).decode("utf-8", errors="replace") if length > 0 else ""
+            yield parse_track_payload(payload)
 
 
 def run_watcher(args: argparse.Namespace) -> None:
@@ -243,24 +278,12 @@ def run_watcher(args: argparse.Namespace) -> None:
     while True:
         adb = find_adb()
         if not adb:
+            logger.info("adb binary not found; retrying in 15s...")
             time.sleep(15)
             continue
         try:
             subprocess.run([adb, "start-server"], capture_output=True, timeout=15, creationflags=_no_window_flags(), check=False)
-            proc = subprocess.Popen(
-                [adb, "track-devices"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                creationflags=_no_window_flags(),
-            )
-            stdout = proc.stdout
-            while stdout is not None:
-                hdr = stdout.read(4)
-                if len(hdr) < 4:
-                    break
-                length = int(hdr.decode("ascii"), 16)
-                payload = stdout.read(length).decode("utf-8", errors="replace") if length > 0 else ""
-                states = parse_track_payload(payload)
+            for states in _iter_adb_track_events("127.0.0.1", 5037):
                 now_online = {s for s, st in states.items() if st == "device"}
                 newly_connected = sorted(now_online - seen_online)
                 seen_online = now_online
@@ -275,10 +298,9 @@ def run_watcher(args: argparse.Namespace) -> None:
                         last_browser_open=last_browser_open,
                     )
                 if args.once:
-                    proc.terminate()
                     return
         except Exception as exc:  # noqa: BLE001
-            logger.debug("track-devices loop restarted: %s", exc)
+            logger.info("track-devices loop restarting in 5s: %s", exc)
         if args.once:
             return
         time.sleep(5)

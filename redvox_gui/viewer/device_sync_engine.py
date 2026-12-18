@@ -535,7 +535,8 @@ def _run_adb(
             raise ValueError(f"Invalid ADB serial: {serial!r}")
         cmd.extend(["-s", serial])
     cmd.extend(args)
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, creationflags=flags, check=False)
 
 
 def parse_adb_devices_output(stdout: str) -> List[Dict[str, str]]:
@@ -861,6 +862,10 @@ def sync_adb_device(
     device.save(update_fields=["connection_state", "updated_at"])
 
     try:
+        # Phase 1: Pull ALL unseen, non-active .rdvxm/.rdvxz files from the phone first so the
+        # user sees every file extracted onto disk immediately and can safely unplug even while
+        # Phase 2 (WAV conversion, holistic sensor extraction & transcription) runs.
+        pulled_items: List[Tuple[RemotePacketEntry, Path, int]] = []
         for entry in entries:
             if _already_known_remote(device, entry):
                 stats["skipped_duplicate"] += 1
@@ -870,27 +875,42 @@ def sync_adb_device(
                 continue
             try:
                 dest = _safe_device_dest(device, entry.rel_path)
-                tmp_part = dest.with_name(dest.name + ".part")
-                if tmp_part.exists():
-                    tmp_part.unlink()
-                pull_res = _run_adb(
-                    ["pull", "-a", entry.remote_path, str(tmp_part)],
-                    config=config,
-                    serial=device.serial,
-                    timeout=120.0,
-                )
-                if pull_res.returncode != 0 or not tmp_part.is_file():
+                if dest.is_file() and entry.size_bytes > 0 and dest.stat().st_size == entry.size_bytes:
+                    pulled_size = dest.stat().st_size
+                else:
+                    tmp_part = dest.with_name(dest.name + ".part")
                     if tmp_part.exists():
+                        tmp_part.unlink()
+                    pull_res = _run_adb(
+                        ["pull", "-a", entry.remote_path, str(tmp_part)],
+                        config=config,
+                        serial=device.serial,
+                        timeout=120.0,
+                    )
+                    if pull_res.returncode != 0 or not tmp_part.is_file():
+                        if tmp_part.exists():
+                            tmp_part.unlink(missing_ok=True)
+                        raise RuntimeError((pull_res.stderr or pull_res.stdout or f"adb pull exited {pull_res.returncode}").strip())
+                    pulled_size = tmp_part.stat().st_size
+                    if pulled_size <= 0 or (entry.size_bytes > 0 and pulled_size != entry.size_bytes):
                         tmp_part.unlink(missing_ok=True)
-                    raise RuntimeError((pull_res.stderr or pull_res.stdout or f"adb pull exited {pull_res.returncode}").strip())
-                pulled_size = tmp_part.stat().st_size
-                if pulled_size <= 0 or (entry.size_bytes > 0 and pulled_size != entry.size_bytes):
-                    tmp_part.unlink(missing_ok=True)
-                    raise RuntimeError(f"Size mismatch after pull: got {pulled_size}, expected {entry.size_bytes}")
-                os.replace(str(tmp_part), str(dest))
+                        raise RuntimeError(f"Size mismatch after pull: got {pulled_size}, expected {entry.size_bytes}")
+                    os.replace(str(tmp_part), str(dest))
                 stats["pulled"] += 1
                 stats["bytes"] += pulled_size
+                pulled_items.append((entry, dest, pulled_size))
+            except Exception as exc:  # noqa: BLE001
+                stats["failed"] += 1
+                stats["errors"].append(f"{entry.filename}: {exc}")
 
+        if stats["pulled"] > 0:
+            device.total_files_pulled += stats["pulled"]
+            device.total_bytes_pulled += stats["bytes"]
+            device.save(update_fields=["total_files_pulled", "total_bytes_pulled", "updated_at"])
+
+        # Phase 2: Ingest each pulled packet into the passive pipeline & persist live progress
+        for entry, dest, pulled_size in pulled_items:
+            try:
                 rec, safe_delete = _ingest_local_extracted_file(
                     device=device,
                     entry=entry,
@@ -901,6 +921,7 @@ def sync_adb_device(
                 )
                 if rec.status == "ingested":
                     stats["ingested"] += 1
+                    device.save(update_fields=["station_ids_json", "updated_at"])
                 elif rec.status == "duplicate":
                     stats["skipped_duplicate"] += 1
                 elif rec.status == "failed":
@@ -926,8 +947,6 @@ def sync_adb_device(
                 stats["failed"] += 1
                 stats["errors"].append(f"{entry.filename}: {exc}")
 
-        device.total_files_pulled += stats["pulled"]
-        device.total_bytes_pulled += stats["bytes"]
         device.last_synced_at = dj_tz.now()
         device.last_error = "; ".join(stats["errors"][:3]) if stats["errors"] else ""
     finally:
@@ -1492,7 +1511,18 @@ def sync_all_devices(
         run.error_message = "; ".join(errors[:5])
         run.status = "completed_with_errors" if (errors or run.files_failed > 0) else "completed"
         run.completed_at = dj_tz.now()
-        run.save()
+        # Avoid cluttering the audit log with empty background auto_connect polls
+        if (
+            trigger == "auto_connect"
+            and run.files_pulled == 0
+            and run.files_ingested == 0
+            and run.files_deleted_remote == 0
+            and run.files_failed == 0
+            and not errors
+        ):
+            run.delete()
+        else:
+            run.save()
 
         if ingest_run is not None:
             if run.files_ingested > 0 or run.files_skipped_duplicate > 0 or run.files_failed > 0:
@@ -1820,7 +1850,10 @@ class MobileDeviceSyncWatcher:
             proc = self._adb_proc
         if proc is not None:
             try:
-                proc.terminate()
+                if hasattr(proc, "close"):
+                    proc.close()
+                else:
+                    proc.terminate()
             except Exception:  # noqa: BLE001
                 pass
         if self._thread and self._thread.is_alive():
@@ -1833,44 +1866,67 @@ class MobileDeviceSyncWatcher:
     def _ensure_adb_tracker(self, config: DeviceSyncConfig) -> None:
         if self._adb_tracker_thread is not None and self._adb_tracker_thread.is_alive():
             return
-        adb_bin, base = _adb_base_cmd(config)
+        adb_bin = find_adb_binary(config)
         if not adb_bin:
             return
+        host = (config.adb_server_host or os.getenv("ANDROID_ADB_SERVER_ADDRESS", "") or "127.0.0.1").strip()
+        port = int(config.adb_server_port or os.getenv("ANDROID_ADB_SERVER_PORT", "5037") or 5037)
         self._adb_tracker_thread = threading.Thread(
-            target=self._track_adb_loop, args=(list(base) + ["track-devices"],), name="redvox-adb-track", daemon=True
+            target=self._track_adb_loop, args=(adb_bin, host, port), name="redvox-adb-track", daemon=True
         )
         self._adb_tracker_thread.start()
 
-    def _track_adb_loop(self, cmd: List[str]) -> None:
+    def _track_adb_loop(self, adb_bin: str, host: str, port: int) -> None:
+        """
+        Stream device plug/unplug events via the raw binary ADB TCP protocol (`host:track-devices`)
+        so Windows `adb.exe` stdout CRLF translation never desyncs the 4-hex-digit length prefix.
+        """
+        def _recv_exact(sock_obj: socket.socket, n: int) -> bytes:
+            buf = bytearray()
+            while len(buf) < n:
+                chunk = sock_obj.recv(n - len(buf))
+                if not chunk:
+                    raise EOFError("ADB track-devices socket closed")
+                buf.extend(chunk)
+            return bytes(buf)
+
         try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            self._adb_proc = proc
-            stdout = proc.stdout
-            while stdout is not None and not self._stop.is_set():
-                hdr = stdout.read(4)
-                if len(hdr) < 4:
-                    break
-                try:
+            if host in ("127.0.0.1", "localhost"):
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+                subprocess.run([adb_bin, "start-server"], capture_output=True, timeout=15, creationflags=flags, check=False)
+            with socket.create_connection((host, port), timeout=10.0) as sock:
+                sock.settimeout(2.0)
+                self._adb_proc = sock  # type: ignore[assignment]
+                req = b"host:track-devices"
+                sock.sendall(f"{len(req):04x}".encode("ascii") + req)
+                if _recv_exact(sock, 4) != b"OKAY":
+                    return
+                while not self._stop.is_set():
+                    try:
+                        hdr = _recv_exact(sock, 4)
+                    except socket.timeout:
+                        continue
                     length = int(hdr.decode("ascii"), 16)
-                except ValueError:
-                    break
-                if length > 0:
-                    stdout.read(length)
-                self._events_seen += 1
-                self._last_event_utc = datetime.now(dt_tz.utc).isoformat()
-                self._wake.set()
+                    if length > 0:
+                        sock.settimeout(10.0)
+                        _recv_exact(sock, length)
+                        sock.settimeout(2.0)
+                    self._events_seen += 1
+                    self._last_event_utc = datetime.now(dt_tz.utc).isoformat()
+                    self._wake.set()
         except Exception as exc:  # noqa: BLE001
             self._last_error = str(exc)
         finally:
             if self._adb_proc is not None:
                 try:
-                    self._adb_proc.terminate()
+                    self._adb_proc.close()
                 except Exception:  # noqa: BLE001
                     pass
                 self._adb_proc = None
 
     def _run_loop(self) -> None:
-        if self._stop.wait(timeout=4.0):
+        delay_s = max(2.0, float(os.getenv("REDVOX_WATCHER_START_DELAY_S", "10.0") or 10.0))
+        if self._stop.wait(timeout=delay_s):
             return
         while not self._stop.is_set():
             interval = 30
@@ -2275,15 +2331,39 @@ def install_autolaunch_watcher(mode: str = "auto", open_browser: bool = True, st
             f'WshShell.Run "{cmd_line}", 0, False\r\n'
         )
         vbs.write_text(vbs_body, encoding="utf-8")
+        # Register a per-user battery-friendly Windows Scheduled Task so the watcher runs
+        # inside Task Scheduler's session and survives closing any terminal/IDE Job Object.
+        vbs_esc = str(vbs).replace("'", "''")
+        ps_cmd = (
+            f"$a = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '\"{vbs_esc}\"'; "
+            f"$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; "
+            f"$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+            f"-ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) "
+            f"-MultipleInstances IgnoreNew; "
+            f"Register-ScheduledTask -TaskName 'RedVoxAndroidAutoLaunch' -Action $a -Trigger $t -Settings $s -Force | Out-Null"
+        )
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        reg_res = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+            capture_output=True, text=True, timeout=20, creationflags=flags, check=False,
+        )
         if start_now and not st["running"]:
-            try:
-                subprocess.Popen(
-                    [runner, str(script), "--mode", mode, browser_flag],
-                    creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    close_fds=True,
+            started_via_task = False
+            if reg_res.returncode == 0:
+                run_res = subprocess.run(
+                    ["schtasks", "/Run", "/TN", "RedVoxAndroidAutoLaunch"],
+                    capture_output=True, text=True, timeout=15, creationflags=flags, check=False,
                 )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to start watcher immediately: %s", exc)
+                started_via_task = run_res.returncode == 0
+            if not started_via_task:
+                try:
+                    subprocess.Popen(
+                        [runner, str(script), "--mode", mode, browser_flag],
+                        creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | flags,
+                        close_fds=True,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Failed to start watcher immediately: %s", exc)
     elif sys_name == "Darwin":
         plist = Path(st["entry_path"])
         plist.parent.mkdir(parents=True, exist_ok=True)
@@ -2325,7 +2405,11 @@ def uninstall_autolaunch_watcher() -> Dict[str, Any]:
     st = get_autolaunch_status()
     entry = Path(st["entry_path"]) if st.get("entry_path") else None
     sys_name = py_platform.system()
-    if sys_name == "Darwin" and entry and entry.is_file():
+    if sys_name == "Windows":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.run(["schtasks", "/End", "/TN", "RedVoxAndroidAutoLaunch"], capture_output=True, timeout=8, creationflags=flags, check=False)
+        subprocess.run(["schtasks", "/Delete", "/TN", "RedVoxAndroidAutoLaunch", "/F"], capture_output=True, timeout=8, creationflags=flags, check=False)
+    elif sys_name == "Darwin" and entry and entry.is_file():
         subprocess.run(["launchctl", "unload", "-w", str(entry)], capture_output=True, check=False)
     elif sys_name == "Linux" and entry and entry.is_file():
         subprocess.run(["systemctl", "--user", "disable", "--now", "redvox-autolaunch.service"], capture_output=True, check=False)

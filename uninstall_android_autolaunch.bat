@@ -2,6 +2,10 @@
 setlocal
 title Uninstall RedVox Android Auto-Launch
 
+schtasks /End /TN "RedVoxAndroidAutoLaunch" >nul 2>nul
+schtasks /Delete /TN "RedVoxAndroidAutoLaunch" /F >nul 2>nul
+if %ERRORLEVEL% equ 0 echo [OK] Removed Scheduled Task 'RedVoxAndroidAutoLaunch'.
+
 set "VBS=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\RedVoxAndroidAutoLaunch.vbs"
 if exist "%VBS%" (
     del /f /q "%VBS%"
