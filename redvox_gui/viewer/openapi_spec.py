@@ -146,6 +146,7 @@ def build_openapi_spec(request=None) -> Dict[str, Any]:
         {"name": "ML Studio, YAMNet-521, Voice Forensics & Quantum", "description": "ONNX Runtime INT8 model routing, 521-class YAMNet overlays, voice unmasking/diarization, personalized fine-tuning, drift MLOps, and Qiskit quantum optimization."},
         {"name": "Specialised Model Routing, HuggingFace & Self-RL", "description": "Curated domain-specialised model index, HuggingFace Hub/Inference Router token connectivity & search, local model registration, and memory-augmented Contextual LinUCB self-RL routing."},
         {"name": "Hybrid Vector Memory (Chroma) & Cloud Sync", "description": "Multi-tier local Chroma/SQLite vector store, elastic memory consolidation & spillover, RVX-VEC/1.0 interoperable projection & INT8 quantization, and automatic offline-to-online cloud sync (full_memory or vectors_only)."},
+        {"name": "Mobile Device USB & Wireless Sync", "description": "All-in-one Android (bundled ADB USB/Wi-Fi + zero-install Browser WebUSB ADB), Apple iOS (pymobiledevice3 / libimobiledevice + iPhone Files / Apple Shortcuts), watch folders, per-device isolated extraction, and pre-configured host USB bridge download."},
     ]
 
     paths: Dict[str, Dict[str, Any]] = {
@@ -1235,6 +1236,116 @@ def build_openapi_spec(request=None) -> Dict[str, Any]:
         },
         "/api/ml-studio/memory/import/": {
             "post": _op("Hybrid Vector Memory (Chroma) & Cloud Sync", "Import an air-gapped RVX-VEC, Pinecone, Qdrant, or Chroma vector bundle", request_body=_json_body({"items": {"type": "array", "items": {"type": "object"}}}), operation_id="importHybridMemoryBundle")
+        },
+        # ------------------------------------------------------------------
+        # Mobile Device USB & Wireless Auto-Sync (Android ADB, WebUSB & iOS)
+        # ------------------------------------------------------------------
+        "/api/devices/status/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Get device sync capabilities, watcher state, config, devices & recent runs", operation_id="getDeviceSyncStatus")
+        },
+        "/api/devices/config/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Get mobile device sync configuration", operation_id="getDeviceSyncConfig"),
+            "post": _op(
+                "Mobile Device USB & Wireless Sync",
+                "Update mobile device sync configuration, paths, and safety settings",
+                request_body=_json_body({
+                    "enabled": {"type": "boolean"},
+                    "auto_pull_on_connect": {"type": "boolean"},
+                    "auto_ingest_into_passive": {"type": "boolean"},
+                    "delete_after_verified_pull": {"type": "boolean", "default": False},
+                    "min_file_age_seconds": {"type": "integer", "default": 25},
+                    "include_rdvxz": {"type": "boolean", "default": True},
+                    "ios_enabled": {"type": "boolean", "default": True},
+                    "custom_extract_root": {"type": "string"},
+                    "android_remote_paths": {"type": "array", "items": {"type": "string"}},
+                    "ios_bundle_ids": {"type": "array", "items": {"type": "string"}},
+                    "watch_folders": {"type": "array", "items": {"type": "string"}},
+                }),
+                operation_id="updateDeviceSyncConfig",
+            ),
+        },
+        "/api/devices/scan/": {
+            "post": _op("Mobile Device USB & Wireless Sync", "Scan server-attached Android (ADB) and iOS devices without pulling files", operation_id="scanConnectedDevices")
+        },
+        "/api/devices/sync/": {
+            "post": _op(
+                "Mobile Device USB & Wireless Sync",
+                "Trigger extraction & passive ingest for one or all connected devices and watch folders",
+                request_body=_json_body({"device_uid": {"type": "string"}, "delete_after_verified_pull": {"type": "boolean"}}),
+                operation_id="syncConnectedDevices",
+            )
+        },
+        "/api/devices/item/{device_id}/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Get a single registered mobile device", parameters=[_param("device_id", "path", "integer", "Device ID")], operation_id="getMobileDevice"),
+            "patch": _op("Mobile Device USB & Wireless Sync", "Rename a device or update its auto-sync / delete override", parameters=[_param("device_id", "path", "integer", "Device ID")], request_body=_json_body({"friendly_name": {"type": "string"}, "auto_sync": {"type": "boolean"}, "delete_after_pull_override": {"type": "string", "enum": ["inherit", "true", "false"]}}), operation_id="updateMobileDevice"),
+            "delete": _op("Mobile Device USB & Wireless Sync", "Remove a device from the registry (keeps files on disk)", parameters=[_param("device_id", "path", "integer", "Device ID")], operation_id="deleteMobileDevice"),
+        },
+        "/api/devices/item/{device_id}/archive/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Download a device's raw extracted packet folder as a ZIP archive", parameters=[_param("device_id", "path", "integer", "Device ID")], response_content_type="application/zip", operation_id="downloadDeviceArchiveZip")
+        },
+        "/api/devices/files/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "List extracted mobile device files with optional filters", parameters=[_param("device_uid", "query", "string"), _param("platform", "query", "string"), _param("status", "query", "string"), _param("q", "query", "string"), _param("limit", "query", "integer", default=100)], operation_id="listDeviceExtractedFiles")
+        },
+        "/api/devices/wifi/connect/": {
+            "post": _op("Mobile Device USB & Wireless Sync", "Connect an Android device via ADB over Wi-Fi (host:port)", request_body=_json_body({"target": {"type": "string", "example": "192.168.1.42:5555"}}, required=["target"]), operation_id="connectAdbWifi")
+        },
+        "/api/devices/wifi/disconnect/": {
+            "post": _op("Mobile Device USB & Wireless Sync", "Disconnect and forget an ADB over Wi-Fi target", request_body=_json_body({"target": {"type": "string"}}, required=["target"]), operation_id="disconnectAdbWifi")
+        },
+        "/api/devices/check_hashes/": {
+            "post": _op("Mobile Device USB & Wireless Sync", "Pre-transfer deduplication check for WebUSB ADB, browser folder picker & host bridge", request_body=_json_body({"device_uid": {"type": "string"}, "items": {"type": "array", "items": {"type": "object"}}}, required=["items"]), operation_id="checkExistingDeviceFiles")
+        },
+        "/api/devices/upload/": {
+            "post": _op(
+                "Mobile Device USB & Wireless Sync",
+                "Upload .rdvxm/.rdvxz files from WebUSB ADB, browser folder, iPhone Safari Files app, Apple Shortcuts, or Host Bridge",
+                request_body=_multipart_body({
+                    "files": {"type": "string", "format": "binary"},
+                    "platform": {"type": "string", "enum": ["auto", "android", "ios"]},
+                    "serial": {"type": "string"},
+                    "transport": {"type": "string"},
+                    "manufacturer": {"type": "string"},
+                    "model": {"type": "string"},
+                    "friendly_name": {"type": "string"},
+                }, required=["files"]),
+                operation_id="uploadDevicePackets",
+            )
+        },
+        "/api/devices/mark_deleted/": {
+            "post": _op("Mobile Device USB & Wireless Sync", "Record that WebUSB or Host Bridge deleted server-verified remote files", request_body=_json_body({"device_uid": {"type": "string"}, "remote_paths": {"type": "array", "items": {"type": "string"}}}, required=["device_uid", "remote_paths"]), operation_id="markDeviceFilesDeleted")
+        },
+        "/api/devices/agent/download/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Download pre-configured pure-Python Host USB Auto-Sync Bridge (ZIP or .py)", parameters=[_param("format", "query", "string", default="zip", enum=["zip", "py"])], response_content_type="application/zip", operation_id="downloadHostUsbBridge")
+        },
+        "/api/devices/autolaunch/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Get OS auto-launch watcher installation & running status", operation_id="getDeviceAutolaunchStatus"),
+            "post": _op("Mobile Device USB & Wireless Sync", "Install or uninstall OS logon auto-launch watcher (RedVox Android devices only)", request_body=_json_body({"action": {"type": "string", "enum": ["install", "uninstall", "status"]}, "mode": {"type": "string", "enum": ["auto", "local", "docker"]}, "open_browser": {"type": "boolean", "default": True}}), operation_id="manageDeviceAutolaunch"),
+        },
+        "/api/devices/fs/browse/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Browse local/mapped server drives, folders and .rdvxm files (local/Docker only)", parameters=[_param("path", "query", "string", "Directory path (blank lists drives on Windows)")], operation_id="browseServerFilesystem")
+        },
+        "/api/devices/library/import/": {
+            "post": _op("Mobile Device USB & Wireless Sync", "Recursively move, copy, or scan-in-place local .rdvxm/.rdvxz folders or files with chronological per-device hierarchy & renamed-file deduplication", request_body=_json_body({"source_paths": {"type": "array", "items": {"type": "string"}}, "mode": {"type": "string", "enum": ["move", "copy", "scan_in_place"], "default": "move"}, "dry_run": {"type": "boolean", "default": False}, "recursive": {"type": "boolean", "default": True}, "delete_duplicate_sources": {"type": "boolean", "default": False}}, required=["source_paths"]), operation_id="importFilesystemPackets")
+        },
+        "/api/devices/library/sources/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "List registered scan-in-place external library folders", operation_id="listExternalLibrarySources"),
+            "post": _op("Mobile Device USB & Wireless Sync", "Register or update an external scan-in-place library folder", request_body=_json_body({"root_path": {"type": "string"}, "label": {"type": "string"}, "recursive": {"type": "boolean", "default": True}}, required=["root_path"]), operation_id="upsertExternalLibrarySource"),
+        },
+        "/api/devices/library/sources/{source_id}/": {
+            "post": _op("Mobile Device USB & Wireless Sync", "Rescan a registered external library folder", parameters=[_param("source_id", "path", "integer", "Source ID")], operation_id="rescanExternalLibrarySource"),
+            "delete": _op("Mobile Device USB & Wireless Sync", "Unregister an external library folder (keeps files on disk)", parameters=[_param("source_id", "path", "integer", "Source ID")], operation_id="deleteExternalLibrarySource"),
+        },
+        "/api/devices/registry/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Get unified device registry with fixed persistent colour codes & friendly names", operation_id="getUnifiedDeviceRegistry")
+        },
+        "/api/devices/registry/{device_id}/": {
+            "patch": _op("Mobile Device USB & Wireless Sync", "Update a device's friendly display name and/or fixed calendar hex colour", parameters=[_param("device_id", "path", "integer", "Device ID")], request_body=_json_body({"friendly_name": {"type": "string"}, "color_hex": {"type": "string", "example": "#2563eb"}}), operation_id="updateDeviceAppearance")
+        },
+        "/api/calendar/data/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Get colour-coded device availability calendar (month/week/day) with 24h swimlanes & overlaps", parameters=[_param("view", "query", "string", default="month", enum=["month", "week", "day"]), _param("year", "query", "integer"), _param("month", "query", "integer"), _param("date", "query", "string"), _param("stations", "query", "string"), _param("device_name", "query", "string")], operation_id="getDeviceCalendarData")
+        },
+        "/api/calendar/compare/": {
+            "post": _op("Mobile Device USB & Wireless Sync", "Side-by-side comparison & analytics of overlapping devices with per-device timestamp offset (ms) & FFT auto-align", request_body=_json_body({"stations": {"type": "array", "items": {"type": "string"}}, "start_s": {"type": "number"}, "end_s": {"type": "number"}, "offsets_ms": {"type": "object"}, "auto_align": {"type": "boolean", "default": False}}, required=["stations", "start_s", "end_s"]), operation_id="compareOverlappingDevices")
         },
     }
 

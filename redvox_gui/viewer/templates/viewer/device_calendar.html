@@ -1,0 +1,606 @@
+{% extends "viewer/base.html" %}
+{% block title %}Device Availability Calendar &amp; Overlap Comparison | RedVox SDK GUI{% endblock %}
+{% block nav_calendar %}active{% endblock %}
+{% block nav_version %}{{ sdk_version }}{% endblock %}
+{% block sdk_version %}{{ sdk_version }}{% endblock %}
+
+{% block content %}
+<style>
+    .cal-hero {
+        background: linear-gradient(135deg, #0b132b 0%, #1e1b4b 55%, #0f172a 100%);
+        color: #f8fafc;
+        border-radius: 14px;
+        padding: 1.4rem 1.7rem;
+        box-shadow: 0 10px 28px rgba(11, 19, 43, 0.22);
+    }
+    .key-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 0.78rem;
+        border: 2px solid transparent;
+        background: var(--rv-card, #fff);
+        cursor: pointer;
+        user-select: none;
+        transition: opacity 0.15s, transform 0.12s;
+    }
+    .key-chip.muted { opacity: 0.38; text-decoration: line-through; }
+    .key-swatch {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        display: inline-block;
+        border: 2px solid rgba(255,255,255,0.85);
+        box-shadow: 0 0 0 1px rgba(0,0,0,0.2);
+    }
+    .cal-grid {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        gap: 6px;
+    }
+    .cal-weekday {
+        text-align: center;
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: #64748b;
+        padding: 4px 0;
+    }
+    .cal-cell {
+        min-height: 92px;
+        border-radius: 10px;
+        border: 1px solid var(--rv-border, #e2e8f0);
+        background: var(--rv-card, #fff);
+        padding: 6px 7px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .cal-cell:hover { border-color: var(--rv-accent, #e84855); box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+    .cal-cell.selected { border: 2px solid var(--rv-accent, #e84855); box-shadow: 0 0 0 3px rgba(232, 72, 85, 0.18); }
+    .cal-cell.empty { background: transparent; border: none; cursor: default; pointer-events: none; }
+    .cal-cell.no-data { opacity: 0.62; }
+    .cal-strip {
+        display: flex;
+        height: 10px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: rgba(148, 163, 184, 0.16);
+        margin-top: 4px;
+    }
+    .cal-strip-seg { flex: 1 1 0; height: 100%; }
+    .cal-hour-grid {
+        display: grid;
+        grid-template-columns: repeat(24, minmax(0, 1fr));
+        gap: 1px;
+        margin-top: 4px;
+    }
+    .cal-hour-tick {
+        height: 5px;
+        border-radius: 1px;
+        background: rgba(148, 163, 184, 0.14);
+    }
+    .swim-track {
+        position: relative;
+        height: 28px;
+        border-radius: 6px;
+        background: repeating-linear-gradient(
+            90deg,
+            rgba(148, 163, 184, 0.12) 0,
+            rgba(148, 163, 184, 0.12) 1px,
+            transparent 1px,
+            transparent calc(100% / 24)
+        );
+        background-color: rgba(15, 23, 42, 0.04);
+        overflow: hidden;
+    }
+    body.rv-dark-theme .swim-track { background-color: rgba(255, 255, 255, 0.04); }
+    .swim-bar {
+        position: absolute;
+        top: 4px;
+        bottom: 4px;
+        border-radius: 4px;
+        min-width: 3px;
+        opacity: 0.92;
+    }
+    .swim-ov-band {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        background: rgba(250, 204, 21, 0.24);
+        border-left: 1px dashed #eab308;
+        border-right: 1px dashed #eab308;
+        pointer-events: none;
+    }
+    .wf-svg { width: 100%; height: 68px; background: #0f172a; border-radius: 8px; display: block; }
+</style>
+
+<div id="cal-app">
+{% verbatim %}
+    <!-- Hero -->
+    <div class="cal-hero mb-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+            <div>
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <span class="badge bg-info text-dark fw-bold">COLOUR-CODED DATA CALENDAR</span>
+                    <span class="badge bg-dark border border-secondary">Fixed Per-Device Colours</span>
+                    <span class="badge bg-warning text-dark" v-if="overlapDaysCount > 0">
+                        {{ overlapDaysCount }} overlap day(s) in view
+                    </span>
+                </div>
+                <h3 class="fw-bold mb-1">Multi-Device Recording Calendar &amp; Overlap Comparison</h3>
+                <p class="text-white-50 small mb-0">
+                    Every RedVox device keeps a fixed, consistent colour across time. Select devices by name,
+                    inspect zero / single / multi-device colour availability by date and hour, and compare overlapping
+                    recordings side-by-side with timestamp offset adjustment.
+                </p>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <button v-if="cal.latest_date" @click="jumpToDate(cal.latest_date)" class="btn btn-outline-light btn-sm fw-semibold">
+                    <i class="bi bi-skip-end-circle me-1"></i> Latest Data ({{ cal.latest_date }})
+                </button>
+                <a href="/devices/" class="btn btn-success btn-sm fw-semibold">
+                    <i class="bi bi-usb-plug me-1"></i> Sync / Import Files
+                </a>
+                <a href="/nextgen/" class="btn btn-primary btn-sm fw-semibold">
+                    <i class="bi bi-play-circle me-1"></i> Multi-Device Studio
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Fixed Colour-Coded Device Key & Filter Bar -->
+    <div class="card mb-3">
+        <div class="card-body py-2 px-3">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                <div class="small fw-bold text-uppercase text-muted">
+                    <i class="bi bi-palette me-1"></i> Device Colour Key (click to toggle &bull; click swatch to customise fixed colour)
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <input v-model="deviceSearch" @keyup.enter="loadCalendar()" type="text" class="form-control form-control-sm" style="width: 210px;" placeholder="Filter by device name...">
+                    <button @click="selectAllDevices()" class="btn btn-outline-secondary btn-sm">All</button>
+                    <button @click="clearDevices()" class="btn btn-outline-secondary btn-sm">None</button>
+                </div>
+            </div>
+            <div v-if="deviceKey.length === 0" class="small text-muted py-1">
+                No RedVox devices indexed yet. Import a folder or sync a phone on <a href="/devices/">USB / Phone Sync</a>.
+            </div>
+            <div v-else class="d-flex flex-wrap gap-2">
+                <div v-for="dev in deviceKey" :key="dev.id"
+                     class="key-chip"
+                     :class="{muted: hiddenStations.has(dev.station_id)}"
+                     :style="{borderColor: dev.color_hex}"
+                     @click="toggleStation(dev.station_id)">
+                    <label @click.stop class="mb-0 d-flex align-items-center" title="Change fixed device colour">
+                        <span class="key-swatch" :style="{backgroundColor: dev.color_hex}"></span>
+                        <input type="color" class="d-none" :value="dev.color_hex" @change="saveDeviceAppearance(dev, {color_hex: $event.target.value})">
+                    </label>
+                    <i class="bi" :class="dev.platform === 'ios' ? 'bi-apple' : 'bi-android2'"></i>
+                    <span class="fw-semibold">{{ dev.display_name }}</span>
+                    <span class="badge bg-secondary-subtle text-dark">{{ dev.packet_count }}</span>
+                    <button @click.stop="renameDevicePrompt(dev)" class="btn btn-link btn-sm p-0 text-muted" title="Rename device" style="font-size:0.72rem;">
+                        <i class="bi bi-pencil"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Calendar Navigation Bar -->
+    <div class="card mb-3">
+        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-2">
+                <button @click="shiftPeriod(-1)" class="btn btn-outline-secondary btn-sm"><i class="bi bi-chevron-left"></i></button>
+                <h5 class="mb-0 fw-bold" style="min-width: 190px; text-align:center;">
+                    <span v-if="viewMode === 'month'">{{ cal.month_name }} {{ cal.year }}</span>
+                    <span v-else-if="viewMode === 'week'">Week of {{ cal.days[0]?.date }}</span>
+                    <span v-else>{{ cal.anchor_date }}</span>
+                </h5>
+                <button @click="shiftPeriod(1)" class="btn btn-outline-secondary btn-sm"><i class="bi bi-chevron-right"></i></button>
+                <select v-if="cal.available_months && cal.available_months.length" class="form-select form-select-sm ms-2" style="width: 150px;" :value="currentYm" @change="jumpToYm($event.target.value)">
+                    <option value="">Jump to month...</option>
+                    <option v-for="ym in cal.available_months" :key="ym" :value="ym">{{ ym }}</option>
+                </select>
+            </div>
+            <div class="btn-group btn-group-sm">
+                <button class="btn" :class="viewMode === 'month' ? 'btn-primary' : 'btn-outline-secondary'" @click="setViewMode('month')">Month</button>
+                <button class="btn" :class="viewMode === 'week' ? 'btn-primary' : 'btn-outline-secondary'" @click="setViewMode('week')">Week</button>
+                <button class="btn" :class="viewMode === 'day' ? 'btn-primary' : 'btn-outline-secondary'" @click="setViewMode('day')">Day (24h)</button>
+            </div>
+        </div>
+        <div class="card-body">
+            <!-- Month / Week Grid -->
+            <div v-if="viewMode === 'month' || viewMode === 'week'">
+                <div class="cal-grid mb-1">
+                    <div class="cal-weekday" v-for="w in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']" :key="w">{{ w }}</div>
+                </div>
+                <div class="cal-grid">
+                    <div v-if="viewMode === 'month'" v-for="n in cal.first_weekday" :key="'pad-'+n" class="cal-cell empty"></div>
+                    <div v-for="d in cal.days" :key="d.date"
+                         class="cal-cell"
+                         :class="{selected: d.date === cal.anchor_date, 'no-data': d.packet_count === 0}"
+                         @click="selectDay(d.date)">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span class="fw-bold small">{{ d.day }}<span v-if="viewMode === 'week'" class="text-muted ms-1" style="font-size:0.68rem;">{{ d.date.slice(5,7) }}</span></span>
+                            <span v-if="d.has_overlap" class="badge bg-warning text-dark" style="font-size:0.6rem;" title="Multiple devices overlap on this day">
+                                {{ d.device_count }} OVLP
+                            </span>
+                            <span v-else-if="d.device_count === 1" class="badge" :style="{backgroundColor: d.devices[0].color_hex, color:'#fff', fontSize:'0.6rem'}">
+                                {{ d.packet_count }}
+                            </span>
+                            <span v-else-if="d.device_count > 1" class="badge bg-dark" style="font-size:0.6rem;">
+                                {{ d.device_count }} dev
+                            </span>
+                        </div>
+                        <div v-if="d.devices.length > 0">
+                            <div class="cal-strip" :title="d.devices.map(x => x.display_name + ' (' + x.count + ')').join(', ')">
+                                <div v-for="dev in d.devices" :key="dev.station_id"
+                                     class="cal-strip-seg"
+                                     :style="{backgroundColor: dev.color_hex, flexGrow: Math.max(1, dev.count)}"></div>
+                            </div>
+                            <!-- 24-hour micro-bar: shows exact hourly availability in fixed device colours -->
+                            <div class="cal-hour-grid" title="24-hour UTC presence (00–23)">
+                                <div v-for="h in 24" :key="h" class="cal-hour-tick" :style="hourTickStyle(d, h - 1)"></div>
+                            </div>
+                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                <span v-for="dev in d.devices.slice(0, 3)" :key="'dot-'+dev.station_id"
+                                      class="d-inline-block rounded-circle"
+                                      :style="{width:'7px', height:'7px', backgroundColor: dev.color_hex}"
+                                      :title="dev.display_name"></span>
+                                <span v-if="d.devices.length > 3" class="text-muted" style="font-size:0.6rem;">+{{ d.devices.length - 3 }}</span>
+                            </div>
+                        </div>
+                        <div v-else class="text-muted text-center" style="font-size:0.65rem;">—</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Selected Day 24-Hour Swimlane & Overlap Drill-Down -->
+    <div class="card mb-3" v-if="cal.selected_day">
+        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <span>
+                <i class="bi bi-clock-history me-1 text-primary"></i>
+                <strong>{{ cal.selected_day.date }} (UTC 00:00–24:00)</strong> &mdash;
+                {{ cal.selected_day.packet_count }} packet(s),
+                {{ (cal.selected_day.overlaps || []).length }} overlapping window(s)
+            </span>
+            <button v-if="(cal.selected_day.swimlanes || []).length >= 2 && (cal.selected_day.overlaps || []).length > 0"
+                    @click="compareOverlap(cal.selected_day.overlaps[0])"
+                    class="btn btn-warning btn-sm fw-semibold text-dark">
+                <i class="bi bi-layout-split me-1"></i> Compare Longest Overlap Side-by-Side
+            </button>
+        </div>
+        <div class="card-body">
+            <div v-if="(cal.selected_day.swimlanes || []).length === 0" class="text-muted small py-3 text-center">
+                No recordings on {{ cal.selected_day.date }} for the currently selected devices.
+            </div>
+            <div v-else>
+                <div class="d-flex justify-content-between text-muted mb-1" style="font-size:0.66rem; padding-left: 190px;">
+                    <span v-for="h in [0,3,6,9,12,15,18,21,24]" :key="h">{{ String(h).padStart(2,'0') }}:00</span>
+                </div>
+                <div v-for="lane in cal.selected_day.swimlanes" :key="lane.station_id" class="d-flex align-items-center gap-2 mb-2">
+                    <div class="small fw-semibold text-truncate" style="width: 180px; min-width: 180px;" :title="lane.display_name">
+                        <span class="key-swatch me-1" :style="{backgroundColor: lane.color_hex, width:'10px', height:'10px'}"></span>
+                        {{ lane.display_name }}
+                    </div>
+                    <div class="swim-track flex-grow-1">
+                        <div v-for="(ov, oi) in cal.selected_day.overlaps" :key="'ov-'+oi"
+                             class="swim-ov-band"
+                             :style="overlapBandStyle(ov, cal.selected_day.date)"></div>
+                        <div v-for="(sp, si) in lane.spans" :key="'sp-'+si"
+                             class="swim-bar"
+                             :style="{left: (sp.start_min / 14.4) + '%', width: Math.max(0.4, (sp.end_min - sp.start_min) / 14.4) + '%', backgroundColor: lane.color_hex}"
+                             :title="sp.filename + ' (' + sp.duration_s + 's)'"></div>
+                    </div>
+                </div>
+
+                <!-- Overlapping Windows List -->
+                <div v-if="(cal.selected_day.overlaps || []).length > 0" class="mt-3 pt-2 border-top">
+                    <h6 class="fw-bold small text-uppercase text-muted mb-2">Detected Multi-Device Overlapping Windows</h6>
+                    <div class="d-flex flex-wrap gap-2">
+                        <div v-for="(ov, idx) in cal.selected_day.overlaps" :key="idx" class="border rounded p-2 small d-flex align-items-center gap-2 bg-light">
+                            <div>
+                                <div class="fw-bold">{{ ov.start_iso.slice(11,19) }} &ndash; {{ ov.end_iso.slice(11,19) }} UTC ({{ ov.duration_s }}s)</div>
+                                <div class="d-flex flex-wrap gap-1 mt-1">
+                                    <span v-for="dv in ov.devices" :key="dv.station_id" class="badge" :style="{backgroundColor: dv.color_hex, color:'#fff'}">
+                                        {{ dv.display_name }}
+                                    </span>
+                                </div>
+                            </div>
+                            <button @click="compareOverlap(ov)" :disabled="compareBusy" class="btn btn-primary btn-sm">
+                                <i class="bi bi-layout-split me-1"></i> Compare
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Side-by-Side Overlapping Comparison & Timestamp Offset Adjustment -->
+    <div class="card mb-3" v-if="comparison">
+        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <span>
+                <i class="bi bi-layout-split text-warning me-1"></i>
+                <strong>Side-by-Side Overlap Comparison &amp; Analytics</strong>
+                <span class="small text-muted ms-2">{{ comparison.duration_s }}s @ {{ comparison.sample_rate_hz }} Hz</span>
+                <span v-if="comparison.truncated_to_180s" class="badge bg-info text-dark ms-1">First 180s previewed</span>
+            </span>
+            <div class="d-flex flex-wrap gap-2">
+                <button @click="toggleSyncPlay()" class="btn btn-success btn-sm fw-semibold">
+                    <i class="bi" :class="syncPlaying ? 'bi-pause-fill' : 'bi-play-fill'"></i> {{ syncPlaying ? 'Pause All' : 'Play All Synced' }}
+                </button>
+                <button @click="runCompare(true)" :disabled="compareBusy" class="btn btn-outline-primary btn-sm fw-semibold" title="Estimate FFT cross-correlation lag and shift timestamps automatically">
+                    <i class="bi bi-magic me-1"></i> Auto-Align Timestamps
+                </button>
+                <button @click="resetOffsets()" class="btn btn-outline-secondary btn-sm">Reset Offsets</button>
+                <a :href="mergedExportUrl" class="btn btn-outline-dark btn-sm">
+                    <i class="bi bi-download me-1"></i> Export Merged WAV
+                </a>
+                <a :href="'/nextgen/?tab=multidevice'" class="btn btn-outline-info btn-sm">Open Studio</a>
+            </div>
+        </div>
+        <div class="card-body">
+            <div class="row g-3">
+                <div v-for="(ch, idx) in comparison.channels" :key="ch.station_id" class="col-md-6">
+                    <div class="border rounded p-3 h-100" :style="{borderLeft: '5px solid ' + ch.color_hex}">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <div>
+                                <span class="badge" :style="{backgroundColor: ch.color_hex, color:'#fff'}">{{ ch.display_name }}</span>
+                                <span v-if="idx === 0" class="badge bg-secondary ms-1">Reference</span>
+                            </div>
+                            <span class="small text-muted">
+                                Est. Lag: <strong>{{ ch.estimated_lag_ms }} ms</strong> (r={{ ch.cross_corr }})
+                            </span>
+                        </div>
+                        <!-- Waveform Envelope SVG -->
+                        <svg class="wf-svg mb-2" viewBox="0 0 240 68" preserveAspectRatio="none">
+                            <rect v-for="(v, vi) in ch.waveform_env" :key="vi"
+                                  :x="vi * (240 / Math.max(1, ch.waveform_env.length))"
+                                  :y="34 - Math.min(32, v * 32 / Math.max(0.05, ch.peak))"
+                                  :width="Math.max(0.8, 240 / Math.max(1, ch.waveform_env.length) - 0.2)"
+                                  :height="Math.max(1.5, Math.min(64, v * 64 / Math.max(0.05, ch.peak)))"
+                                  :fill="ch.color_hex" />
+                        </svg>
+                        <audio :ref="el => setAudioRef(ch.station_id, el)" controls preload="none" :src="ch.stream_url" class="w-100 mb-2" style="height:34px;"></audio>
+                        <!-- Per-Device Timestamp Offset Adjustment -->
+                        <div class="d-flex align-items-center gap-2 small mb-2">
+                            <label class="text-muted text-nowrap mb-0">Offset (ms):</label>
+                            <input type="range" min="-5000" max="5000" step="10" class="form-range flex-grow-1"
+                                   :value="offsetsMs[ch.station_id] || 0"
+                                   @input="offsetsMs[ch.station_id] = Number($event.target.value)"
+                                   @change="runCompare(false)">
+                            <input type="number" step="10" class="form-control form-control-sm" style="width:82px;"
+                                   :value="offsetsMs[ch.station_id] || 0"
+                                   @change="offsetsMs[ch.station_id] = Number($event.target.value); runCompare(false)">
+                        </div>
+                        <div class="d-flex flex-wrap gap-2 small text-muted">
+                            <span>RMS: <strong>{{ ch.rms_db }} dB</strong></span>
+                            <span>Peak: <strong>{{ ch.peak }}</strong></span>
+                            <span>Dom. Freq: <strong>{{ ch.dominant_freq_hz }} Hz</strong></span>
+                            <span>Coverage: <strong>{{ Math.round(ch.coverage_ratio * 100) }}%</strong></span>
+                        </div>
+                        <div v-if="ch.transcripts && ch.transcripts.length" class="mt-2 p-2 bg-light rounded small">
+                            <strong>Transcript:</strong> {{ ch.transcripts.join(' | ') }}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Selected Day Packet Table -->
+    <div class="card" v-if="cal.selected_day && (cal.selected_day.packets || []).length > 0">
+        <div class="card-header">Packets Recorded on {{ cal.selected_day.date }}</div>
+        <div class="table-responsive">
+            <table class="table table-sm table-hover mb-0 small">
+                <thead>
+                    <tr>
+                        <th>Device</th>
+                        <th>Station ID</th>
+                        <th>Start (UTC)</th>
+                        <th>Duration</th>
+                        <th>Rate</th>
+                        <th>Source</th>
+                        <th>Filename</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="(p, pi) in cal.selected_day.packets" :key="pi">
+                        <td>
+                            <span class="badge" :style="{backgroundColor: p.device.color_hex, color:'#fff'}">{{ p.device.display_name }}</span>
+                        </td>
+                        <td>{{ p.station_id }}</td>
+                        <td>{{ p.start_iso.replace('T',' ').slice(0,19) }}</td>
+                        <td>{{ p.duration_s }}s</td>
+                        <td>{{ p.sample_rate_hz }} Hz</td>
+                        <td>{{ p.source }}</td>
+                        <td class="font-monospace">{{ p.filename }}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+{% endverbatim %}
+</div>
+
+<script src="https://unpkg.com/vue@3.4.31/dist/vue.global.prod.js"></script>
+<script>
+{% verbatim %}
+const { createApp } = Vue;
+createApp({
+    data() {
+        return {
+            viewMode: 'month',
+            year: null,
+            month: null,
+            anchorDate: '',
+            deviceSearch: '',
+            deviceKey: [],
+            hiddenStations: new Set(),
+            cal: { days: [], first_weekday: 0, available_months: [], selected_day: null },
+            activeOverlap: null,
+            offsetsMs: {},
+            comparison: null,
+            compareBusy: false,
+            syncPlaying: false,
+            _audioEls: {},
+        };
+    },
+    computed: {
+        currentYm() {
+            if (!this.cal.year || !this.cal.month) return '';
+            return `${String(this.cal.year).padStart(4,'0')}-${String(this.cal.month).padStart(2,'0')}`;
+        },
+        overlapDaysCount() {
+            return (this.cal.days || []).filter(d => d.has_overlap).length;
+        },
+        mergedExportUrl() {
+            if (!this.comparison) return '#';
+            const sids = this.comparison.channels.map(c => c.station_id).join(',');
+            return `/api/audio/multidevice/export_merged/?stations=${encodeURIComponent(sids)}&start=${this.comparison.start_s}&end=${this.comparison.end_s}&overlap_only=true&mix_mode=mono_mix`;
+        },
+    },
+    mounted() {
+        this.loadCalendar();
+    },
+    methods: {
+        setAudioRef(sid, el) {
+            if (el) this._audioEls[sid] = el;
+            else delete this._audioEls[sid];
+        },
+        colorForStation(sid) {
+            const dev = this.deviceKey.find(d => d.station_id === sid || (d.station_ids || []).includes(sid));
+            return dev ? dev.color_hex : '#64748b';
+        },
+        hourTickStyle(dayObj, hour) {
+            const sids = (dayObj.hours && dayObj.hours[String(hour)]) || [];
+            if (!sids.length) return {};
+            if (sids.length === 1) return { backgroundColor: this.colorForStation(sids[0]) };
+            const stops = sids.slice(0, 4).map((s, i) => {
+                const c = this.colorForStation(s);
+                const p0 = Math.round((i / Math.min(4, sids.length)) * 100);
+                const p1 = Math.round(((i + 1) / Math.min(4, sids.length)) * 100);
+                return `${c} ${p0}%, ${c} ${p1}%`;
+            }).join(', ');
+            return { background: `linear-gradient(180deg, ${stops})` };
+        },
+        overlapBandStyle(ov, dateStr) {
+            const d0 = Date.parse(dateStr + 'T00:00:00Z') / 1000;
+            const left = Math.max(0, ((ov.start_s - d0) / 86400) * 100);
+            const width = Math.max(0.5, Math.min(100 - left, ((ov.end_s - ov.start_s) / 86400) * 100));
+            return { left: left + '%', width: width + '%' };
+        },
+        async loadCalendar() {
+            const params = new URLSearchParams({ view: this.viewMode });
+            if (this.anchorDate) params.set('date', this.anchorDate);
+            else if (this.year && this.month) { params.set('year', this.year); params.set('month', this.month); }
+            if (this.deviceSearch.trim()) params.set('device_name', this.deviceSearch.trim());
+            const visible = this.deviceKey.filter(d => !this.hiddenStations.has(d.station_id)).map(d => d.station_id);
+            if (this.deviceKey.length > 0 && visible.length < this.deviceKey.length) {
+                params.set('stations', visible.length ? visible.join(',') : '__NONE__');
+            }
+            const r = await fetch('/api/calendar/data/?' + params.toString());
+            if (!r.ok) return;
+            const d = await r.json();
+            this.cal = d;
+            this.deviceKey = d.device_key || [];
+            this.year = d.year;
+            this.month = d.month;
+            this.anchorDate = d.anchor_date;
+        },
+        setViewMode(m) { this.viewMode = m; this.loadCalendar(); },
+        selectDay(ds) { this.anchorDate = ds; this.comparison = null; this.loadCalendar(); },
+        jumpToDate(ds) { this.anchorDate = ds; this.loadCalendar(); },
+        jumpToYm(ym) {
+            if (!ym) return;
+            const [y, m] = ym.split('-');
+            this.year = Number(y); this.month = Number(m); this.anchorDate = '';
+            this.loadCalendar();
+        },
+        shiftPeriod(delta) {
+            if (this.viewMode === 'month') {
+                const dt = new Date(Date.UTC(this.year || 2026, (this.month || 1) - 1 + delta, 1));
+                this.year = dt.getUTCFullYear();
+                this.month = dt.getUTCMonth() + 1;
+                this.anchorDate = '';
+            } else {
+                const step = this.viewMode === 'week' ? 7 : 1;
+                const dt = new Date(Date.parse((this.anchorDate || new Date().toISOString().slice(0,10)) + 'T00:00:00Z') + delta * step * 86400000);
+                this.anchorDate = dt.toISOString().slice(0, 10);
+            }
+            this.loadCalendar();
+        },
+        toggleStation(sid) {
+            if (this.hiddenStations.has(sid)) this.hiddenStations.delete(sid);
+            else this.hiddenStations.add(sid);
+            this.loadCalendar();
+        },
+        selectAllDevices() { this.hiddenStations.clear(); this.deviceSearch = ''; this.loadCalendar(); },
+        clearDevices() { this.deviceKey.forEach(d => this.hiddenStations.add(d.station_id)); this.loadCalendar(); },
+        async saveDeviceAppearance(dev, patch) {
+            await fetch(`/api/devices/registry/${dev.id}/`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(patch),
+            });
+            await this.loadCalendar();
+        },
+        renameDevicePrompt(dev) {
+            const name = prompt(`Enter a friendly name for ${dev.display_name}:`, dev.friendly_name || dev.display_name);
+            if (name !== null) this.saveDeviceAppearance(dev, { friendly_name: name });
+        },
+        async compareOverlap(ov) {
+            this.activeOverlap = ov;
+            this.offsetsMs = {};
+            ov.station_ids.forEach(s => { this.offsetsMs[s] = 0; });
+            await this.runCompare(false);
+        },
+        resetOffsets() {
+            Object.keys(this.offsetsMs).forEach(k => { this.offsetsMs[k] = 0; });
+            this.runCompare(false);
+        },
+        async runCompare(autoAlign) {
+            if (!this.activeOverlap) return;
+            this.compareBusy = true;
+            try {
+                const r = await fetch('/api/calendar/compare/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        stations: this.activeOverlap.station_ids,
+                        start_s: this.activeOverlap.start_s,
+                        end_s: this.activeOverlap.end_s,
+                        offsets_ms: this.offsetsMs,
+                        auto_align: Boolean(autoAlign),
+                    }),
+                });
+                const d = await r.json();
+                if (d.success) {
+                    this.comparison = d;
+                    this.offsetsMs = { ...(d.offsets_ms || {}) };
+                }
+            } finally { this.compareBusy = false; }
+        },
+        toggleSyncPlay() {
+            const els = Object.values(this._audioEls);
+            if (!els.length) return;
+            if (this.syncPlaying) {
+                els.forEach(e => e.pause());
+                this.syncPlaying = false;
+            } else {
+                els.forEach(e => { e.currentTime = 0; e.play().catch(() => {}); });
+                this.syncPlaying = true;
+            }
+        },
+    },
+}).mount('#cal-app');
+{% endverbatim %}
+</script>
+{% endblock %}

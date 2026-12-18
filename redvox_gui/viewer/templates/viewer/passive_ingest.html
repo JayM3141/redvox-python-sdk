@@ -136,6 +136,12 @@
                 <button @click="runDemoPipeline()" :disabled="busy" class="btn btn-outline-info btn-sm fw-semibold">
                     <i class="bi bi-stars me-1"></i> Run 2-Speaker 2026 Demo
                 </button>
+                <a href="/devices/" class="btn btn-outline-light btn-sm fw-semibold">
+                    <i class="bi bi-usb-plug-fill me-1"></i> USB / Phone Sync
+                </a>
+                <a href="/calendar/" class="btn btn-outline-warning btn-sm fw-semibold">
+                    <i class="bi bi-calendar3 me-1"></i> Data Calendar
+                </a>
             </div>
         </div>
         <div v-if="bannerMsg" class="alert mt-3 mb-0 py-2 px-3 small" :class="bannerError ? 'alert-danger' : 'alert-info'">
@@ -278,7 +284,9 @@
                         <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                             <span class="badge bg-dark">Station {{ pkt.station_id }}</span>
                             <span class="badge bg-secondary">{{ pkt.api_version }}</span>
-                            <span class="badge bg-info text-dark">{{ pkt.device_make }} {{ pkt.device_model }}</span>
+                            <span class="badge" :style="{backgroundColor: pkt.device_color || '#0dcaf0', color: '#fff'}">
+                                {{ pkt.device_display_name || (pkt.device_make + ' ' + pkt.device_model) }}
+                            </span>
                             <span class="badge bg-light text-dark border">{{ pkt.source }}</span>
                             <span class="small text-muted">
                                 <i class="bi bi-clock me-1"></i>{{ formatUtc(pkt.packet_start_utc) }} ({{ pkt.duration_s }}s)

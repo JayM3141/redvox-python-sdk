@@ -10,6 +10,7 @@ from . import views_enhancer
 from . import views_analysis
 from . import views_settings
 from . import views_ml_routing_memory
+from . import views_devices
 from . import openapi_spec
 
 urlpatterns = [
@@ -78,6 +79,30 @@ urlpatterns = [
     path('api/passive/packets/<int:packet_id>/', views_passive.api_passive_packet_detail, name='api_passive_packet_detail'),
     path('api/passive/packets/<int:packet_id>/artifact/<str:kind>/', views_passive.api_passive_packet_artifact, name='api_passive_packet_artifact'),
     path('api/passive/runs/', views_passive.api_passive_runs, name='api_passive_runs'),
+    path('devices/', views_devices.device_sync_view, name='device_sync'),
+    path('api/devices/status/', views_devices.api_devices_status, name='api_devices_status'),
+    path('api/devices/config/', views_devices.api_devices_config, name='api_devices_config'),
+    path('api/devices/scan/', views_devices.api_devices_scan, name='api_devices_scan'),
+    path('api/devices/sync/', views_devices.api_devices_sync, name='api_devices_sync'),
+    path('api/devices/item/<int:device_id>/', views_devices.api_device_item, name='api_device_item'),
+    path('api/devices/item/<int:device_id>/archive/', views_devices.api_device_archive_zip, name='api_device_archive_zip'),
+    path('api/devices/files/', views_devices.api_devices_files, name='api_devices_files'),
+    path('api/devices/wifi/connect/', views_devices.api_devices_wifi_connect, name='api_devices_wifi_connect'),
+    path('api/devices/wifi/disconnect/', views_devices.api_devices_wifi_disconnect, name='api_devices_wifi_disconnect'),
+    path('api/devices/check_hashes/', views_devices.api_devices_check_hashes, name='api_devices_check_hashes'),
+    path('api/devices/upload/', views_devices.api_devices_upload, name='api_devices_upload'),
+    path('api/devices/mark_deleted/', views_devices.api_devices_mark_deleted, name='api_devices_mark_deleted'),
+    path('api/devices/agent/download/', views_devices.api_devices_agent_download, name='api_devices_agent_download'),
+    path('api/devices/autolaunch/', views_devices.api_devices_autolaunch, name='api_devices_autolaunch'),
+    path('api/devices/fs/browse/', views_devices.api_devices_fs_browse, name='api_devices_fs_browse'),
+    path('api/devices/library/import/', views_devices.api_devices_library_import, name='api_devices_library_import'),
+    path('api/devices/library/sources/', views_devices.api_devices_library_sources, name='api_devices_library_sources'),
+    path('api/devices/library/sources/<int:source_id>/', views_devices.api_devices_library_source_detail, name='api_devices_library_source_detail'),
+    path('api/devices/registry/', views_devices.api_devices_registry, name='api_devices_registry'),
+    path('api/devices/registry/<int:device_id>/', views_devices.api_devices_registry_item, name='api_devices_registry_item'),
+    path('calendar/', views_devices.device_calendar_view, name='device_calendar'),
+    path('api/calendar/data/', views_devices.api_calendar_data, name='api_calendar_data'),
+    path('api/calendar/compare/', views_devices.api_calendar_compare, name='api_calendar_compare'),
     path('selective-studio/', views_selective.selective_studio_view, name='selective_studio'),
     path('api/selective/discover/', views_selective.api_selective_discover, name='api_selective_discover'),
     path('api/selective/pull_remote/', views_selective.api_selective_pull_remote, name='api_selective_pull_remote'),

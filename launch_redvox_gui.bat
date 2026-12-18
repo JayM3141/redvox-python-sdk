@@ -62,6 +62,7 @@ for %%D in (
     "%GUI_DIR%\media\data_windows"
     "%GUI_DIR%\media\passive_ingest"
     "%GUI_DIR%\media\inbox"
+    "%GUI_DIR%\media\usb_devices"
     "%GUI_DIR%\media\ml_models"
     "%GUI_DIR%\media\enhanced_audio"
     "%GUI_DIR%\media\analysis_sessions"
@@ -85,6 +86,8 @@ set "PYTHONPATH=%PROJECT_DIR%;%GUI_DIR%"
 set "DJANGO_DEBUG=True"
 set "DEBUG=1"
 set "PYTHONUNBUFFERED=1"
+set "REDVOX_PASSIVE_INGEST_ENABLED=1"
+set "REDVOX_DEVICE_SYNC_ENABLED=1"
 set "REDVOX_ML_MAX_RAM_MB=512"
 
 cd /d "%GUI_DIR%"
@@ -96,7 +99,7 @@ if errorlevel 1 (
 
 REM 4. Launch Django web server in a dedicated console window
 echo [INFO] Launching RedVox Django server on http://127.0.0.1:8000 ...
-start "RedVox Next-Gen Server (http://127.0.0.1:8000)" cmd /k "set PYTHONPATH=%PROJECT_DIR%;%GUI_DIR%&& set DEBUG=1&& set PYTHONUNBUFFERED=1&& cd /d ""%GUI_DIR%"" && ""%PYTHON_EXE%"" manage.py runserver 127.0.0.1:8000"
+start "RedVox Next-Gen Server (http://127.0.0.1:8000)" cmd /k "set PYTHONPATH=%PROJECT_DIR%;%GUI_DIR%&& set DEBUG=1&& set PYTHONUNBUFFERED=1&& set REDVOX_PASSIVE_INGEST_ENABLED=1&& set REDVOX_DEVICE_SYNC_ENABLED=1&& cd /d ""%GUI_DIR%"" && ""%PYTHON_EXE%"" manage.py runserver 127.0.0.1:8000"
 
 REM 5. Wait cleanly until /api/info/ responds HTTP 200 (up to 30 seconds)
 echo [INFO] Waiting for RedVox server to become ready...
@@ -118,6 +121,8 @@ echo   - 2D/3D Signal Analysis, Pose^&ENF: http://127.0.0.1:8000/analysis/
 echo   - Standalone Audio Enhancer (DSP): http://127.0.0.1:8000/audio-enhancer/
 echo   - Audio ^& Multi-Device Sync:       http://127.0.0.1:8000/nextgen/
 echo   - Passive Auto-Ingest Master Log:  http://127.0.0.1:8000/passive-ingest/
+echo   - USB / Phone Sync (Android^&iOS): http://127.0.0.1:8000/devices/
+echo   - Colour-Coded Data Calendar:      http://127.0.0.1:8000/calendar/
 echo   - Selective, RedPandas ^& AI PDF:   http://127.0.0.1:8000/selective-studio/
 echo   - ML, Voice, Plugins ^& Qiskit:     http://127.0.0.1:8000/ml-studio/
 echo   - 3D Vector-Tile Map ^& GIS:        http://127.0.0.1:8000/map/

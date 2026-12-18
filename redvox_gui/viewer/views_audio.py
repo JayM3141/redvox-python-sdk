@@ -63,7 +63,7 @@ def _parse_json_or_query(request) -> Dict[str, Any]:
     for k in request.GET:
         vals = request.GET.getlist(k)
         data[k] = vals if len(vals) > 1 else vals[0]
-    if request.method == "POST":
+    if request.method in ("POST", "PUT", "PATCH"):
         if request.content_type and "application/json" in request.content_type and request.body:
             try:
                 parsed = json.loads(request.body.decode("utf-8"))
@@ -257,7 +257,37 @@ def api_audio_catalog(request):
         items = audio_catalog.all_items()
         summary = audio_catalog.get_summary()
 
+    from .device_calendar_engine import build_station_color_map, get_unified_device_registry
     from .profile_settings import compute_data_driven_years, get_or_create_profile, serialize_profile
+
+    dev_name_q = (request.GET.get("device_name") or "").strip().lower()
+    if dev_name_q:
+        cmap_tmp = build_station_color_map()
+        items = [
+            m for m in items
+            if dev_name_q in " ".join([
+                m.station_id, m.make or "", m.model or "",
+                cmap_tmp.get(m.station_id, {}).get("display_name", ""),
+                cmap_tmp.get(m.station_id, {}).get("friendly_name", ""),
+            ]).lower()
+        ]
+        summary = audio_catalog.get_summary(items=items)
+
+    registry = get_unified_device_registry(ensure_all=False)
+    cmap = build_station_color_map()
+    for sd in summary.get("station_details") or []:
+        info = cmap.get(sd["station_id"])
+        if info:
+            sd["color_hex"] = info["color_hex"]
+            sd["display_name"] = info["display_name"]
+            sd["friendly_name"] = info["friendly_name"]
+            sd["device_id"] = info["id"]
+    for tr in summary.get("tracks") or []:
+        info = cmap.get(tr["station_id"])
+        if info:
+            tr["color_hex"] = info["color_hex"]
+            tr["device_display_name"] = info["display_name"]
+    summary["device_registry"] = registry
 
     prof = get_or_create_profile()
     prof_data = serialize_profile(prof)

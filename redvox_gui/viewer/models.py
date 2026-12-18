@@ -223,6 +223,7 @@ class ProcessedPacket(models.Model):
 
     # Aligned retained file paths (stored relative to MEDIA_ROOT for Docker/host portability)
     rdvxm_relpath = models.CharField(max_length=512, blank=True, default="")
+    external_source_path = models.CharField(max_length=1024, blank=True, default="")
     wav_relpath = models.CharField(max_length=512, blank=True, default="")
     sensors_json_relpath = models.CharField(max_length=512, blank=True, default="")
     transcript_json_relpath = models.CharField(max_length=512, blank=True, default="")
@@ -1120,5 +1121,313 @@ class MemorySyncLog(models.Model):
             "conflicts_resolved": int(self.conflicts_resolved),
             "bytes_transferred": int(self.bytes_transferred),
             "error_message": self.error_message,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+# =============================================================================================
+# USB / Wireless Mobile Device Auto-Sync Models (Android ADB, WebUSB, iOS, Watch Folders)
+# =============================================================================================
+
+
+DEFAULT_ANDROID_REMOTE_PATHS = [
+    "/sdcard/Android/data/io.redvox.InfraSoundRecorder/files",
+    "/sdcard/Android/data/io.redvox.InfraSoundRecorder",
+    "/sdcard/Download/RedVox",
+]
+
+DEFAULT_IOS_BUNDLE_IDS = [
+    "io.redvox.InfraSoundRecorder",
+    "io.redvox.RedVox",
+    "io.redvox.redvox",
+    "io.redvox.RedVoxRecorder",
+    "io.redvox.RedVoxIII",
+    "com.redvox.RedVox",
+]
+
+
+DEFAULT_ANDROID_REDVOX_PACKAGES = [
+    "io.redvox.InfraSoundRecorder",
+    "io.redvox.",
+    "redvox",
+]
+
+
+def _default_android_paths():
+    return list(DEFAULT_ANDROID_REMOTE_PATHS)
+
+
+def _default_android_redvox_packages():
+    return list(DEFAULT_ANDROID_REDVOX_PACKAGES)
+
+
+def _default_ios_bundles():
+    return list(DEFAULT_IOS_BUNDLE_IDS)
+
+
+class DeviceSyncConfig(models.Model):
+    """Singleton configuration for automatic Android (ADB/WebUSB), iOS, and watch-folder sync."""
+
+    config_key = models.CharField(max_length=32, unique=True, default="default")
+    enabled = models.BooleanField(default=True)
+    auto_pull_on_connect = models.BooleanField(default=True)
+    auto_ingest_into_passive = models.BooleanField(default=True)
+    delete_after_verified_pull = models.BooleanField(default=False)
+    min_file_age_seconds = models.PositiveIntegerField(default=25)
+    include_rdvxz = models.BooleanField(default=True)
+    poll_interval_seconds = models.PositiveIntegerField(default=15)
+    custom_extract_root = models.CharField(max_length=512, blank=True, default="")
+    android_remote_paths_json = models.JSONField(default=_default_android_paths)
+    android_tcp_targets_json = models.JSONField(default=list)
+    require_redvox_installed = models.BooleanField(default=True)
+    android_redvox_packages_json = models.JSONField(default=_default_android_redvox_packages)
+    auto_launch_on_connect = models.BooleanField(default=True)
+    adb_binary_path = models.CharField(max_length=512, blank=True, default="")
+    adb_server_host = models.CharField(max_length=255, blank=True, default="")
+    adb_server_port = models.PositiveIntegerField(default=5037)
+    ios_enabled = models.BooleanField(default=True)
+    ios_bundle_ids_json = models.JSONField(default=_default_ios_bundles)
+    watch_folders_json = models.JSONField(default=list)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Device Sync Configuration"
+
+    def to_dict(self) -> dict:
+        return {
+            "enabled": bool(self.enabled),
+            "auto_pull_on_connect": bool(self.auto_pull_on_connect),
+            "auto_ingest_into_passive": bool(self.auto_ingest_into_passive),
+            "delete_after_verified_pull": bool(self.delete_after_verified_pull),
+            "min_file_age_seconds": int(self.min_file_age_seconds),
+            "include_rdvxz": bool(self.include_rdvxz),
+            "poll_interval_seconds": int(self.poll_interval_seconds),
+            "custom_extract_root": self.custom_extract_root or "",
+            "android_remote_paths": list(self.android_remote_paths_json or DEFAULT_ANDROID_REMOTE_PATHS),
+            "android_tcp_targets": list(self.android_tcp_targets_json or []),
+            "require_redvox_installed": bool(self.require_redvox_installed),
+            "android_redvox_packages": list(self.android_redvox_packages_json or DEFAULT_ANDROID_REDVOX_PACKAGES),
+            "auto_launch_on_connect": bool(self.auto_launch_on_connect),
+            "adb_binary_path": self.adb_binary_path or "",
+            "adb_server_host": self.adb_server_host or "",
+            "adb_server_port": int(self.adb_server_port or 5037),
+            "ios_enabled": bool(self.ios_enabled),
+            "ios_bundle_ids": list(self.ios_bundle_ids_json or DEFAULT_IOS_BUNDLE_IDS),
+            "watch_folders": list(self.watch_folders_json or []),
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class ConnectedMobileDevice(models.Model):
+    """Per-device registry ensuring each Android/iOS handset gets its own isolated folder & history."""
+
+    device_uid = models.CharField(max_length=192, unique=True, db_index=True)
+    platform = models.CharField(max_length=24, default="android", db_index=True)
+    serial = models.CharField(max_length=128, db_index=True)
+    transport = models.CharField(max_length=32, default="adb_usb")
+    manufacturer = models.CharField(max_length=128, blank=True, default="")
+    model = models.CharField(max_length=128, blank=True, default="")
+    os_version = models.CharField(max_length=64, blank=True, default="")
+    friendly_name = models.CharField(max_length=160, blank=True, default="")
+    folder_name = models.CharField(max_length=192, db_index=True)
+    color_hex = models.CharField(max_length=16, blank=True, default="")
+    redvox_installed = models.BooleanField(null=True, blank=True)
+    redvox_packages_json = models.JSONField(default=list)
+    station_ids_json = models.JSONField(default=list)
+    connection_state = models.CharField(max_length=32, default="disconnected", db_index=True)
+    auto_sync = models.BooleanField(default=True)
+    delete_after_pull_override = models.BooleanField(null=True, blank=True)
+    total_files_pulled = models.PositiveIntegerField(default=0)
+    total_bytes_pulled = models.BigIntegerField(default=0)
+    total_files_deleted_remote = models.PositiveIntegerField(default=0)
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-last_seen_at", "platform", "folder_name"]
+
+    def display_label(self) -> str:
+        if self.friendly_name:
+            return self.friendly_name
+        hw = " ".join(p for p in (self.manufacturer, self.model) if p and p.lower() != "unknown")
+        return f"{hw} ({self.serial})" if hw else self.serial
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "device_uid": self.device_uid,
+            "platform": self.platform,
+            "serial": self.serial,
+            "transport": self.transport,
+            "manufacturer": self.manufacturer,
+            "model": self.model,
+            "os_version": self.os_version,
+            "friendly_name": self.friendly_name,
+            "display_label": self.display_label(),
+            "folder_name": self.folder_name,
+            "color_hex": self.color_hex or "",
+            "redvox_installed": self.redvox_installed,
+            "redvox_packages": list(self.redvox_packages_json or []),
+            "relative_folder": f"usb_devices/{self.platform}/{self.folder_name}",
+            "station_ids": list(self.station_ids_json or []),
+            "connection_state": self.connection_state,
+            "auto_sync": bool(self.auto_sync),
+            "delete_after_pull_override": self.delete_after_pull_override,
+            "total_files_pulled": int(self.total_files_pulled),
+            "total_bytes_pulled": int(self.total_bytes_pulled),
+            "total_files_deleted_remote": int(self.total_files_deleted_remote),
+            "last_seen_at": self.last_seen_at.isoformat() if self.last_seen_at else None,
+            "last_synced_at": self.last_synced_at.isoformat() if self.last_synced_at else None,
+            "last_error": self.last_error or "",
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class DeviceExtractedFile(models.Model):
+    """Audit & deduplication ledger for every RedVox packet pulled from a mobile device or watch folder."""
+
+    device = models.ForeignKey(ConnectedMobileDevice, on_delete=models.CASCADE, related_name="extracted_files")
+    remote_path = models.CharField(max_length=768)
+    filename = models.CharField(max_length=255, db_index=True)
+    remote_size_bytes = models.BigIntegerField(default=0)
+    remote_mtime_epoch = models.BigIntegerField(default=0)
+    sha256_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    local_relpath = models.CharField(max_length=768, blank=True, default="")
+    mirror_path = models.CharField(max_length=768, blank=True, default="")
+    station_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    processed_packet = models.ForeignKey(
+        ProcessedPacket,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="device_extractions",
+    )
+    status = models.CharField(max_length=32, default="pulled", db_index=True)
+    deleted_from_device = models.BooleanField(default=False)
+    deleted_from_device_at = models.DateTimeField(null=True, blank=True)
+    error_message = models.TextField(blank=True, default="")
+    pulled_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-pulled_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["device", "remote_path", "remote_size_bytes", "remote_mtime_epoch"],
+                name="uniq_device_remote_file_ver",
+            )
+        ]
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "device_id": self.device_id,
+            "device_uid": self.device.device_uid if self.device_id else "",
+            "device_label": self.device.display_label() if self.device_id else "",
+            "platform": self.device.platform if self.device_id else "",
+            "folder_name": self.device.folder_name if self.device_id else "",
+            "remote_path": self.remote_path,
+            "filename": self.filename,
+            "remote_size_bytes": int(self.remote_size_bytes),
+            "remote_mtime_epoch": int(self.remote_mtime_epoch),
+            "sha256_hash": self.sha256_hash,
+            "local_relpath": self.local_relpath,
+            "mirror_path": self.mirror_path,
+            "station_id": self.station_id,
+            "processed_packet_id": self.processed_packet_id,
+            "status": self.status,
+            "deleted_from_device": bool(self.deleted_from_device),
+            "deleted_from_device_at": self.deleted_from_device_at.isoformat() if self.deleted_from_device_at else None,
+            "error_message": self.error_message or "",
+            "pulled_at": self.pulled_at.isoformat() if self.pulled_at else None,
+        }
+
+
+class DeviceSyncRun(models.Model):
+    """Execution audit row for every device scan/pull cycle (ADB, WebUSB, iOS, watch folder, bridge)."""
+
+    device = models.ForeignKey(
+        ConnectedMobileDevice,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sync_runs",
+    )
+    platform = models.CharField(max_length=24, default="all", db_index=True)
+    trigger = models.CharField(max_length=32, default="auto_connect")
+    status = models.CharField(max_length=32, default="completed", db_index=True)
+    devices_seen = models.PositiveIntegerField(default=0)
+    files_discovered = models.PositiveIntegerField(default=0)
+    files_pulled = models.PositiveIntegerField(default=0)
+    files_ingested = models.PositiveIntegerField(default=0)
+    files_skipped_duplicate = models.PositiveIntegerField(default=0)
+    files_skipped_active = models.PositiveIntegerField(default=0)
+    files_deleted_remote = models.PositiveIntegerField(default=0)
+    files_failed = models.PositiveIntegerField(default=0)
+    bytes_transferred = models.BigIntegerField(default=0)
+    details = models.JSONField(default=dict)
+    error_message = models.TextField(blank=True, default="")
+    started_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-started_at"]
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "device_id": self.device_id,
+            "platform": self.platform,
+            "trigger": self.trigger,
+            "status": self.status,
+            "devices_seen": int(self.devices_seen),
+            "files_discovered": int(self.files_discovered),
+            "files_pulled": int(self.files_pulled),
+            "files_ingested": int(self.files_ingested),
+            "files_skipped_duplicate": int(self.files_skipped_duplicate),
+            "files_skipped_active": int(self.files_skipped_active),
+            "files_deleted_remote": int(self.files_deleted_remote),
+            "files_failed": int(self.files_failed),
+            "bytes_transferred": int(self.bytes_transferred),
+            "details": self.details or {},
+            "error_message": self.error_message or "",
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "completed_at": self.completed_at.isoformat() if self.completed_at else None,
+        }
+
+
+class ExternalLibrarySource(models.Model):
+    """Registered local filesystem directory scanned in-place (files stay at their original path)."""
+
+    root_path = models.CharField(max_length=1024, unique=True)
+    label = models.CharField(max_length=160, blank=True, default="")
+    enabled = models.BooleanField(default=True, db_index=True)
+    recursive = models.BooleanField(default=True)
+    last_scanned_at = models.DateTimeField(null=True, blank=True)
+    file_count = models.PositiveIntegerField(default=0)
+    total_bytes = models.BigIntegerField(default=0)
+    last_error = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-enabled", "label", "root_path"]
+
+    def to_dict(self) -> dict:
+        from pathlib import Path as _P
+
+        return {
+            "id": self.id,
+            "root_path": self.root_path,
+            "label": self.label or _P(self.root_path).name or self.root_path,
+            "enabled": bool(self.enabled),
+            "recursive": bool(self.recursive),
+            "exists": _P(self.root_path).is_dir(),
+            "last_scanned_at": self.last_scanned_at.isoformat() if self.last_scanned_at else None,
+            "file_count": int(self.file_count),
+            "total_bytes": int(self.total_bytes),
+            "last_error": self.last_error or "",
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }

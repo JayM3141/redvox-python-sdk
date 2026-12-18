@@ -646,6 +646,21 @@ def api_passive_packets(request):
     if station_id:
         qs = qs.filter(station_id=station_id)
 
+    device_name = (request.GET.get("device_name") or "").strip()
+    if device_name:
+        from .device_calendar_engine import get_unified_device_registry
+        dq = device_name.lower()
+        matched_sids = []
+        for dev in get_unified_device_registry(ensure_all=False):
+            hay = f"{dev['display_name']} {dev['friendly_name']} {dev['manufacturer']} {dev['model']} {dev['station_id']}".lower()
+            if dq in hay:
+                matched_sids.extend(dev["station_ids"] or [dev["station_id"]])
+        qs = qs.filter(
+            Q(device_make__icontains=device_name)
+            | Q(device_model__icontains=device_name)
+            | Q(station_id__in=matched_sids)
+        )
+
     year_raw = (request.GET.get("year") or "").strip()
     if year_raw and year_raw.lower() != "all":
         try:
@@ -679,7 +694,13 @@ def api_passive_packets(request):
     except ValueError:
         offset, limit = 0, 50
 
+    from .device_calendar_engine import build_station_color_map, get_unified_device_registry
+    cmap = build_station_color_map()
     items = [_serialize_packet_summary(p) for p in qs[offset : offset + limit]]
+    for it in items:
+        info = cmap.get(it["station_id"])
+        it["device_color"] = info["color_hex"] if info else "#64748b"
+        it["device_display_name"] = info["display_name"] if info else f"Station {it['station_id']}"
     all_stations = list(ProcessedPacket.objects.values_list("station_id", flat=True).distinct().order_by("station_id"))
     all_years = selectable_years(list(ProcessedPacket.objects.values_list("year", flat=True).distinct()))
     top_labels = list(
@@ -696,6 +717,7 @@ def api_passive_packets(request):
             "limit": limit,
             "packets": items,
             "stations": all_stations,
+            "device_registry": get_unified_device_registry(ensure_all=False),
             "years": all_years,
             "sound_labels": [row["label"] for row in top_labels],
         }
@@ -730,15 +752,30 @@ def api_passive_packet_artifact(request, packet_id: int, kind: str):
         return JsonResponse({"error": f"Unknown artifact kind '{kind}'."}, status=400)
 
     rel_path, content_type, default_attachment = rel_map[kind]
-    if not rel_path:
-        raise Http404(f"Artifact '{kind}' not available for packet {pkt.canonical_stem}.")
+    full_path: Optional[Path] = None
+    if rel_path:
+        m_root = media_root().resolve()
+        candidate = (m_root / rel_path).resolve()
+        try:
+            candidate.relative_to(m_root)
+            full_path = candidate
+        except ValueError:
+            raise Http404("Invalid artifact path.")
+    elif kind == "rdvxm" and getattr(pkt, "external_source_path", ""):
+        from .models import ExternalLibrarySource
 
-    m_root = media_root().resolve()
-    full_path = (m_root / rel_path).resolve()
-    try:
-        full_path.relative_to(m_root)
-    except ValueError:
-        raise Http404("Invalid artifact path.")
+        ext_cand = Path(pkt.external_source_path).resolve()
+        allowed_roots = [
+            Path(rp).resolve()
+            for rp in ExternalLibrarySource.objects.filter(enabled=True).values_list("root_path", flat=True)
+            if rp
+        ]
+        if any(ext_cand == r or r in ext_cand.parents for r in allowed_roots):
+            full_path = ext_cand
+        else:
+            raise Http404("External in-place artifact is outside registered library sources.")
+    else:
+        raise Http404(f"Artifact '{kind}' not available for packet {pkt.canonical_stem}.")
     if not full_path.exists():
         raise Http404(f"Artifact file missing on disk: {full_path.name}")
 

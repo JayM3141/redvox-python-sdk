@@ -37,6 +37,7 @@ jobs:
   verify-container:
     name: Build, Test (60+ Tests) & Live Smoke Test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -51,8 +52,8 @@ jobs:
           file: ./Dockerfile
           load: true
           tags: redvox-standalone-test:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=linux-amd64
+          cache-to: type=gha,scope=linux-amd64,mode=max
 
       - name: Run full Django, Multi-Device Audio & Passive Backend test suite inside container
         run: |
@@ -90,7 +91,7 @@ jobs:
           [ "$(docker inspect --format='{{.State.Health.Status}}' redvox_smoke)" = "healthy" ]
 
           echo "Verifying core UI & API endpoints..."
-          for path in "/" "/nextgen/" "/nextgen/spa/" "/audio-enhancer/" "/analysis/" "/passive-ingest/" "/selective-studio/" "/ml-studio/" "/map/" "/cloud/" "/settings/" "/accounts/login/" "/api/info/" "/api/profile/settings/" "/api/profile/available_years/" "/api/settings/account/" "/api/settings/2fa/" "/api/enhancer/plugins/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/api/selective/discover/" "/api/redpandas/master/" "/api/gis/spatial_data/" "/api/ml-studio/status/" "/api/ml-studio/finetune/catalog/" "/api/ml-studio/plugins/" "/api/ml-studio/quantum/status/" "/api/ml-studio/routing/index/" "/api/ml-studio/memory/status/" "/swagger/" "/swagger.json" "/redoc/"; do
+          for path in "/" "/nextgen/" "/nextgen/spa/" "/audio-enhancer/" "/analysis/" "/passive-ingest/" "/devices/" "/calendar/" "/selective-studio/" "/ml-studio/" "/map/" "/cloud/" "/settings/" "/accounts/login/" "/api/info/" "/api/profile/settings/" "/api/profile/available_years/" "/api/settings/account/" "/api/settings/2fa/" "/api/enhancer/plugins/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/api/devices/status/" "/api/devices/config/" "/api/devices/files/" "/api/devices/registry/" "/api/devices/autolaunch/" "/api/calendar/data/" "/api/selective/discover/" "/api/redpandas/master/" "/api/gis/spatial_data/" "/api/ml-studio/status/" "/api/ml-studio/finetune/catalog/" "/api/ml-studio/plugins/" "/api/ml-studio/quantum/status/" "/api/ml-studio/routing/index/" "/api/ml-studio/memory/status/" "/static/nextgen/assets/webusb-adb.js" "/swagger/" "/swagger.json" "/redoc/"; do
             code=$(curl -sS --max-time 30 -o /tmp/ci_get_body.txt -w "%{http_code}" "http://127.0.0.1:8000${path}")
             echo "GET ${path} -> HTTP ${code}"
             if [ "$code" != "200" ]; then
@@ -104,7 +105,14 @@ jobs:
           curl -fsS --max-time 30 http://127.0.0.1:8000/swagger.json -o /tmp/ci_swagger.json
           grep -q '"/api/analysis/interactive/"' /tmp/ci_swagger.json
           grep -q '"/api/settings/2fa/"' /tmp/ci_swagger.json
+          grep -q '"/api/devices/upload/"' /tmp/ci_swagger.json
           ! grep -q '"type": "basic"' /tmp/ci_swagger.json
+
+          # Verify bundled ADB & WebUSB ADB static engine + downloadable host bridge ZIP
+          docker exec redvox_smoke adb version
+          curl -fsS --max-time 30 http://127.0.0.1:8000/api/devices/status/ | grep -q '"adb_available": true'
+          curl -fsS --max-time 30 http://127.0.0.1:8000/api/devices/status/ | grep -q '"webusb_bundle_available": true'
+          curl -fsS --max-time 30 http://127.0.0.1:8000/api/devices/agent/download/ -o /tmp/ci_bridge.zip && test -s /tmp/ci_bridge.zip
 
           # Verify embedded Passive Ingest Daemon is actively running inside the standalone container
           curl -fsS --max-time 30 http://127.0.0.1:8000/api/passive/status/ | grep -q '"running": true'
@@ -157,17 +165,97 @@ jobs:
         run: docker rm -f redvox_smoke || true
 
   # ============================================================================
-  # 2. Continual Multi-Arch Publish to GHCR & Docker Hub
+  # 2. Fast Parallel Native Multi-Arch Builds (NO QEMU emulation!)
+  # ============================================================================
+  publish-arch:
+    name: Build & Push Native (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    needs: [verify-container]
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve registries & per-arch tag
+        id: reg
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
+          SHORT_SHA="${GITHUB_SHA::12}"
+          ARCH_TAG="arch-${{ matrix.arch }}-${SHORT_SHA}"
+          echo "repo_lower=${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          if [ -n "$DH_USER" ] && [ -n "$DH_TOKEN" ]; then
+            DH_LOWER=$(echo "${DH_USER}" | tr '[:upper:]' '[:lower:]')
+            echo "dh_enabled=true" >> "$GITHUB_OUTPUT"
+            echo "dh_lower=${DH_LOWER}" >> "$GITHUB_OUTPUT"
+            printf "tags<<EOF\n%s/%s:%s\n%s/redvox-python-sdk:%s\nEOF\n" \
+              "${GHCR_REGISTRY}" "${REPO_LOWER}" "${ARCH_TAG}" "${DH_LOWER}" "${ARCH_TAG}" >> "$GITHUB_OUTPUT"
+          else
+            echo "dh_enabled=false" >> "$GITHUB_OUTPUT"
+            echo "tags=${GHCR_REGISTRY}/${REPO_LOWER}:${ARCH_TAG}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.GHCR_REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub (when configured)
+        if: steps.reg.outputs.dh_enabled == 'true'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push native ${{ matrix.platform }} image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: true
+          tags: ${{ steps.reg.outputs.tags }}
+          cache-from: type=gha,scope=linux-${{ matrix.arch }}
+          cache-to: type=gha,scope=linux-${{ matrix.arch }},mode=max
+          provenance: false
+          sbom: false
+
+  # ============================================================================
+  # 3. Merge Native Multi-Arch Manifest Lists (GHCR + Docker Hub)
   # ============================================================================
   publish:
-    name: Publish Multi-Arch Image (GHCR + Docker Hub)
+    name: Publish Multi-Arch Manifest (GHCR + Docker Hub)
     runs-on: ubuntu-latest
-    needs: [verify-container]
+    timeout-minutes: 15
+    needs: [publish-arch]
     if: github.event_name != 'pull_request'
     permissions:
       contents: read
       packages: write
-      attestations: write
       id-token: write
 
     steps:
@@ -182,14 +270,12 @@ jobs:
         run: |
           if [ -n "$DH_USER" ] && [ -n "$DH_TOKEN" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "Docker Hub credentials detected: enabling Docker Hub multi-arch publish."
+            echo "dh_lower=$(echo "${DH_USER}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "Docker Hub publish disabled (user_set=$([ -n "$DH_USER" ] && echo yes || echo no), token_set=$([ -n "$DH_TOKEN" ] && echo yes || echo no))."
           fi
-
-      - name: Set up QEMU (for linux/arm64 multi-arch builds)
-        uses: docker/setup-qemu-action@v4
+          echo "repo_lower=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -226,20 +312,27 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0
 
-      - name: Build and push multi-arch unified image (linux/amd64, linux/arm64)
-        id: push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: true
-          sbom: true
+      - name: Merge linux/amd64 + linux/arm64 manifests and publish tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPO_LOWER="${{ steps.dockerhub_check.outputs.repo_lower }}"
+          SHORT_SHA="${{ steps.dockerhub_check.outputs.short_sha }}"
+
+          mapfile -t GHCR_ARGS < <(jq -r '.tags[] | select(startswith("ghcr.io/")) | ("-t", .)' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          echo "Publishing GHCR multi-arch manifest: ${GHCR_ARGS[*]}"
+          docker buildx imagetools create "${GHCR_ARGS[@]}" \
+            "${GHCR_REGISTRY}/${REPO_LOWER}:arch-amd64-${SHORT_SHA}" \
+            "${GHCR_REGISTRY}/${REPO_LOWER}:arch-arm64-${SHORT_SHA}"
+
+          if [ "${{ steps.dockerhub_check.outputs.enabled }}" = "true" ]; then
+            DH_LOWER="${{ steps.dockerhub_check.outputs.dh_lower }}"
+            mapfile -t DH_ARGS < <(jq -r --arg p "${DH_LOWER}/redvox-python-sdk:" '.tags[] | select(startswith($p)) | ("-t", .)' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+            echo "Publishing Docker Hub multi-arch manifest: ${DH_ARGS[*]}"
+            docker buildx imagetools create "${DH_ARGS[@]}" \
+              "${DH_LOWER}/redvox-python-sdk:arch-amd64-${SHORT_SHA}" \
+              "${DH_LOWER}/redvox-python-sdk:arch-arm64-${SHORT_SHA}"
+          fi
 
       - name: Sync README.md to Docker Hub description
         if: steps.dockerhub_check.outputs.enabled == 'true'
@@ -254,14 +347,12 @@ jobs:
       - name: Publish Job Summary
         run: |
           {
-            echo "## Unified RedVox Container Published"
+            echo "## Unified RedVox Multi-Arch Container Published (Native Runners)"
             echo ""
-            echo "- **Platforms**: \`linux/amd64\`, \`linux/arm64\`"
-            echo "- **Digest**: \`${{ steps.push.outputs.digest }}\`"
-            echo "- **GHCR Image**: \`ghcr.io/${{ github.repository }}:latest\`"
+            echo "- **Platforms**: \`linux/amd64\` (ubuntu-latest), \`linux/arm64\` (ubuntu-24.04-arm)"
+            echo "- **GHCR Image**: \`ghcr.io/${{ steps.dockerhub_check.outputs.repo_lower }}:latest\`"
+            echo "- **Bundled USB Tools**: \`adb\`, \`libimobiledevice-utils\` / \`ifuse\`, + browser WebUSB ADB (\`@yume-chan/adb\`)"
             if [ "${{ steps.dockerhub_check.outputs.enabled }}" = "true" ]; then
-              echo "- **Docker Hub**: Enabled & published (\`redvox-python-sdk:latest\`)."
-            else
-              echo "- **Docker Hub**: Skipped (add \`DOCKERHUB_USERNAME\` and \`DOCKERHUB_TOKEN\` under Repository Settings → Secrets and variables → Actions to auto-publish to Docker Hub as well)."
+              echo "- **Docker Hub**: Enabled & published (\`${{ steps.dockerhub_check.outputs.dh_lower }}/redvox-python-sdk:latest\`)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

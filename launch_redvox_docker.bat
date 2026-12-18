@@ -109,6 +109,8 @@ echo   - 2D/3D Signal Analysis, Pose^&ENF: http://localhost:8000/analysis/
 echo   - Standalone Audio Enhancer (DSP): http://localhost:8000/audio-enhancer/
 echo   - Audio ^& Multi-Device Sync:       http://localhost:8000/nextgen/
 echo   - Passive Auto-Ingest Master Log:  http://localhost:8000/passive-ingest/
+echo   - USB / Phone Sync (Android^&iOS): http://localhost:8000/devices/
+echo   - Colour-Coded Data Calendar:      http://localhost:8000/calendar/
 echo   - Selective, RedPandas ^& AI PDF:   http://localhost:8000/selective-studio/
 echo   - ML, Voice, Plugins ^& Qiskit:     http://localhost:8000/ml-studio/
 echo   - 3D Vector-Tile Map ^& GIS:        http://localhost:8000/map/

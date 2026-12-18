@@ -1,0 +1,1264 @@
+{% extends "viewer/base.html" %}
+{% load static %}
+{% block title %}USB &amp; Mobile Device Sync (Android &amp; iOS) | RedVox SDK GUI{% endblock %}
+{% block nav_devices %}active{% endblock %}
+{% block nav_version %}{{ sdk_version }}{% endblock %}
+{% block sdk_version %}{{ sdk_version }}{% endblock %}
+
+{% block content %}
+<style>
+    .dev-hero {
+        background: linear-gradient(135deg, #0b132b 0%, #102a43 52%, #0f3d3e 100%);
+        color: #f8fafc;
+        border-radius: 14px;
+        padding: 1.5rem 1.75rem;
+        box-shadow: 0 10px 28px rgba(11, 19, 43, 0.22);
+    }
+    .kpi-card {
+        border-radius: 12px;
+        border: 1px solid var(--rv-border, #e2e8f0);
+        background: var(--rv-card, #fff);
+        padding: 0.95rem 1.1rem;
+        height: 100%;
+    }
+    .kpi-val { font-size: 1.5rem; font-weight: 800; line-height: 1.15; }
+    .kpi-lbl { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; font-weight: 700; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+    .dot-green { background: #22c55e; box-shadow: 0 0 7px #22c55e; }
+    .dot-amber { background: #f59e0b; box-shadow: 0 0 7px #f59e0b; }
+    .dot-gray { background: #94a3b8; }
+    .dot-blue { background: #38bdf8; box-shadow: 0 0 7px #38bdf8; }
+    .drop-zone-dev {
+        border: 2px dashed var(--rv-border, #cbd5e1);
+        border-radius: 12px;
+        padding: 1.35rem;
+        text-align: center;
+        transition: border-color 0.15s, background 0.15s;
+        cursor: pointer;
+    }
+    .drop-zone-dev.dragover, .drop-zone-dev:hover {
+        border-color: var(--rv-accent, #e84855);
+        background: rgba(232, 72, 85, 0.05);
+    }
+    .mono-pill {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.75rem;
+        background: rgba(15, 23, 42, 0.08);
+        padding: 2px 7px;
+        border-radius: 6px;
+        word-break: break-all;
+    }
+    body.rv-dark-theme .mono-pill { background: rgba(255, 255, 255, 0.1); }
+    .log-box {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.76rem;
+        background: #0f172a;
+        color: #e2e8f0;
+        border-radius: 8px;
+        padding: 0.7rem 0.9rem;
+        max-height: 180px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+    }
+</style>
+
+<div id="device-sync-app">
+{% verbatim %}
+    <!-- Hero Banner -->
+    <div class="dev-hero mb-4">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+            <div>
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <span class="badge bg-info text-dark fw-bold">ALL-IN-ONE DEVICE SYNC</span>
+                    <span class="badge bg-dark border border-secondary">
+                        Mode: {{ modeLabel(caps.deployment_mode) }}
+                    </span>
+                    <span class="badge" :class="watcher.running ? 'bg-success' : 'bg-secondary'">
+                        <span class="dot" :class="watcher.running ? 'dot-green' : 'dot-gray'"></span>
+                        Watcher: {{ watcher.running ? (watcher.adb_tracker_active ? 'LIVE (ADB TRACK)' : 'ACTIVE') : 'IDLE' }}
+                    </span>
+                    <span class="badge" :class="caps.adb_available ? 'bg-success' : 'bg-secondary'">
+                        Bundled ADB: {{ caps.adb_available ? 'READY' : 'OFF' }}
+                    </span>
+                    <span class="badge" :class="webusbSupported ? 'bg-primary' : 'bg-secondary'">
+                        Browser WebUSB: {{ webusbSupported ? 'READY (NO INSTALL)' : 'USE CHROME/EDGE' }}
+                    </span>
+                </div>
+                <h3 class="fw-bold mb-1">USB &amp; Wireless Phone Auto-Sync (Android &amp; Apple iOS)</h3>
+                <p class="text-white-50 small mb-0">
+                    Plug in one or multiple Android or iOS devices without mixing recordings. Each handset is isolated into its own
+                    <code>usb_devices/&lt;platform&gt;/&lt;Make&gt;_&lt;Model&gt;_&lt;Serial&gt;/</code> folder, deduplicated by SHA-256 &amp;
+                    <code>(station_id, timestamp)</code>, and fed straight into the Passive Auto-Ingest pipeline (WAV, sensors, transcription &amp; diarization).
+                </p>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <button @click="scanServerDevices()" :disabled="busy" class="btn btn-outline-light btn-sm fw-semibold">
+                    <i class="bi bi-search me-1"></i> Scan Devices
+                </button>
+                <button @click="syncServerDevices()" :disabled="busy" class="btn btn-success btn-sm fw-semibold">
+                    <i class="bi bi-arrow-repeat me-1"></i> Sync All Now
+                </button>
+                <a href="/passive-ingest/" class="btn btn-primary btn-sm fw-semibold">
+                    <i class="bi bi-database-check me-1"></i> Master Ingest Log
+                </a>
+            </div>
+        </div>
+        <div v-if="bannerMsg" class="alert mt-3 mb-0 py-2 px-3 small" :class="bannerError ? 'alert-danger' : 'alert-info'">
+            {{ bannerMsg }}
+        </div>
+    </div>
+
+    <!-- KPI Row -->
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Registered Devices</div>
+                <div class="kpi-val">{{ totals.devices_total }}</div>
+                <div class="small text-muted">{{ totals.android_devices }} Android &bull; {{ totals.ios_devices }} iOS</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Connected Now</div>
+                <div class="kpi-val text-success">{{ totals.devices_connected + pairedWebUsb.length }}</div>
+                <div class="small text-muted">{{ totals.devices_connected }} server &bull; {{ pairedWebUsb.length }} WebUSB</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Files Extracted</div>
+                <div class="kpi-val">{{ totals.files_pulled }}</div>
+                <div class="small text-muted">Raw per-device archive</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Ingested to DB</div>
+                <div class="kpi-val text-primary">{{ totals.files_ingested }}</div>
+                <div class="small text-muted">WAV + Transcript + ML</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Duplicates Skipped</div>
+                <div class="kpi-val">{{ totals.files_duplicate }}</div>
+                <div class="small text-muted">Zero double transcripts</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+            <div class="kpi-card">
+                <div class="kpi-lbl">Data Transferred</div>
+                <div class="kpi-val">{{ formatBytes(totals.total_bytes_pulled) }}</div>
+                <div class="small text-muted">Cleaned: {{ totals.files_deleted_remote }}</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tabs -->
+    <ul class="nav nav-pills mb-3 gap-2">
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: activeTab === 'connect'}" @click="activeTab = 'connect'">
+                <i class="bi bi-usb-plug me-1"></i> Connect &amp; Sync (Zero-Install)
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: activeTab === 'import'}" @click="activeTab = 'import'; loadLibrarySources()">
+                <i class="bi bi-folder-symlink me-1"></i> Import / Move Folder (G:\...)
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: activeTab === 'devices'}" @click="activeTab = 'devices'">
+                <i class="bi bi-phone me-1"></i> Devices &amp; Per-Device Folders ({{ devices.length }})
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: activeTab === 'files'}" @click="activeTab = 'files'">
+                <i class="bi bi-files me-1"></i> Extracted Files &amp; Audit Log ({{ recentFiles.length }})
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" :class="{active: activeTab === 'settings'}" @click="activeTab = 'settings'">
+                <i class="bi bi-gear me-1"></i> Paths, Safety &amp; Watch Folders
+            </button>
+        </li>
+    </ul>
+
+    <!-- TAB 1: Zero-Install Connect & Sync -->
+    <div v-if="activeTab === 'connect'" class="row g-3">
+        <!-- Android Browser WebUSB ADB -->
+        <div class="col-lg-6">
+            <div class="card h-100">
+                <div class="card-header d-flex align-items-center justify-content-between">
+                    <span><i class="bi bi-android2 text-success me-2"></i>Android — Direct Browser USB (WebUSB ADB)</span>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle">No ADB Install</span>
+                </div>
+                <div class="card-body">
+                    <p class="small text-muted mb-3">
+                        Works directly in <strong>Chrome, Edge, or Brave</strong> over <strong>Railway HTTPS</strong>,
+                        <strong>Docker (<code>localhost</code>)</strong>, or local Python — no <code>adb</code> install needed on your laptop.
+                        Pair each phone once; re-plugging triggers auto-sync while this page is open.
+                    </p>
+                    <div v-if="!webusbSupported" class="alert alert-warning py-2 small">
+                        <i class="bi bi-exclamation-triangle me-1"></i>
+                        WebUSB requires a Chromium browser (Chrome/Edge/Brave) on <code>https://</code> or <code>http://localhost</code>.
+                        On this browser, use <strong>Folder / Files Sync</strong> on the right or <strong>Server-Side ADB</strong> below.
+                    </div>
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <button @click="pairWebUsbDevice()" :disabled="!webusbSupported || webusbBusy" class="btn btn-success btn-sm fw-semibold">
+                            <i class="bi bi-plus-circle me-1"></i> Connect &amp; Pair Android Phone
+                        </button>
+                        <button @click="refreshPairedWebUsb()" :disabled="!webusbSupported || webusbBusy" class="btn btn-outline-secondary btn-sm">
+                            <i class="bi bi-arrow-clockwise me-1"></i> Refresh
+                        </button>
+                        <button v-if="pairedWebUsb.length > 0" @click="syncAllPairedWebUsb()" :disabled="webusbBusy" class="btn btn-primary btn-sm">
+                            <i class="bi bi-cloud-arrow-up me-1"></i> Sync All Paired ({{ pairedWebUsb.length }})
+                        </button>
+                    </div>
+                    <div class="d-flex flex-wrap gap-3 mb-3 small">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="chkAutoWebUsb" v-model="webusbAutoSync">
+                            <label class="form-check-label" for="chkAutoWebUsb">Auto-pull when a paired phone is plugged in</label>
+                        </div>
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="chkDelWebUsb" v-model="webusbDeleteAfter">
+                            <label class="form-check-label text-danger fw-semibold" for="chkDelWebUsb">
+                                Delete from phone after verified SHA-256 ingest
+                            </label>
+                        </div>
+                    </div>
+
+                    <div v-if="pairedWebUsb.length === 0" class="p-3 bg-light rounded small text-muted mb-2">
+                        No paired WebUSB Android phones detected yet. Enable <strong>USB Debugging</strong> on your phone, plug it in, and click
+                        <strong>Connect &amp; Pair Android Phone</strong>. (If a local <code>adb.exe</code> daemon is running on your laptop, either use
+                        Server-Side ADB below or run <code>adb kill-server</code> once.)
+                    </div>
+                    <div v-else class="list-group mb-2">
+                        <div v-for="p in pairedWebUsb" :key="p.serial" class="list-group-item d-flex align-items-center justify-content-between gap-2">
+                            <div>
+                                <div class="fw-semibold small">
+                                    <span class="dot dot-green"></span>{{ p.name }}
+                                </div>
+                                <div class="mono-pill mt-1">Serial: {{ p.serial }}</div>
+                            </div>
+                            <button @click="syncSingleWebUsb(p)" :disabled="webusbBusy" class="btn btn-outline-success btn-sm">
+                                <i class="bi bi-download me-1"></i> Pull &amp; Ingest
+                            </button>
+                        </div>
+                    </div>
+
+                    <div v-if="webusbProgress.total > 0" class="progress my-2" style="height: 8px;">
+                        <div class="progress-bar progress-bar-striped progress-bar-animated bg-success"
+                             :style="{width: Math.round((webusbProgress.current / webusbProgress.total) * 100) + '%'}"></div>
+                    </div>
+                    <div v-if="webusbLog.length > 0" class="log-box mt-2">{{ webusbLog.join('\n') }}</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Apple iOS & Cross-Platform Folder / Files Sync -->
+        <div class="col-lg-6">
+            <div class="card h-100">
+                <div class="card-header d-flex align-items-center justify-content-between">
+                    <span><i class="bi bi-apple me-2"></i>Apple iOS &amp; Any-Device Folder / Files Sync</span>
+                    <span class="badge bg-secondary-subtle text-dark border">iOS &bull; Android &bull; Safari</span>
+                </div>
+                <div class="card-body">
+                    <p class="small text-muted mb-2">
+                        Apple restricts browser WebUSB access to iPhones, so iOS recordings sync cleanly in one click via
+                        <strong>Folder Sync</strong> (macOS Finder, iCloud Drive, Windows Apple Devices/iTunes, MTP, SD card) or
+                        directly from the <strong>iPhone / iPad Safari Files app</strong> (<em>On My iPhone &rarr; RedVox</em>).
+                        Each packet's internal hardware &amp; station ID automatically separates devices into their own folders.
+                    </p>
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold mb-1">Optional Device Label (e.g. "East Corner iPhone")</label>
+                        <input v-model="folderDeviceLabel" type="text" class="form-control form-control-sm" placeholder="Leave blank to auto-detect Make / Model / Station ID">
+                    </div>
+                    <div class="drop-zone-dev mb-3"
+                         :class="{dragover: isDragging}"
+                         @dragover.prevent="isDragging = true"
+                         @dragleave.prevent="isDragging = false"
+                         @drop.prevent="onDropFiles($event)"
+                         @click="$refs.multiFileInput.click()">
+                        <i class="bi bi-folder-symlink fs-2 text-primary d-block mb-1"></i>
+                        <div class="fw-semibold small">Drop <code>.rdvxm</code> / <code>.rdvxz</code> files or click to select</div>
+                        <div class="small text-muted">SHA-256 pre-check skips already-synced files before uploading</div>
+                    </div>
+                    <input ref="multiFileInput" type="file" multiple accept=".rdvxm,.rdvxz" class="d-none" @change="onPickFiles($event, 'ios_files_upload')">
+                    <input ref="webkitDirInput" type="file" webkitdirectory directory multiple class="d-none" @change="onPickFiles($event, 'browser_folder')">
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <button v-if="dirPickerSupported" @click="pickDirectoryModern()" :disabled="folderBusy" class="btn btn-primary btn-sm fw-semibold">
+                            <i class="bi bi-folder2-open me-1"></i> Sync Folder (Chrome/Edge)
+                        </button>
+                        <button @click="$refs.webkitDirInput.click()" :disabled="folderBusy" class="btn btn-outline-primary btn-sm fw-semibold">
+                            <i class="bi bi-folder-plus me-1"></i> Pick Folder (Any Browser)
+                        </button>
+                        <button @click="$refs.multiFileInput.click()" :disabled="folderBusy" class="btn btn-outline-dark btn-sm">
+                            <i class="bi bi-phone me-1"></i> iPhone / iPad Files App
+                        </button>
+                    </div>
+                    <div v-if="folderProgress" class="alert alert-info py-2 px-3 small mb-2">{{ folderProgress }}</div>
+
+                    <details class="small border rounded p-2 bg-light">
+                        <summary class="fw-semibold" style="cursor:pointer;">
+                            <i class="bi bi-lightning-charge text-warning me-1"></i> One-Tap Apple Shortcuts Automation (iPhone / iPad)
+                        </summary>
+                        <div class="mt-2 text-muted">
+                            In the iOS <strong>Shortcuts</strong> app, create a shortcut (or <em>"When iPhone is connected to power"</em> automation):
+                            <ol class="mb-2 ps-3">
+                                <li><strong>Get Contents of Folder</strong> &rarr; <em>On My iPhone / RedVox</em></li>
+                                <li><strong>Get Contents of URL</strong> &rarr; Method <code>POST</code>, Request Body <code>Form</code>, add File field <code>files</code> + Text <code>platform=ios</code> + <code>transport=ios_files_upload</code></li>
+                            </ol>
+                            <div class="input-group input-group-sm">
+                                <input type="text" class="form-control font-monospace" readonly :value="serverUrl + '/api/devices/upload/'">
+                                <button @click="copyText(serverUrl + '/api/devices/upload/')" class="btn btn-outline-secondary" type="button">Copy URL</button>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+            </div>
+        </div>
+
+        <!-- Server-Side Bundled ADB (USB & Wi-Fi), iOS & Optional Host Bridge -->
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <span><i class="bi bi-hdd-network me-2 text-info"></i>Server-Side Bundled ADB (USB &amp; Wi-Fi), iOS USB &amp; Host Bridge</span>
+                    <div class="d-flex flex-wrap gap-1">
+                        <span class="badge" :class="caps.adb_available ? 'bg-success' : 'bg-secondary'">adb: {{ caps.adb_available ? 'bundled' : 'missing' }}</span>
+                        <span class="badge" :class="caps.ios_idevice_id ? 'bg-success' : 'bg-secondary'">libimobiledevice: {{ caps.ios_idevice_id ? 'bundled' : 'missing' }}</span>
+                        <span class="badge" :class="caps.ios_pymobiledevice3 ? 'bg-success' : 'bg-secondary'">pymobiledevice3: {{ caps.ios_pymobiledevice3 ? 'ready' : 'optional' }}</span>
+                        <span class="badge" :class="caps.has_dev_bus_usb ? 'bg-success' : 'bg-secondary'">/dev/bus/usb: {{ caps.has_dev_bus_usb ? 'visible' : 'not mounted' }}</span>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-5">
+                            <h6 class="fw-bold small text-uppercase text-muted">ADB over Wi-Fi (Cable-Free Android)</h6>
+                            <p class="small text-muted mb-2">
+                                Connect any Android phone on the same LAN using Wireless Debugging or <code>adb tcpip 5555</code>.
+                            </p>
+                            <div class="input-group input-group-sm mb-2">
+                                <input v-model="wifiTarget" @keyup.enter="connectWifi()" type="text" class="form-control font-monospace" placeholder="192.168.1.42:5555">
+                                <button @click="connectWifi()" :disabled="!caps.adb_available || busy" class="btn btn-primary">Connect</button>
+                            </div>
+                            <div class="d-flex flex-wrap gap-1">
+                                <span v-for="t in (config.android_tcp_targets || [])" :key="t" class="badge bg-dark d-inline-flex align-items-center gap-1">
+                                    {{ t }}
+                                    <button @click="disconnectWifi(t)" type="button" class="btn-close btn-close-white" style="font-size:0.55rem;"></button>
+                                </span>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <h6 class="fw-bold small text-uppercase text-muted">Linux Docker Direct USB Passthrough</h6>
+                            <p class="small text-muted mb-2">
+                                Both <code>adb</code> and <code>libimobiledevice-utils</code> / <code>ifuse</code> are bundled inside the Docker image. On Linux hosts, pass USB straight through:
+                            </p>
+                            <pre class="mb-0 py-2 px-2" style="font-size:0.72rem;">docker run -d --privileged -p 8000:8000 \
+  -v /dev/bus/usb:/dev/bus/usb \
+  -v /var/run/usbmuxd:/var/run/usbmuxd \
+  -v redvox_data:/data \
+  jaymcarthur510/redvox-python-sdk:latest</pre>
+                        </div>
+                        <div class="col-md-3">
+                            <h6 class="fw-bold small text-uppercase text-muted">Auto-Launch &amp; Host Bridge</h6>
+                            <p class="small text-muted mb-2">
+                                Automatically start ADB, launch RedVox, and extract <code>.rdvxm</code> files the moment an Android phone <strong>with RedVox installed</strong> is plugged in (other phones are ignored).
+                            </p>
+                            <div v-if="autolaunch.supported" class="mb-2">
+                                <div class="small mb-1">
+                                    Status:
+                                    <span class="badge" :class="autolaunch.installed ? 'bg-success' : 'bg-secondary'">
+                                        {{ autolaunch.installed ? 'INSTALLED' : 'NOT INSTALLED' }}
+                                    </span>
+                                    <span v-if="autolaunch.running" class="badge bg-info text-dark ms-1">RUNNING</span>
+                                </div>
+                                <button v-if="!autolaunch.installed" @click="toggleAutolaunch('install')" :disabled="busy" class="btn btn-success btn-sm w-100 mb-1">
+                                    <i class="bi bi-power me-1"></i> Enable Auto-Launch at Logon
+                                </button>
+                                <button v-else @click="toggleAutolaunch('uninstall')" :disabled="busy" class="btn btn-outline-danger btn-sm w-100 mb-1">
+                                    <i class="bi bi-x-circle me-1"></i> Disable Auto-Launch
+                                </button>
+                            </div>
+                            <a href="/api/devices/agent/download/" class="btn btn-outline-primary btn-sm w-100 mb-1">
+                                <i class="bi bi-file-earmark-zip me-1"></i> Download Bridge + Auto-Launch ZIP
+                            </a>
+                            <a href="/calendar/" class="btn btn-outline-dark btn-sm w-100">
+                                <i class="bi bi-calendar3 me-1"></i> Open Colour-Coded Calendar
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB: Import / Move / Scan-in-Place Local Filesystem -->
+    <div v-if="activeTab === 'import'">
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <div class="card h-100">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-hdd me-1 text-primary"></i> Browse Local / Mapped Drive (e.g. <code>G:\My Drive\RedVox\</code>)</span>
+                        <button @click="browseFs('')" class="btn btn-outline-secondary btn-sm">Drives</button>
+                    </div>
+                    <div class="card-body small">
+                        <div class="input-group input-group-sm mb-2">
+                            <input v-model="fsPathInput" @keyup.enter="browseFs(fsPathInput)" type="text" class="form-control font-monospace" placeholder="G:\My Drive\RedVox\">
+                            <button @click="browseFs(fsPathInput)" class="btn btn-outline-primary">Open</button>
+                            <button v-if="fs.current_path" @click="addImportPath(fs.current_path)" class="btn btn-success" title="Add this entire folder recursively">+ Add Folder</button>
+                        </div>
+                        <div v-if="fs.error" class="alert alert-warning py-2">{{ fs.error }}</div>
+                        <div v-else style="max-height: 290px; overflow-y: auto;" class="border rounded">
+                            <div class="list-group list-group-flush">
+                                <button v-if="fs.current_path" @click="browseFs(fs.parent_path)" class="list-group-item list-group-item-action py-1">
+                                    <i class="bi bi-arrow-up-short"></i> .. (Parent)
+                                </button>
+                                <div v-for="d in fs.directories" :key="d.path" class="list-group-item d-flex justify-content-between align-items-center py-1">
+                                    <a href="#" @click.prevent="browseFs(d.path)" class="text-decoration-none text-truncate">
+                                        <i class="bi bi-folder-fill text-warning me-1"></i>{{ d.name }}
+                                    </a>
+                                    <button @click="addImportPath(d.path)" class="btn btn-outline-success btn-sm py-0 px-2">+ Add</button>
+                                </div>
+                                <div v-for="f in fs.files" :key="f.path" class="list-group-item d-flex justify-content-between align-items-center py-1">
+                                    <span class="font-monospace text-truncate"><i class="bi bi-file-earmark-music text-info me-1"></i>{{ f.name }}</span>
+                                    <button @click="addImportPath(f.path)" class="btn btn-outline-primary btn-sm py-0 px-2">+ File</button>
+                                </div>
+                                <div v-if="!fs.directories.length && !fs.files.length && !fs.error" class="list-group-item text-muted text-center py-3">
+                                    Click <strong>Drives</strong> or type a folder path like <code>G:\My Drive\RedVox\</code>.
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="card h-100">
+                    <div class="card-header"><i class="bi bi-folder-symlink me-1 text-success"></i> Move / Copy / Scan-in-Place Options</div>
+                    <div class="card-body small">
+                        <label class="form-label fw-semibold">Selected Folders &amp;/or Individual <code>.rdvxm</code> Files (one per line)</label>
+                        <textarea v-model="impPathsText" rows="4" class="form-control form-control-sm font-monospace mb-2" placeholder="G:\My Drive\RedVox&#10;D:\Field\1637681016_1791672447852734.rdvxm"></textarea>
+                        <div class="mb-2">
+                            <label class="form-label fw-semibold d-block">Operation Mode</label>
+                            <div class="btn-group btn-group-sm w-100">
+                                <button class="btn" :class="impMode === 'move' ? 'btn-primary' : 'btn-outline-secondary'" @click="impMode = 'move'">
+                                    <i class="bi bi-box-arrow-in-right me-1"></i> Move to Central Archive
+                                </button>
+                                <button class="btn" :class="impMode === 'copy' ? 'btn-primary' : 'btn-outline-secondary'" @click="impMode = 'copy'">
+                                    <i class="bi bi-files me-1"></i> Copy to Central Archive
+                                </button>
+                                <button class="btn" :class="impMode === 'scan_in_place' ? 'btn-primary' : 'btn-outline-secondary'" @click="impMode = 'scan_in_place'">
+                                    <i class="bi bi-search me-1"></i> Scan &amp; Cache in Place
+                                </button>
+                            </div>
+                            <div class="text-muted mt-1" style="font-size:0.75rem;">
+                                Files are separated by device and sorted chronologically into <code>passive_ingest/&lt;Device&gt;/&lt;YYYY&gt;/&lt;MM&gt;/&lt;DD&gt;/&lt;HH&gt;/</code> using internal metadata (or filename Unix timestamp). Duplicates are detected by SHA-256 &amp; <code>(station_id, timestamp)</code> even if renamed.
+                            </div>
+                        </div>
+                        <div class="d-flex flex-wrap gap-3 mb-3">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" v-model="impRecursive" id="chkImpRec">
+                                <label class="form-check-label" for="chkImpRec">Scan subfolders recursively</label>
+                            </div>
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" v-model="impIngest" id="chkImpIng">
+                                <label class="form-check-label" for="chkImpIng">Ingest (WAV + sensors + transcript)</label>
+                            </div>
+                            <div class="form-check form-switch" v-if="impMode === 'move'">
+                                <input class="form-check-input" type="checkbox" v-model="impDelDup" id="chkImpDelDup">
+                                <label class="form-check-label text-danger" for="chkImpDelDup">Delete source if byte-identical SHA-256 duplicate</label>
+                            </div>
+                        </div>
+                        <div class="d-flex gap-2">
+                            <button @click="runLibraryImport(true)" :disabled="impBusy || !impPathsText.trim()" class="btn btn-outline-primary btn-sm fw-semibold">
+                                <i class="bi bi-eye me-1"></i> Dry-Run Preview
+                            </button>
+                            <button @click="runLibraryImport(false)" :disabled="impBusy || !impPathsText.trim()" class="btn btn-success btn-sm fw-semibold">
+                                <i class="bi bi-play-fill me-1"></i> Run {{ impMode === 'move' ? 'Move' : (impMode === 'copy' ? 'Copy' : 'Scan in Place') }}
+                            </button>
+                        </div>
+                        <div v-if="impResult" class="alert mt-3 mb-0 py-2" :class="impResult.failed_count ? 'alert-warning' : 'alert-info'">
+                            <strong>{{ impResult.dry_run ? 'PREVIEW' : 'DONE' }} ({{ impResult.mode }}):</strong>
+                            {{ impResult.discovered }} found &bull; {{ impResult.new_count }} new &bull;
+                            {{ impResult.moved_count }} moved &bull; {{ impResult.copied_count }} copied &bull;
+                            {{ impResult.indexed_in_place_count }} in-place &bull;
+                            {{ impResult.duplicate_count }} duplicates ({{ impResult.duplicate_sha256_count }} SHA-256) &bull;
+                            {{ impResult.failed_count }} failed.
+                            <div v-if="impResult.error" class="text-danger mt-1">{{ impResult.error }}</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-12" v-if="librarySources.length > 0">
+                <div class="card">
+                    <div class="card-header">Registered In-Place Library Folders (Files Stay at Original Location)</div>
+                    <div class="table-responsive">
+                        <table class="table table-sm mb-0 small">
+                            <thead><tr><th>Label</th><th>Path</th><th>Files</th><th>Size</th><th>Status</th><th>Actions</th></tr></thead>
+                            <tbody>
+                                <tr v-for="s in librarySources" :key="s.id">
+                                    <td>{{ s.label }}</td>
+                                    <td class="font-monospace">{{ s.root_path }}</td>
+                                    <td>{{ s.file_count }}</td>
+                                    <td>{{ formatBytes(s.total_bytes) }}</td>
+                                    <td><span class="badge" :class="s.exists ? 'bg-success' : 'bg-danger'">{{ s.exists ? 'Online' : 'Missing' }}</span></td>
+                                    <td>
+                                        <button @click="rescanSource(s)" class="btn btn-outline-primary btn-sm py-0 me-1">Rescan</button>
+                                        <button @click="removeSource(s)" class="btn btn-outline-danger btn-sm py-0">Remove</button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 2: Devices & Per-Device Folders -->
+    <div v-if="activeTab === 'devices'">
+        <div v-if="devices.length === 0" class="card">
+            <div class="card-body text-center py-5 text-muted">
+                <i class="bi bi-phone-vibrate fs-1 d-block mb-2"></i>
+                <h6 class="fw-bold">No mobile devices registered yet</h6>
+                <p class="small mb-0">Plug in an Android or iOS device, pair via WebUSB, or import a folder on the first tab.</p>
+            </div>
+        </div>
+        <div class="row g-3" v-else>
+            <div v-for="dev in devices" :key="dev.id" class="col-lg-6">
+                <div class="card h-100">
+                    <div class="card-body">
+                        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                            <div>
+                                <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                                    <span class="badge" :class="dev.platform === 'android' ? 'bg-success' : (dev.platform === 'ios' ? 'bg-dark' : 'bg-warning text-dark')">
+                                        <i class="bi me-1" :class="dev.platform === 'android' ? 'bi-android2' : (dev.platform === 'ios' ? 'bi-apple' : 'bi-folder2')"></i>
+                                        {{ dev.platform.toUpperCase() }}
+                                    </span>
+                                    <span class="badge bg-light text-dark border">
+                                        <span class="dot" :class="stateDot(dev.connection_state)"></span>
+                                        {{ dev.connection_state }}
+                                    </span>
+                                    <span class="badge bg-info-subtle text-dark border">{{ dev.transport }}</span>
+                                    <span v-if="dev.platform === 'android' && dev.redvox_installed === true" class="badge bg-success-subtle text-success border border-success-subtle">
+                                        <i class="bi bi-check-circle me-1"></i>RedVox Installed
+                                    </span>
+                                    <span v-else-if="dev.platform === 'android' && dev.redvox_installed === false" class="badge bg-secondary">
+                                        No RedVox (Ignored)
+                                    </span>
+                                    <span v-if="dev.os_version" class="small text-muted">{{ dev.os_version }}</span>
+                                </div>
+                                <h6 class="fw-bold mb-0 d-flex align-items-center gap-2">
+                                    <label class="mb-0" title="Fixed device calendar colour" style="cursor:pointer;">
+                                        <span class="d-inline-block rounded-circle" :style="{width:'12px', height:'12px', backgroundColor: dev.color_hex || '#2563eb', border:'1px solid rgba(0,0,0,0.25)'}"></span>
+                                        <input type="color" class="d-none" :value="dev.color_hex || '#2563eb'" @change="updateDevice(dev, {color_hex: $event.target.value})">
+                                    </label>
+                                    {{ dev.display_label }}
+                                </h6>
+                                <div class="small text-muted">{{ dev.manufacturer }} {{ dev.model }} &bull; Serial: <code>{{ dev.serial }}</code></div>
+                            </div>
+                            <div class="d-flex gap-1">
+                                <button v-if="isServerTransport(dev.transport)" @click="syncServerDevices(dev.device_uid)" :disabled="busy || dev.connection_state !== 'connected'" class="btn btn-primary btn-sm">
+                                    <i class="bi bi-arrow-repeat"></i> Sync
+                                </button>
+                                <a v-if="dev.total_files_pulled > 0" :href="'/api/devices/item/' + dev.id + '/archive/'" class="btn btn-outline-secondary btn-sm" title="Download raw device folder as ZIP">
+                                    <i class="bi bi-file-zip"></i>
+                                </a>
+                                <button @click="forgetDevice(dev)" class="btn btn-outline-danger btn-sm" title="Remove device from registry">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="small mb-2">
+                            <span class="text-muted">Isolated Folder:</span>
+                            <span class="mono-pill">{{ dev.relative_folder }}/</span>
+                        </div>
+                        <div class="small mb-2" v-if="dev.station_ids && dev.station_ids.length">
+                            <span class="text-muted me-1">Station IDs:</span>
+                            <span v-for="sid in dev.station_ids" :key="sid" class="badge bg-primary-subtle text-primary border me-1">{{ sid }}</span>
+                        </div>
+                        <div class="row g-2 align-items-center small mt-2 pt-2 border-top">
+                            <div class="col-md-5">
+                                <input type="text" class="form-control form-control-sm" :value="dev.friendly_name" placeholder="Custom nickname..." @change="updateDevice(dev, {friendly_name: $event.target.value})">
+                            </div>
+                            <div class="col-md-3">
+                                <div class="form-check form-switch mb-0">
+                                    <input class="form-check-input" type="checkbox" :checked="dev.auto_sync" @change="updateDevice(dev, {auto_sync: $event.target.checked})">
+                                    <label class="form-check-label">Auto-sync</label>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <select class="form-select form-select-sm" :value="dev.delete_after_pull_override === null ? 'inherit' : String(dev.delete_after_pull_override)" @change="updateDevice(dev, {delete_after_pull_override: $event.target.value})">
+                                    <option value="inherit">Delete: Inherit</option>
+                                    <option value="false">Delete: Copy Only</option>
+                                    <option value="true">Delete: After Verify</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="d-flex justify-content-between small text-muted mt-2">
+                            <span>{{ dev.total_files_pulled }} files ({{ formatBytes(dev.total_bytes_pulled) }}) &bull; {{ dev.total_files_deleted_remote }} cleaned</span>
+                            <span v-if="dev.last_synced_at">Last sync: {{ formatIso(dev.last_synced_at) }}</span>
+                        </div>
+                        <div v-if="dev.last_error" class="alert alert-warning py-1 px-2 small mt-2 mb-0">
+                            <i class="bi bi-exclamation-circle me-1"></i>{{ dev.last_error }}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 3: Extracted Files & Audit Log -->
+    <div v-if="activeTab === 'files'">
+        <div class="card mb-3">
+            <div class="card-header">Recent Extracted Packets (Per-Device Ledger)</div>
+            <div class="table-responsive">
+                <table class="table table-sm table-hover mb-0 small">
+                    <thead>
+                        <tr>
+                            <th>Filename</th>
+                            <th>Device</th>
+                            <th>Platform</th>
+                            <th>Station</th>
+                            <th>Size</th>
+                            <th>Status</th>
+                            <th>Phone Copy</th>
+                            <th>Pulled (UTC)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-if="recentFiles.length === 0">
+                            <td colspan="8" class="text-muted py-4">No files extracted yet.</td>
+                        </tr>
+                        <tr v-for="f in recentFiles" :key="f.id">
+                            <td class="font-monospace">{{ f.filename }}</td>
+                            <td>{{ f.device_label }}</td>
+                            <td><span class="badge bg-secondary">{{ f.platform }}</span></td>
+                            <td>{{ f.station_id || '—' }}</td>
+                            <td>{{ formatBytes(f.remote_size_bytes) }}</td>
+                            <td>
+                                <span class="badge" :class="f.status === 'ingested' ? 'bg-success' : (f.status === 'duplicate' ? 'bg-info text-dark' : (f.status === 'failed' ? 'bg-danger' : 'bg-secondary'))">
+                                    {{ f.status }}
+                                </span>
+                            </td>
+                            <td>{{ f.deleted_from_device ? 'Removed (verified)' : 'Kept' }}</td>
+                            <td>{{ formatIso(f.pulled_at) }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">Sync Run History</div>
+            <div class="table-responsive">
+                <table class="table table-sm table-hover mb-0 small">
+                    <thead>
+                        <tr>
+                            <th>Run</th>
+                            <th>Trigger</th>
+                            <th>Platform</th>
+                            <th>Devices</th>
+                            <th>Discovered</th>
+                            <th>Pulled</th>
+                            <th>Ingested</th>
+                            <th>Duplicates</th>
+                            <th>Active Skipped</th>
+                            <th>Cleaned</th>
+                            <th>Failed</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-if="recentRuns.length === 0">
+                            <td colspan="12" class="text-muted py-3">No sync runs yet.</td>
+                        </tr>
+                        <tr v-for="r in recentRuns" :key="r.id">
+                            <td>#{{ r.id }}</td>
+                            <td>{{ r.trigger }}</td>
+                            <td>{{ r.platform }}</td>
+                            <td>{{ r.devices_seen }}</td>
+                            <td>{{ r.files_discovered }}</td>
+                            <td>{{ r.files_pulled }}</td>
+                            <td class="text-success fw-semibold">{{ r.files_ingested }}</td>
+                            <td>{{ r.files_skipped_duplicate }}</td>
+                            <td>{{ r.files_skipped_active }}</td>
+                            <td>{{ r.files_deleted_remote }}</td>
+                            <td :class="r.files_failed ? 'text-danger fw-bold' : ''">{{ r.files_failed }}</td>
+                            <td><span class="badge" :class="r.status === 'completed' ? 'bg-success' : 'bg-warning text-dark'">{{ r.status }}</span></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 4: Settings & Paths -->
+    <div v-if="activeTab === 'settings'">
+        <div class="card">
+            <div class="card-header">Device Sync Settings, Remote Paths &amp; Safety Controls</div>
+            <div class="card-body">
+                <div class="row g-3 small">
+                    <div class="col-md-6">
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" v-model="cfgForm.enabled" id="cfgEnabled">
+                            <label class="form-check-label fw-semibold" for="cfgEnabled">Enable automatic background device watcher</label>
+                        </div>
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" v-model="cfgForm.auto_pull_on_connect" id="cfgAutoPull">
+                            <label class="form-check-label" for="cfgAutoPull">Automatically extract new packets on USB connect</label>
+                        </div>
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" v-model="cfgForm.auto_ingest_into_passive" id="cfgAutoIngest">
+                            <label class="form-check-label" for="cfgAutoIngest">Auto-ingest into Passive Pipeline (WAV + Sensors + Transcript)</label>
+                        </div>
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" v-model="cfgForm.include_rdvxz" id="cfgRdvxz">
+                            <label class="form-check-label" for="cfgRdvxz">Include legacy API 900 (<code>.rdvxz</code>) packets alongside <code>.rdvxm</code></label>
+                        </div>
+                        <div class="form-check form-switch mb-3">
+                            <input class="form-check-input" type="checkbox" v-model="cfgForm.ios_enabled" id="cfgIos">
+                            <label class="form-check-label" for="cfgIos">Enable server-side Apple iOS USB discovery</label>
+                        </div>
+                        <div class="form-check form-switch mb-3">
+                            <input class="form-check-input" type="checkbox" v-model="cfgForm.require_redvox_installed" id="cfgReqRv">
+                            <label class="form-check-label fw-semibold" for="cfgReqRv">Only auto-sync Android devices with RedVox installed (ignore other phones)</label>
+                        </div>
+                        <div class="alert alert-danger py-2 px-3">
+                            <div class="form-check form-switch mb-1">
+                                <input class="form-check-input" type="checkbox" v-model="cfgForm.delete_after_verified_pull" id="cfgDelete">
+                                <label class="form-check-label fw-bold" for="cfgDelete">Delete files from phone after verified pull (default: OFF)</label>
+                            </div>
+                            <div class="small">Only removes a packet after local byte-size matches the remote file AND passive ingest succeeds (or confirms duplicate). App prefs/cache are never touched.</div>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="form-label fw-semibold">Min File Age Guard (sec)</label>
+                                <input type="number" min="0" max="3600" v-model.number="cfgForm.min_file_age_seconds" class="form-control form-control-sm">
+                                <div class="text-muted">Skips actively recording files.</div>
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label fw-semibold">Poll Interval (sec)</label>
+                                <input type="number" min="5" max="600" v-model.number="cfgForm.poll_interval_seconds" class="form-control form-control-sm">
+                            </div>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label fw-semibold">Optional Custom Local Mirror Folder</label>
+                            <input type="text" v-model="cfgForm.custom_extract_root" class="form-control form-control-sm font-monospace" placeholder="e.g. D:\RedVox_Devices">
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="form-label fw-semibold">ADB Binary Path (opt)</label>
+                                <input type="text" v-model="cfgForm.adb_binary_path" class="form-control form-control-sm font-monospace" placeholder="Auto-detect">
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label fw-semibold">Remote ADB Host (opt)</label>
+                                <input type="text" v-model="cfgForm.adb_server_host" class="form-control form-control-sm font-monospace" placeholder="host.docker.internal">
+                            </div>
+                            <div class="col-2">
+                                <label class="form-label fw-semibold">Port</label>
+                                <input type="number" v-model.number="cfgForm.adb_server_port" class="form-control form-control-sm">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Android Remote Search Paths (one per line)</label>
+                        <textarea v-model="cfgForm.android_paths_text" rows="4" class="form-control form-control-sm font-monospace"></textarea>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">iOS RedVox Bundle IDs (one per line)</label>
+                        <textarea v-model="cfgForm.ios_bundles_text" rows="4" class="form-control form-control-sm font-monospace"></textarea>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Local Watch Folders (iCloud / Finder / SD)</label>
+                        <textarea v-model="cfgForm.watch_folders_text" rows="4" class="form-control form-control-sm font-monospace" placeholder="One absolute folder path per line"></textarea>
+                    </div>
+                </div>
+                <div class="mt-3">
+                    <button @click="saveConfig()" :disabled="busy" class="btn btn-primary btn-sm fw-semibold">
+                        <i class="bi bi-check2-circle me-1"></i> Save Sync Settings
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+{% endverbatim %}
+</div>
+
+<script src="https://unpkg.com/vue@3.4.31/dist/vue.global.prod.js"></script>
+<script>
+window.__RV_DEVICE_SERVER_URL__ = "{{ server_url|escapejs }}";
+window.__RV_DEVICE_CAPS__ = {{ capabilities_json|safe }};
+</script>
+{% if webusb_bundle_available %}
+<script type="module" src="{% static 'nextgen/assets/webusb-adb.js' %}"></script>
+{% endif %}
+<script>
+{% verbatim %}
+const { createApp } = Vue;
+createApp({
+    data() {
+        return {
+            activeTab: 'connect',
+            busy: false,
+            bannerMsg: '',
+            bannerError: false,
+            serverUrl: window.__RV_DEVICE_SERVER_URL__ || window.location.origin,
+            caps: window.__RV_DEVICE_CAPS__ || {},
+            watcher: { running: false, adb_tracker_active: false },
+            config: {},
+            cfgForm: {
+                enabled: true, auto_pull_on_connect: true, auto_ingest_into_passive: true,
+                delete_after_verified_pull: false, include_rdvxz: true, ios_enabled: true,
+                require_redvox_installed: true, auto_launch_on_connect: true,
+                min_file_age_seconds: 25, poll_interval_seconds: 15,
+                custom_extract_root: '', adb_binary_path: '', adb_server_host: '', adb_server_port: 5037,
+                android_paths_text: '', ios_bundles_text: '', watch_folders_text: '',
+            },
+            totals: { devices_total: 0, devices_connected: 0, android_devices: 0, ios_devices: 0, files_pulled: 0, files_ingested: 0, files_duplicate: 0, files_deleted_remote: 0, total_bytes_pulled: 0 },
+            devices: [],
+            recentRuns: [],
+            recentFiles: [],
+            wifiTarget: '',
+            // WebUSB state
+            webusbSupported: false,
+            webusbBusy: false,
+            webusbAutoSync: true,
+            webusbDeleteAfter: false,
+            pairedWebUsb: [],
+            webusbProgress: { current: 0, total: 0 },
+            webusbLog: [],
+            // Browser Folder / iOS Files state
+            dirPickerSupported: typeof window.showDirectoryPicker === 'function',
+            folderDeviceLabel: '',
+            folderBusy: false,
+            folderProgress: '',
+            isDragging: false,
+            autolaunch: { supported: false, installed: false, running: false },
+            fsPathInput: '',
+            fs: { current_path: '', parent_path: '', directories: [], files: [], error: '' },
+            impPathsText: '',
+            impMode: 'move',
+            impRecursive: true,
+            impIngest: true,
+            impDelDup: false,
+            impBusy: false,
+            impResult: null,
+            librarySources: [],
+            _pollTimer: null,
+        };
+    },
+    mounted() {
+        this.loadStatus();
+        this.loadAutolaunch();
+        this._pollTimer = setInterval(() => this.loadStatus(true), 12000);
+        const initWebUsb = async () => {
+            const mgr = window.RedVoxWebUsbAdb;
+            if (!mgr) return;
+            this.webusbSupported = mgr.isSupported();
+            if (this.webusbSupported) {
+                await this.refreshPairedWebUsb();
+                try {
+                    await mgr.startObserving({
+                        onChange: (list) => { this.pairedWebUsb = list; },
+                        onAdded: (added) => {
+                            if (this.webusbAutoSync) {
+                                added.forEach((d) => this.syncSingleWebUsb(d));
+                            }
+                        },
+                    });
+                } catch {}
+            }
+        };
+        if (window.RedVoxWebUsbAdb) initWebUsb();
+        window.addEventListener('redvox-webusb-ready', initWebUsb);
+    },
+    beforeUnmount() {
+        if (this._pollTimer) clearInterval(this._pollTimer);
+        if (window.RedVoxWebUsbAdb) window.RedVoxWebUsbAdb.stopObserving();
+    },
+    methods: {
+        notify(msg, isErr = false) {
+            this.bannerMsg = msg;
+            this.bannerError = isErr;
+        },
+        modeLabel(m) {
+            return {
+                cloud_railway: 'Cloud (Railway HTTPS)',
+                docker_desktop_vm: 'Docker Desktop (VM)',
+                docker_linux_usb: 'Docker (Linux USB)',
+                local_native: 'Local Native',
+            }[m] || m || 'Standard';
+        },
+        stateDot(s) {
+            if (s === 'connected') return 'dot-green';
+            if (s === 'syncing') return 'dot-blue';
+            if (s === 'unauthorized' || s === 'unpaired') return 'dot-amber';
+            return 'dot-gray';
+        },
+        isServerTransport(t) {
+            return ['adb_usb', 'adb_wifi', 'ios_pymobiledevice3', 'ios_libimobiledevice'].includes(t);
+        },
+        formatBytes(b) {
+            const n = Number(b || 0);
+            if (n < 1024) return n + ' B';
+            if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+            if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+            return (n / 1073741824).toFixed(2) + ' GB';
+        },
+        formatIso(iso) {
+            if (!iso) return '—';
+            try { return new Date(iso).toISOString().replace('T', ' ').slice(0, 19); } catch { return iso; }
+        },
+        async copyText(txt) {
+            try { await navigator.clipboard.writeText(txt); this.notify('Copied endpoint URL to clipboard.'); } catch {}
+        },
+        async loadStatus(silent = false) {
+            try {
+                const r = await fetch('/api/devices/status/');
+                if (!r.ok) return;
+                const d = await r.json();
+                this.serverUrl = d.server_url || this.serverUrl;
+                this.caps = d.capabilities || {};
+                this.watcher = d.watcher || {};
+                this.totals = d.totals || this.totals;
+                this.devices = d.devices || [];
+                this.recentRuns = d.recent_runs || [];
+                this.recentFiles = d.recent_files || [];
+                if (!silent || !this.config.updated_at) {
+                    this.config = d.config || {};
+                    this.cfgForm = {
+                        ...this.cfgForm,
+                        ...this.config,
+                        android_paths_text: (this.config.android_remote_paths || []).join('\n'),
+                        ios_bundles_text: (this.config.ios_bundle_ids || []).join('\n'),
+                        watch_folders_text: (this.config.watch_folders || []).join('\n'),
+                    };
+                }
+            } catch {}
+        },
+        async scanServerDevices() {
+            this.busy = true;
+            try {
+                const r = await fetch('/api/devices/scan/', { method: 'POST' });
+                const d = await r.json();
+                this.notify(`Scan complete: ${d.count || 0} device(s) in registry.`);
+                await this.loadStatus(true);
+            } catch (e) { this.notify('Scan failed: ' + e, true); }
+            finally { this.busy = false; }
+        },
+        async syncServerDevices(deviceUid = '') {
+            this.busy = true;
+            try {
+                const r = await fetch('/api/devices/sync/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ device_uid: deviceUid || undefined }),
+                });
+                const d = await r.json();
+                const run = d.run || {};
+                this.notify(`Sync complete: ${run.files_pulled || 0} pulled, ${run.files_ingested || 0} ingested, ${run.files_skipped_duplicate || 0} duplicates, ${run.files_failed || 0} failed.`, (run.files_failed || 0) > 0);
+                await this.loadStatus(true);
+            } catch (e) { this.notify('Sync failed: ' + e, true); }
+            finally { this.busy = false; }
+        },
+        async saveConfig() {
+            this.busy = true;
+            try {
+                const payload = {
+                    ...this.cfgForm,
+                    android_remote_paths: this.cfgForm.android_paths_text,
+                    ios_bundle_ids: this.cfgForm.ios_bundles_text,
+                    watch_folders: this.cfgForm.watch_folders_text,
+                };
+                const r = await fetch('/api/devices/config/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                this.notify('Device sync settings saved.');
+                await this.loadStatus(false);
+            } catch (e) { this.notify('Save failed: ' + e, true); }
+            finally { this.busy = false; }
+        },
+        async updateDevice(dev, patch) {
+            try {
+                await fetch(`/api/devices/item/${dev.id}/`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(patch),
+                });
+                await this.loadStatus(true);
+            } catch (e) { this.notify('Update failed: ' + e, true); }
+        },
+        async forgetDevice(dev) {
+            if (!confirm(`Remove "${dev.display_label}" from the device registry? (Processed packets & files on disk stay intact.)`)) return;
+            await fetch(`/api/devices/item/${dev.id}/`, { method: 'DELETE' });
+            await this.loadStatus(true);
+        },
+        async connectWifi() {
+            if (!this.wifiTarget.trim()) return;
+            this.busy = true;
+            try {
+                const r = await fetch('/api/devices/wifi/connect/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ target: this.wifiTarget.trim() }),
+                });
+                const d = await r.json();
+                this.notify(d.message || d.error || (d.success ? 'Connected' : 'Failed'), !d.success);
+                if (d.success) { this.wifiTarget = ''; await this.scanServerDevices(); }
+            } finally { this.busy = false; }
+        },
+        async disconnectWifi(t) {
+            await fetch('/api/devices/wifi/disconnect/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ target: t }),
+            });
+            await this.loadStatus(false);
+        },
+        // ---- WebUSB ADB ----
+        pushWebUsbLog(msg) {
+            this.webusbLog.push(`[${new Date().toISOString().slice(11, 19)}] ${msg}`);
+            if (this.webusbLog.length > 80) this.webusbLog.shift();
+        },
+        async refreshPairedWebUsb() {
+            if (!window.RedVoxWebUsbAdb) return;
+            this.pairedWebUsb = await window.RedVoxWebUsbAdb.listPairedDevices();
+        },
+        async pairWebUsbDevice() {
+            try {
+                const paired = await window.RedVoxWebUsbAdb.requestAndPairDevice();
+                if (!paired) return;
+                await this.refreshPairedWebUsb();
+                this.pushWebUsbLog(`Paired ${paired.name} (${paired.serial})`);
+                await this.syncSingleWebUsb(paired);
+            } catch (e) {
+                this.pushWebUsbLog('ERROR: ' + (e.message || e));
+                this.notify(e.message || String(e), true);
+            }
+        },
+        async syncSingleWebUsb(paired) {
+            this.webusbBusy = true;
+            this.webusbProgress = { current: 0, total: 0 };
+            try {
+                const res = await window.RedVoxWebUsbAdb.syncDevice(paired, {
+                    remotePaths: this.config.android_remote_paths,
+                    includeRdvxz: this.config.include_rdvxz !== false,
+                    minFileAgeSeconds: this.config.min_file_age_seconds ?? 25,
+                    deleteAfterVerify: this.webusbDeleteAfter,
+                    onProgress: (ev) => {
+                        if (ev.total) this.webusbProgress = { current: ev.current || 0, total: ev.total };
+                        if (ev.message) this.pushWebUsbLog(ev.message);
+                    },
+                });
+                if (res.errors && res.errors.length) {
+                    res.errors.forEach((er) => this.pushWebUsbLog('WARN: ' + er));
+                }
+                await this.loadStatus(true);
+            } catch (e) {
+                this.pushWebUsbLog('ERROR: ' + (e.message || e));
+                this.notify(e.message || String(e), true);
+            } finally {
+                this.webusbBusy = false;
+            }
+        },
+        async syncAllPairedWebUsb() {
+            for (const p of this.pairedWebUsb) {
+                await this.syncSingleWebUsb(p);
+            }
+        },
+        // ---- Browser Folder / iOS Files ----
+        async sha256File(file) {
+            if (!crypto?.subtle) return '';
+            const buf = await file.arrayBuffer();
+            const digest = await crypto.subtle.digest('SHA-256', buf);
+            return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+        },
+        async pickDirectoryModern() {
+            try {
+                const handle = await window.showDirectoryPicker({ mode: 'read' });
+                const collected = [];
+                async function walk(dir, prefix) {
+                    for await (const [name, entry] of dir.entries()) {
+                        const rel = prefix ? `${prefix}/${name}` : name;
+                        if (entry.kind === 'directory') await walk(entry, rel);
+                        else if (/\.(rdvxm|rdvxz)$/i.test(name)) {
+                            const f = await entry.getFile();
+                            collected.push({ file: f, rel });
+                        }
+                    }
+                }
+                await walk(handle, '');
+                await this.uploadBrowserBatch(collected, 'browser_folder');
+            } catch (e) {
+                if (e && e.name !== 'AbortError') this.folderProgress = 'Folder picker error: ' + e.message;
+            }
+        },
+        onPickFiles(ev, transport) {
+            const list = Array.from(ev.target.files || [])
+                .filter((f) => /\.(rdvxm|rdvxz)$/i.test(f.name))
+                .map((f) => ({ file: f, rel: f.webkitRelativePath || f.name }));
+            ev.target.value = '';
+            this.uploadBrowserBatch(list, transport);
+        },
+        onDropFiles(ev) {
+            this.isDragging = false;
+            const list = Array.from(ev.dataTransfer.files || [])
+                .filter((f) => /\.(rdvxm|rdvxz)$/i.test(f.name))
+                .map((f) => ({ file: f, rel: f.name }));
+            this.uploadBrowserBatch(list, 'browser_folder');
+        },
+        async uploadBrowserBatch(items, transport) {
+            if (!items.length) { this.folderProgress = 'No .rdvxm or .rdvxz files found in selection.'; return; }
+            this.folderBusy = true;
+            try {
+                this.folderProgress = `Pre-checking ${items.length} file(s) against server database...`;
+                const checkPayload = [];
+                for (const it of items) {
+                    checkPayload.push({
+                        remote_path: it.rel,
+                        filename: it.file.name,
+                        size_bytes: it.file.size,
+                        mtime_epoch: Math.floor((it.file.lastModified || 0) / 1000),
+                        sha256_hash: items.length <= 40 ? await this.sha256File(it.file) : '',
+                    });
+                }
+                const chkResp = await fetch('/api/devices/check_hashes/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ device_uid: '', items: checkPayload }),
+                });
+                const existing = new Set();
+                if (chkResp.ok) {
+                    const cd = await chkResp.json();
+                    (cd.items || []).forEach((x) => { if (x.exists) existing.add(x.remote_path); });
+                }
+                const toSend = items.filter((it) => !existing.has(it.rel));
+                let skipped = items.length - toSend.length;
+                let ingested = 0, failed = 0;
+
+                // Upload in chunks under ~25 MB to respect server upload cap
+                let batch = [], batchBytes = 0, sent = 0;
+                const flush = async () => {
+                    if (!batch.length) return;
+                    const fd = new FormData();
+                    fd.append('platform', 'auto');
+                    fd.append('transport', transport);
+                    fd.append('trigger', transport);
+                    if (this.folderDeviceLabel.trim()) fd.append('friendly_name', this.folderDeviceLabel.trim());
+                    for (const b of batch) {
+                        fd.append('remote_paths', b.rel);
+                        fd.append('remote_mtimes', String(Math.floor((b.file.lastModified || 0) / 1000)));
+                        fd.append('files', b.file, b.file.name);
+                    }
+                    const r = await fetch('/api/devices/upload/', { method: 'POST', body: fd });
+                    const d = await r.json();
+                    ingested += d.ingested || 0;
+                    skipped += d.skipped_duplicate || 0;
+                    failed += d.failed || 0;
+                    sent += batch.length;
+                    this.folderProgress = `Uploaded ${sent}/${toSend.length} (${ingested} ingested, ${skipped} duplicates skipped)...`;
+                    batch = []; batchBytes = 0;
+                };
+                for (const it of toSend) {
+                    if (batch.length >= 10 || (batchBytes + it.file.size) > 25 * 1024 * 1024) await flush();
+                    batch.push(it); batchBytes += it.file.size;
+                }
+                await flush();
+                this.folderProgress = `Done! ${ingested} ingested, ${skipped} duplicates skipped, ${failed} failed.`;
+                await this.loadStatus(true);
+            } catch (e) {
+                this.folderProgress = 'Upload error: ' + (e.message || e);
+            } finally {
+                this.folderBusy = false;
+            }
+        },
+        // ---- OS Auto-Launch & Local Filesystem Importer ----
+        async loadAutolaunch() {
+            try {
+                const r = await fetch('/api/devices/autolaunch/');
+                if (r.ok) this.autolaunch = await r.json();
+            } catch {}
+        },
+        async toggleAutolaunch(action) {
+            this.busy = true;
+            try {
+                const r = await fetch('/api/devices/autolaunch/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action, mode: 'auto', open_browser: true, start_now: true }),
+                });
+                const d = await r.json();
+                if (d.status) this.autolaunch = d.status;
+                this.notify(d.success ? `Auto-launch ${action}ed.` : (d.error || 'Failed'), !d.success);
+            } finally { this.busy = false; }
+        },
+        async browseFs(pathStr) {
+            const r = await fetch('/api/devices/fs/browse/?path=' + encodeURIComponent(pathStr || ''));
+            if (!r.ok) return;
+            this.fs = await r.json();
+            this.fsPathInput = this.fs.current_path || '';
+        },
+        addImportPath(p) {
+            const lines = this.impPathsText.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+            if (!lines.includes(p)) lines.push(p);
+            this.impPathsText = lines.join('\n');
+        },
+        async loadLibrarySources() {
+            try {
+                const r = await fetch('/api/devices/library/sources/');
+                if (r.ok) this.librarySources = (await r.json()).sources || [];
+            } catch {}
+            if (!this.fs.directories.length && !this.fs.files.length && !this.fs.error) {
+                this.browseFs('');
+            }
+        },
+        async runLibraryImport(dryRun) {
+            this.impBusy = true;
+            this.impResult = null;
+            try {
+                const r = await fetch('/api/devices/library/import/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        source_paths: this.impPathsText,
+                        mode: this.impMode,
+                        dry_run: Boolean(dryRun),
+                        recursive: this.impRecursive,
+                        auto_ingest: this.impIngest,
+                        delete_duplicate_sources: this.impDelDup,
+                    }),
+                });
+                this.impResult = await r.json();
+                if (!dryRun) {
+                    await this.loadLibrarySources();
+                    await this.loadStatus(true);
+                }
+            } catch (e) {
+                this.impResult = { error: String(e), failed_count: 1, discovered: 0, new_count: 0, moved_count: 0, copied_count: 0, indexed_in_place_count: 0, duplicate_count: 0, duplicate_sha256_count: 0 };
+            } finally { this.impBusy = false; }
+        },
+        async rescanSource(s) {
+            this.busy = true;
+            try {
+                const r = await fetch(`/api/devices/library/sources/${s.id}/`, { method: 'POST' });
+                const d = await r.json();
+                this.notify(`Rescanned ${s.label}: ${(d.summary && d.summary.indexed_in_place_count) || 0} new.`);
+                await this.loadLibrarySources();
+            } finally { this.busy = false; }
+        },
+        async removeSource(s) {
+            if (!confirm(`Unregister "${s.label}" from RedVox? (Your files on disk will NOT be deleted.)`)) return;
+            await fetch(`/api/devices/library/sources/${s.id}/`, { method: 'DELETE' });
+            await this.loadLibrarySources();
+        },
+    },
+}).mount('#device-sync-app');
+{% endverbatim %}
+</script>
+{% endblock %}

@@ -37,6 +37,7 @@ mkdir -p \
     "${MEDIA_DIR}/data_windows" \
     "${MEDIA_DIR}/passive_ingest" \
     "${MEDIA_DIR}/inbox" \
+    "${MEDIA_DIR}/usb_devices" \
     "${MEDIA_DIR}/ml_models" \
     "${MEDIA_DIR}/enhanced_audio" \
     "${MEDIA_DIR}/analysis_sessions" \

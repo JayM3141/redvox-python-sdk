@@ -495,6 +495,17 @@ class RedVoxAudioCatalog:
         paths = [root / "samples", root / "uploads", root / "data_windows", root / "cloud", root / "passive_ingest", root]
         extra = os.getenv("REDVOX_EXTRA_DATA_DIRS", "")
         paths.extend(Path(p) for p in extra.split(os.pathsep) if p.strip())
+        # Include any enabled scan-in-place ExternalLibrarySource roots (e.g. G:\My Drive\RedVox\)
+        try:
+            from .models import ExternalLibrarySource
+
+            for rp in ExternalLibrarySource.objects.filter(enabled=True).values_list("root_path", flat=True):
+                if rp:
+                    p_obj = Path(rp)
+                    if p_obj not in paths:
+                        paths.append(p_obj)
+        except Exception:  # noqa: BLE001
+            pass
         return paths
 
     @search_paths.setter
@@ -506,6 +517,7 @@ class RedVoxAudioCatalog:
         visited = set()
         cache_dir = audio_cache_dir().resolve()
         inbox_dir = (media_root() / "inbox").resolve()
+        usb_dir = (media_root() / "usb_devices").resolve()
         for search_dir in self.search_paths:
             if not search_dir.exists():
                 continue
@@ -515,7 +527,12 @@ class RedVoxAudioCatalog:
                         real = p.resolve()
                     except OSError:
                         continue
-                    if real in visited or cache_dir in real.parents or inbox_dir in real.parents:
+                    if (
+                        real in visited
+                        or cache_dir in real.parents
+                        or inbox_dir in real.parents
+                        or usb_dir in real.parents
+                    ):
                         continue
                     visited.add(real)
                     yield real

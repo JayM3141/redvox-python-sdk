@@ -10,6 +10,10 @@ export default defineConfig({
     emptyOutDir: true,
     manifest: true,
     rollupOptions: {
+      input: {
+        index: path.resolve(__dirname, 'index.html'),
+        'webusb-adb': path.resolve(__dirname, 'src/webusb-adb.js')
+      },
       output: {
         entryFileNames: 'assets/[name].js',
         chunkFileNames: 'assets/[name].js',

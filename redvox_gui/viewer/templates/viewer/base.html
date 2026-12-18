@@ -135,6 +135,14 @@
                 <i class="bi bi-cpu-fill" style="color: #4ade80;"></i> Passive Auto-Ingest
                 <span class="badge rounded-pill bg-success ms-auto" style="font-size: 0.62rem;">AUTO</span>
             </a>
+            <a href="{% url 'device_sync' %}" class="nav-link {% block nav_devices %}{% endblock %}">
+                <i class="bi bi-usb-plug-fill" style="color: #34d399;"></i> USB / Phone Sync
+                <span class="badge rounded-pill bg-info text-dark ms-auto" style="font-size: 0.58rem;">USB</span>
+            </a>
+            <a href="{% url 'device_calendar' %}" class="nav-link {% block nav_calendar %}{% endblock %}">
+                <i class="bi bi-calendar3" style="color: #f472b6;"></i> Data Calendar
+                <span class="badge rounded-pill bg-warning text-dark ms-auto" style="font-size: 0.58rem;">CAL</span>
+            </a>
             <a href="{% url 'selective_studio' %}" class="nav-link {% block nav_selective %}{% endblock %}">
                 <i class="bi bi-funnel-fill" style="color: #fbbf24;"></i> Selective &amp; RedPandas
                 <span class="badge rounded-pill bg-warning text-dark ms-auto" style="font-size: 0.60rem;">521 ML</span>

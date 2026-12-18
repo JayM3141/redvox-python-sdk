@@ -5,8 +5,8 @@
 #   2. Multi-Container Docker Compose Stack (Nginx + PostgreSQL + Redis + Celery)
 # ==============================================================================
 
-# --- Stage 1: Frontend Vue 3 + Vite SPA Builder ---
-FROM node:20-alpine AS frontend-builder
+# --- Stage 1: Frontend Vue 3 + Vite SPA & WebUSB ADB Builder ---
+FROM --platform=$BUILDPLATFORM node:20-alpine AS frontend-builder
 WORKDIR /app/frontend
 
 COPY redvox_gui/frontend/package*.json ./
@@ -24,11 +24,6 @@ LABEL org.opencontainers.image.title="RedVox Python SDK & Next-Gen Django Web Ap
       org.opencontainers.image.source="https://github.com/JayM3141/redvox-python-sdk" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-ARG INSTALL_ASR=0
-ARG INSTALL_GPU_TRAINING=0
-ARG INSTALL_QUANTUM=0
-ARG INSTALL_CHROMA=0
-
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH="/app:/app/redvox_gui" \
@@ -40,6 +35,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SERVE_MEDIA=1 \
     REDVOX_PASSIVE_INGEST_ENABLED=1 \
     REDVOX_PASSIVE_POLL_SECONDS=60 \
+    REDVOX_DEVICE_SYNC_ENABLED=1 \
     REDVOX_ML_MAX_RAM_MB=512 \
     GUNICORN_WORKERS=1 \
     GUNICORN_THREADS=6 \
@@ -47,8 +43,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install OS libraries required for audio DSP, codecs, FFmpeg scientific video, and Postgres
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Install OS libraries for audio DSP, Postgres, plus bundled Android ADB & optional Apple iOS USB tools
+RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     ffmpeg \
     libsndfile1 \
     libgomp1 \
@@ -56,6 +53,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     netcat-openbsd \
     curl \
+    adb \
+    && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libimobiledevice-utils ifuse usbmuxd || true) \
     && rm -rf /var/lib/apt/lists/*
 
 # Install RedVox SDK + Django Web Stack in a single unified dependency resolution pass
@@ -91,18 +90,29 @@ RUN pip install --no-cache-dir --upgrade pip \
         "opentelemetry-instrumentation-urllib3>=0.48b0" \
         "opentelemetry-instrumentation-urllib>=0.48b0" \
         "opentelemetry-instrumentation-botocore>=0.48b0" \
-    && opentelemetry-bootstrap -a install \
+    && opentelemetry-bootstrap -a install
+
+# Optional heavy add-ons kept in a separate layer so toggling them never invalidates the core stack cache
+ARG INSTALL_ASR=0
+ARG INSTALL_GPU_TRAINING=0
+ARG INSTALL_QUANTUM=0
+ARG INSTALL_CHROMA=0
+ARG INSTALL_IOS_PY=0
+RUN set -e \
     && if [ "$INSTALL_ASR" = "1" ]; then pip install --no-cache-dir "faster-whisper>=1.0.0"; fi \
     && if [ "$INSTALL_GPU_TRAINING" = "1" ]; then pip install --no-cache-dir "torch>=2.4.0" "torchaudio>=2.4.0" "tensorflow>=2.17.0" "tensorflow-hub>=0.16.1" "keras>=3.5.0"; fi \
     && if [ "$INSTALL_QUANTUM" = "1" ]; then pip install --no-cache-dir "qiskit>=1.2.0"; fi \
-    && if [ "$INSTALL_CHROMA" = "1" ]; then pip install --no-cache-dir "chromadb>=0.5.0" "huggingface-hub>=0.25.0"; fi
+    && if [ "$INSTALL_CHROMA" = "1" ]; then pip install --no-cache-dir "chromadb>=0.5.0" "huggingface-hub>=0.25.0"; fi \
+    && if [ "$INSTALL_IOS_PY" = "1" ]; then pip install --no-cache-dir "pymobiledevice3>=4.0.0"; fi
 
-# Copy Django Web Application and compiled Vue 3 SPA assets
+# Copy Django Web Application, compiled Vue 3 SPA + WebUSB assets, and auto-launch watcher scripts
 COPY redvox_gui /app/redvox_gui
+COPY scripts/redvox_autolaunch_watcher.py /app/scripts/redvox_autolaunch_watcher.py
+COPY install_android_autolaunch.bat uninstall_android_autolaunch.bat /app/
 COPY --from=frontend-builder /dist /app/redvox_gui/viewer/static/nextgen
 
 # Prepare persistent data mount and entrypoint
-RUN mkdir -p /data/media/audio_cache /data/media/uploads /data/media/samples /data/media/cloud /data/media/data_windows /data/media/passive_ingest /data/media/inbox /data/media/ml_models /data/media/enhanced_audio /data/media/analysis_sessions /data/media/generated /data/sessions \
+RUN mkdir -p /data/media/audio_cache /data/media/uploads /data/media/samples /data/media/cloud /data/media/data_windows /data/media/passive_ingest /data/media/inbox /data/media/usb_devices /data/media/ml_models /data/media/enhanced_audio /data/media/analysis_sessions /data/media/generated /data/sessions \
     && chmod -R a+rwx /data
 
 COPY docker/entrypoint.sh /entrypoint.sh

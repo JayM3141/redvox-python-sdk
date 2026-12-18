@@ -187,6 +187,8 @@ def process_redvox_packet_file(
     auto_diarize: bool = True,
     auto_sound_label: bool = True,
     asr_engine_preference: Optional[str] = None,
+    custom_target_dir: Optional[Path] = None,
+    keep_source_in_place: bool = False,
 ) -> Tuple[ProcessedPacket, bool]:
     """
     Run the complete passive processing pipeline on a single ``.rdvxm`` or ``.rdvxz`` file:
@@ -233,22 +235,38 @@ def process_redvox_packet_file(
     end_dt = start_dt + timedelta(seconds=max(0.0, duration_s))
 
     # Build aligned output directory: MEDIA_ROOT/passive_ingest/<station_id>/<YYYY>/<MM>/<DD>/
+    # (or caller-supplied per-device chronological hierarchy such as <device_folder>/<YYYY>/<MM>/<DD>/<HH>/)
     m_root = media_root().resolve()
-    target_dir = (
-        passive_ingest_root()
-        / station_id
-        / f"{start_dt.year:04d}"
-        / f"{start_dt.month:02d}"
-        / f"{start_dt.day:02d}"
-    )
+    if custom_target_dir is not None:
+        target_dir = Path(custom_target_dir).resolve()
+        target_dir.relative_to(m_root)
+    else:
+        target_dir = (
+            passive_ingest_root()
+            / station_id
+            / f"{start_dt.year:04d}"
+            / f"{start_dt.month:02d}"
+            / f"{start_dt.day:02d}"
+        )
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Retain original .rdvxm / .rdvxz with aligned canonical filename
+    # 1. Retain original .rdvxm / .rdvxz with aligned canonical filename (or reference in-place)
     ext = source_path.suffix.lower()
-    rdvxm_dest = target_dir / f"{canonical_stem}{ext}"
-    if source_path.resolve() != rdvxm_dest.resolve():
-        shutil.copy2(str(source_path), str(rdvxm_dest))
-    rdvxm_rel = rdvxm_dest.resolve().relative_to(m_root).as_posix()
+    external_src_str = ""
+    if keep_source_in_place:
+        rdvxm_dest = source_path.resolve()
+        rdvxm_rel = ""
+        external_src_str = str(rdvxm_dest)
+    else:
+        src_resolved = source_path.resolve()
+        if custom_target_dir is not None and src_resolved.parent == target_dir:
+            # Already moved/placed directly inside the chronological target folder — avoid second copy
+            rdvxm_dest = src_resolved
+        else:
+            rdvxm_dest = target_dir / f"{canonical_stem}{ext}"
+            if src_resolved != rdvxm_dest.resolve():
+                shutil.copy2(str(source_path), str(rdvxm_dest))
+        rdvxm_rel = rdvxm_dest.resolve().relative_to(m_root).as_posix()
 
     # 2. Convert audio to 16-bit PCM WAV with identical aligned canonical filename
     wav_rel = ""
@@ -411,6 +429,7 @@ def process_redvox_packet_file(
                 dominant_freq_hz=audio_metrics["dominant_freq_hz"],
                 audio_sensor_description=extracted["audio_sensor_description"],
                 rdvxm_relpath=rdvxm_rel,
+                external_source_path=external_src_str,
                 wav_relpath=wav_rel,
                 sensors_json_relpath=sensors_rel,
                 transcript_json_relpath=transcript_json_rel,

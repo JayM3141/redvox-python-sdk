@@ -7,5 +7,11 @@
     "css": [
       "assets/index.css"
     ]
+  },
+  "src/webusb-adb.js": {
+    "file": "assets/webusb-adb.js",
+    "name": "webusb-adb",
+    "src": "src/webusb-adb.js",
+    "isEntry": true
   }
 }

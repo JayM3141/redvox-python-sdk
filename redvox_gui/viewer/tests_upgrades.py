@@ -1018,3 +1018,362 @@ class RedVoxPlatformUpgradesTests(TestCase):
             sent_kwargs = patched_post.call_args.kwargs
             self.assertIn("X-RVX-Signature", sent_kwargs["headers"])
             self.assertNotIn(b"SECRET_FIELD_NOTE", sent_kwargs["data"])
+
+
+    def test_mobile_device_usb_sync_android_ios_watch_folder_webusb_and_bridge(self):
+        import os as _os
+        import subprocess
+        import time as _time
+        from redvox.api1000.wrapped_redvox_packet.wrapped_packet import WrappedRedvoxPacketM
+        from .device_sync_engine import (
+            build_device_folder_name,
+            normalize_relative_remote_path,
+            parse_adb_devices_output,
+            render_host_bridge_script,
+            sync_all_devices,
+        )
+        from .models import ConnectedMobileDevice, DeviceExtractedFile, ProcessedPacket
+
+        # 1. Path normalization fixes the original unescaped regex bug (InfraSoundRecorder?) & blocks traversal
+        self.assertEqual(
+            normalize_relative_remote_path(
+                "/sdcard/Android/data/io.redvox.InfraSoundRecorder/files/2026/12/a.rdvxm",
+                base_root="/sdcard/Android/data/io.redvox.InfraSoundRecorder",
+            ),
+            "files/2026/12/a.rdvxm",
+        )
+        self.assertEqual(
+            normalize_relative_remote_path("/sdcard/Android/data/io.redvox.InfraSoundRecorder/../../etc/passwd"),
+            "sdcard/Android/data/io.redvox.InfraSoundRecorder/etc/passwd",
+        )
+        self.assertEqual(build_device_folder_name("Google", "Pixel 9 Pro", "R5CT12345"), "Google_Pixel_9_Pro_R5CT12345")
+        self.assertEqual(build_device_folder_name("Apple", "iPhone16,2", "00008110-ABCDEF1234567890", "ios"), build_device_folder_name("Apple", "iPhone16,2", "00008110-ABCDEF1234567890", "ios"))
+
+        # 2. Multi-device adb devices -l parsing separates connected vs unauthorized vs offline
+        adb_out = (
+            "List of devices attached\n"
+            "R5CT111111             device usb:1-1 product:caiman model:Pixel_9_Pro device:caiman transport_id:1\n"
+            "R5CT222222             unauthorized usb:1-2 transport_id:2\n"
+            "192.168.1.50:5555      device product:husky model:Pixel_8_Pro transport_id:3\n"
+        )
+        parsed = parse_adb_devices_output(adb_out)
+        self.assertEqual(len(parsed), 3)
+        self.assertEqual(parsed[0]["serial"], "R5CT111111")
+        self.assertEqual(parsed[1]["state"], "unauthorized")
+        self.assertEqual(parsed[2]["serial"], "192.168.1.50:5555")
+
+        # 3. Generate real API 1000 packets for 2 Android phones (one fresh/active, one old) + 1 Apple iPhone
+        src_dir = self.media_dir / "_src_pkts"
+        p_a1 = _make_test_rdvxm(src_dir / "a1", "1637681001", 1791672400.0, duration_s=1.0)
+        p_a1_active = _make_test_rdvxm(src_dir / "a1", "1637681001", 1791672500.0, duration_s=1.0)
+        p_a2 = _make_test_rdvxm(src_dir / "a2", "1637681002", 1791672400.0, duration_s=1.0)
+
+        # Apple iPhone packet (auto-platform inference on zero-install upload!)
+        iphone_dir = src_dir / "ios"
+        iphone_dir.mkdir(parents=True, exist_ok=True)
+        ipkt = WrappedRedvoxPacketM.new()
+        ipkt.set_api(1000.0)
+        ipkt.get_station_information().set_id("9990001111").set_uuid("uuid-ios-1").set_make("Apple").set_model("iPhone16,2")
+        start_us = 1791672460.0 * 1e6
+        ipkt.get_timing_information().set_packet_start_mach_timestamp(start_us)
+        ipkt.get_timing_information().set_packet_end_mach_timestamp(start_us + 1e6)
+        aud = ipkt.get_sensors().new_audio()
+        aud.set_sample_rate(8000.0).set_first_sample_timestamp(start_us)
+        aud.get_samples().set_values(np.zeros(8000, dtype=np.float32))
+        p_ios = Path(ipkt.write_compressed_to_file(str(iphone_dir), filename=f"9990001111_{int(start_us)}.rdvxm"))
+
+        old_mtime = int(_time.time()) - 300
+        # Tuple: (local_path, is_active_fresh_file)
+        remote_map = {
+            ("SER_A1", f"/sdcard/Android/data/io.redvox.InfraSoundRecorder/files/{p_a1.name}"): (p_a1, False),
+            ("SER_A1", f"/sdcard/Android/data/io.redvox.InfraSoundRecorder/files/{p_a1_active.name}"): (p_a1_active, True),
+            ("SER_A2", f"/sdcard/Android/data/io.redvox.InfraSoundRecorder/files/{p_a2.name}"): (p_a2, False),
+        }
+        deleted_calls = []
+
+        def fake_run_adb(args, config=None, serial=None, timeout=20.0):
+            if args[:2] == ["devices", "-l"]:
+                return subprocess.CompletedProcess(args, 0, "List of devices attached\nSER_A1 device model:Pixel_9\nSER_A2 device model:Galaxy_S24\nSER_NORV device model:Other_Phone\n", "")
+            if args[:3] == ["shell", "-T", "getprop"]:
+                prop = args[3]
+                vals = {
+                    ("SER_A1", "ro.product.manufacturer"): "Google",
+                    ("SER_A1", "ro.product.model"): "Pixel 9",
+                    ("SER_A1", "ro.build.version.release"): "15",
+                    ("SER_A2", "ro.product.manufacturer"): "Samsung",
+                    ("SER_A2", "ro.product.model"): "Galaxy S24",
+                    ("SER_A2", "ro.build.version.release"): "14",
+                    ("SER_NORV", "ro.product.manufacturer"): "OnePlus",
+                    ("SER_NORV", "ro.product.model"): "Nord",
+                    ("SER_NORV", "ro.build.version.release"): "14",
+                }
+                return subprocess.CompletedProcess(args, 0, vals.get((serial, prop), "") + "\n", "")
+            if args[:5] == ["shell", "-T", "pm", "list", "packages"]:
+                if serial in ("SER_A1", "SER_A2"):
+                    return subprocess.CompletedProcess(args, 0, "package:com.android.settings\npackage:io.redvox.InfraSoundRecorder\n", "")
+                return subprocess.CompletedProcess(args, 0, "package:com.android.settings\npackage:com.whatsapp\n", "")
+            if args[:2] == ["shell", "-T"] and "find " in args[2]:
+                lines = []
+                for (s, rp), (fp, is_fresh) in remote_map.items():
+                    if s == serial and "/files'" in args[2]:
+                        mt = (int(_time.time()) - 2) if is_fresh else old_mtime
+                        lines.append(f"{fp.stat().st_size}|{mt}|{rp}")
+                return subprocess.CompletedProcess(args, 0, "\n".join(lines) + ("\n" if lines else ""), "")
+            if args[:2] == ["pull", "-a"]:
+                rp, dst = args[2], Path(args[3])
+                src_fp, _ = remote_map[(serial, rp)]
+                dst.write_bytes(src_fp.read_bytes())
+                return subprocess.CompletedProcess(args, 0, "1 file pulled\n", "")
+            if args[:2] == ["shell", "-T"] and args[2].startswith("rm -f -- "):
+                deleted_calls.append((serial, args[2]))
+                return subprocess.CompletedProcess(args, 0, "", "")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        # 4. Run multi-device ADB sync: default copy-only (NO delete), active file skipped, 2 distinct folders created!
+        fake_caps = {
+            "server_adb_usb_capable": True, "server_ios_usb_capable": False, "adb_available": True,
+            "webusb_bundle_available": True, "watch_folders_count": 0, "deployment_mode": "local_native",
+        }
+        with patch("viewer.device_sync_engine.find_adb_binary", return_value="/usr/bin/adb"), \
+             patch("viewer.device_sync_engine.detect_device_sync_capabilities", return_value=fake_caps), \
+             patch("viewer.device_sync_engine._run_adb", side_effect=fake_run_adb):
+            run1 = sync_all_devices(trigger="auto_connect")
+            self.assertEqual(run1.files_pulled, 2)
+            self.assertEqual(run1.files_ingested, 2)
+            self.assertEqual(run1.files_skipped_active, 1)  # p_a1_active skipped because mtime is 2s ago!
+            self.assertEqual(len(deleted_calls), 0)  # Copy-only by default!
+
+            d1 = ConnectedMobileDevice.objects.get(device_uid="android:SER_A1")
+            d2 = ConnectedMobileDevice.objects.get(device_uid="android:SER_A2")
+            d_norv = ConnectedMobileDevice.objects.get(device_uid="android:SER_NORV")
+            self.assertTrue(d1.redvox_installed)
+            self.assertFalse(d_norv.redvox_installed)
+            self.assertIn("not installed", d_norv.last_error.lower())
+            self.assertNotEqual(d1.folder_name, d2.folder_name)
+            self.assertTrue((self.media_dir / "usb_devices" / "android" / d1.folder_name / p_a1.name).is_file())
+            self.assertTrue((self.media_dir / "usb_devices" / "android" / d2.folder_name / p_a2.name).is_file())
+
+            # Re-running skips already-pulled packets with zero duplicates!
+            run2 = sync_all_devices(trigger="manual_api")
+            self.assertEqual(run2.files_pulled, 0)
+            self.assertEqual(run2.files_skipped_duplicate, 2)
+            self.assertEqual(ProcessedPacket.objects.count(), 2)
+
+            # Now age the active file and enable explicit delete_after_verified_pull -> pulls & deletes ONLY verified file!
+            rp_active = f"/sdcard/Android/data/io.redvox.InfraSoundRecorder/files/{p_a1_active.name}"
+            remote_map[("SER_A1", rp_active)] = (p_a1_active, False)
+            run3 = sync_all_devices(trigger="manual_api", device_uid="android:SER_A1", delete_override=True)
+            self.assertEqual(run3.files_pulled, 1)
+            self.assertEqual(run3.files_deleted_remote, 1)
+            self.assertEqual(len(deleted_calls), 1)
+            self.assertTrue(DeviceExtractedFile.objects.get(device=d1, filename=p_a1_active.name).deleted_from_device)
+
+        # 5. Zero-install Apple iOS Safari Files / Browser upload auto-detects Apple iPhone & returns verified SHA-256
+        with open(p_ios, "rb") as fh:
+            up_resp = self.client.post(
+                "/api/devices/upload/",
+                {"platform": "auto", "transport": "ios_files_upload", "files": SimpleUploadedFile(p_ios.name, fh.read())},
+            )
+        self.assertEqual(up_resp.status_code, 200)
+        up_data = up_resp.json()
+        self.assertEqual(up_data["ingested"], 1)
+        self.assertTrue(up_data["files"][0]["safe_to_delete_remote"])
+        self.assertEqual(up_data["devices"][0]["platform"], "ios")
+        self.assertIn("Apple", up_data["devices"][0]["folder_name"])
+
+        # Pre-transfer hash/filename check marks all 4 already-ingested packets as existing
+        chk = self.client.post(
+            "/api/devices/check_hashes/",
+            data=json.dumps({
+                "device_uid": "android:SER_A1",
+                "items": [
+                    {"remote_path": rp_active, "filename": p_a1_active.name, "size_bytes": p_a1_active.stat().st_size, "mtime_epoch": old_mtime},
+                    {"remote_path": f"/ios/{p_ios.name}", "filename": p_ios.name, "size_bytes": p_ios.stat().st_size, "mtime_epoch": 0},
+                    {"remote_path": "/new/unseen.rdvxm", "filename": "1111111111_1791999999000000.rdvxm", "size_bytes": 1234, "mtime_epoch": old_mtime},
+                ],
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(chk.status_code, 200)
+        self.assertEqual(chk.json()["existing"], 2)
+        self.assertEqual(chk.json()["missing"], 1)
+
+        # 6. Watch folder backend (e.g. iCloud Drive / Finder export)
+        wf_dir = self.media_dir / "_icloud_watch"
+        p_wf = _make_test_rdvxm(wf_dir, "1637681099", 1791672600.0, duration_s=1.0)
+        _os.utime(p_wf, (old_mtime, old_mtime))
+        self.client.post(
+            "/api/devices/config/",
+            data=json.dumps({"watch_folders": [str(wf_dir)]}),
+            content_type="application/json",
+        )
+        with patch("viewer.device_sync_engine.detect_device_sync_capabilities", return_value={**fake_caps, "server_adb_usb_capable": False, "watch_folders_count": 1}):
+            run_wf = sync_all_devices(trigger="manual_api")
+            self.assertEqual(run_wf.files_ingested, 1)
+
+        # 7. UI page, status API, per-device archive ZIP, OpenAPI spec & downloadable pure-Python host bridge syntax!
+        self.assertEqual(self.client.get("/devices/").status_code, 200)
+        st_resp = self.client.get("/api/devices/status/")
+        self.assertEqual(st_resp.status_code, 200)
+        self.assertGreaterEqual(st_resp.json()["totals"]["devices_total"], 4)
+
+        d_ios = ConnectedMobileDevice.objects.get(platform="ios")
+        zip_resp = self.client.get(f"/api/devices/item/{d_ios.id}/archive/")
+        self.assertEqual(zip_resp.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as zf:
+            self.assertIn(p_ios.name, zf.namelist())
+
+        bridge_zip = self.client.get("/api/devices/agent/download/")
+        self.assertEqual(bridge_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(bridge_zip.content)) as zf:
+            names = set(zf.namelist())
+            self.assertTrue({"redvox_usb_agent.py", "launch_redvox_usb_sync.bat", "launch_redvox_usb_sync.sh"}.issubset(names))
+            py_src = zf.read("redvox_usb_agent.py").decode("utf-8")
+            compile(py_src, "redvox_usb_agent.py", "exec")
+        compile(render_host_bridge_script("https://example.up.railway.app"), "bridge.py", "exec")
+
+        sw = self.client.get("/swagger.json").json()
+        self.assertIn("/api/devices/upload/", sw["paths"])
+        self.assertIn("/api/devices/agent/download/", sw["paths"])
+
+
+    def test_filesystem_move_scan_in_place_renamed_dedup_colors_calendar_and_autolaunch(self):
+        import importlib.util
+        import shutil as _shutil
+        import subprocess
+        from .audio_engine import audio_catalog
+        from .models import ConnectedMobileDevice, ExternalLibrarySource, ProcessedPacket
+
+        # 1. Auto-launch watcher script syntax & RedVox-only gate logic
+        watcher_path = Path(__file__).resolve().parents[2] / "scripts" / "redvox_autolaunch_watcher.py"
+        self.assertTrue(watcher_path.is_file())
+        compile(watcher_path.read_text(encoding="utf-8"), str(watcher_path), "exec")
+        spec = importlib.util.spec_from_file_location("rv_autolaunch_test", str(watcher_path))
+        wmod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wmod)
+
+        def _mock_pm(cmd, **kw):
+            ser = cmd[cmd.index("-s") + 1]
+            if ser == "HAS_RV":
+                return subprocess.CompletedProcess(cmd, 0, "package:io.redvox.InfraSoundRecorder\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "package:com.android.chrome\n", "")
+
+        with patch.object(wmod.subprocess, "run", side_effect=_mock_pm):
+            ok_rv, pkgs = wmod.device_has_redvox("adb", "HAS_RV")
+            self.assertTrue(ok_rv)
+            self.assertIn("io.redvox.InfraSoundRecorder", pkgs)
+            ok_no, _ = wmod.device_has_redvox("adb", "NO_RV")
+            self.assertFalse(ok_no)
+            with patch.object(wmod, "launch_redvox_app") as mock_launch, \
+                 patch.object(wmod, "trigger_device_sync") as mock_sync:
+                wmod.handle_new_serial("adb", "NO_RV", mode="local", server_url="http://127.0.0.1:8000", open_browser=False, patterns=wmod.DEFAULT_REDVOX_PACKAGES, last_browser_open=[0.0])
+                mock_launch.assert_not_called()
+                mock_sync.assert_not_called()
+
+        # 2. Create fake "G:\My Drive\RedVox" tree with nested folders, 2 overlapping devices, AND a RENAMED duplicate!
+        gdrive = self.media_dir / "_fake_gdrive"
+        # 2026-10-10 22:46:40 UTC
+        p1 = _make_test_rdvxm(gdrive / "nested" / "sub1", "5550001001", 1791672400.0, duration_s=2.0, f0=300.0)
+        p2 = _make_test_rdvxm(gdrive / "nested" / "sub2", "5550001002", 1791672400.0, duration_s=2.0, f0=300.0)
+        # Renamed byte-identical duplicate of p1 (completely different filename!)
+        p1_renamed_dup = gdrive / "nested" / "completely_different_name_copy.rdvxm"
+        _shutil.copy2(str(p1), str(p1_renamed_dup))
+
+        # Dry-run preview moves nothing and catches the renamed duplicate
+        r_dry = self.client.post(
+            "/api/devices/library/import/",
+            data=json.dumps({"source_paths": [str(gdrive)], "mode": "move", "dry_run": True}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_dry.status_code, 200)
+        dd = r_dry.json()
+        self.assertEqual(dd["discovered"], 3)
+        self.assertEqual(dd["new_count"], 2)
+        self.assertEqual(dd["duplicate_sha256_count"], 1)
+        self.assertTrue(p1.is_file() and p1_renamed_dup.is_file())
+
+        # Execute MOVE (default delete_duplicate_sources=False keeps renamed dup untouched, moves p1 & p2 into <Device>/<YYYY>/<MM>/<DD>/<HH>/)
+        r_mv = self.client.post(
+            "/api/devices/library/import/",
+            data=json.dumps({"source_paths": [str(gdrive)], "mode": "move", "dry_run": False, "auto_transcribe": False, "auto_sound_label": False}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_mv.status_code, 200)
+        dm = r_mv.json()
+        self.assertEqual(dm["moved_count"], 2)
+        self.assertEqual(dm["duplicate_sha256_count"], 1)
+        self.assertFalse(p1.exists())
+        self.assertFalse(p2.exists())
+        self.assertTrue(p1_renamed_dup.is_file())  # Preserved safely because delete_duplicate_sources=False
+        self.assertEqual(ProcessedPacket.objects.count(), 2)
+        pkt1 = ProcessedPacket.objects.get(station_id="5550001001")
+        self.assertIn("/2026/10/10/22/", pkt1.rdvxm_relpath)
+        self.assertIn("5550001001", pkt1.rdvxm_relpath)
+
+        # 3. Scan-in-place leaves file untouched at external folder & registers ExternalLibrarySource
+        inplace_dir = self.media_dir / "_external_inplace"
+        p3 = _make_test_rdvxm(inplace_dir, "5550001001", 1791672410.0, duration_s=1.0)
+        r_ip = self.client.post(
+            "/api/devices/library/import/",
+            data=json.dumps({"source_paths": [str(inplace_dir)], "mode": "scan_in_place", "auto_transcribe": False, "auto_sound_label": False}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_ip.status_code, 200)
+        self.assertEqual(r_ip.json()["indexed_in_place_count"], 1)
+        self.assertTrue(p3.is_file())
+        self.assertTrue(ExternalLibrarySource.objects.filter(root_path=str(inplace_dir.resolve())).exists())
+        pkt3 = ProcessedPacket.objects.get(station_id="5550001001", packet_start_epoch_us=1791672410 * 1_000_000)
+        self.assertEqual(pkt3.rdvxm_relpath, "")
+        self.assertEqual(Path(pkt3.external_source_path).resolve(), p3.resolve())
+        # Artifact endpoint serves in-place file safely
+        art = self.client.get(f"/api/passive/packets/{pkt3.id}/artifact/rdvxm/")
+        self.assertEqual(art.status_code, 200)
+        art.close()
+
+        # 4. Fixed persistent device colours, custom rename, device-name filter & Calendar overlap view
+        reg1 = self.client.get("/api/devices/registry/").json()["devices"]
+        colors_first = {d["station_id"]: d["color_hex"] for d in reg1}
+        self.assertTrue(colors_first["5550001001"].startswith("#"))
+        self.assertNotEqual(colors_first["5550001001"], colors_first["5550001002"])
+        # Re-querying keeps exact same fixed colours
+        reg2 = self.client.get("/api/devices/registry/").json()["devices"]
+        self.assertEqual({d["station_id"]: d["color_hex"] for d in reg2}, colors_first)
+
+        # Rename & customize fixed colour
+        d1_row = next(d for d in reg1 if d["station_id"] == "5550001001")
+        self.client.patch(
+            f"/api/devices/registry/{d1_row['id']}/",
+            data=json.dumps({"friendly_name": "North Corner Roof", "color_hex": "#ff00aa"}),
+            content_type="application/json",
+        )
+        # Filter passive packets & audio catalog by device_name
+        pp = self.client.get("/api/passive/packets/?device_name=North%20Corner").json()
+        self.assertEqual(pp["total"], 2)
+        self.assertEqual(pp["packets"][0]["device_color"], "#ff00aa")
+
+        # Calendar page & API show 2026-10-10 with 2 overlapping devices & fixed #ff00aa colour
+        self.assertEqual(self.client.get("/calendar/").status_code, 200)
+        cal = self.client.get("/api/calendar/data/?view=month&year=2026&month=10&date=2026-10-10").json()
+        day10 = next(d for d in cal["days"] if d["date"] == "2026-10-10")
+        self.assertEqual(day10["device_count"], 2)
+        self.assertTrue(day10["has_overlap"])
+        self.assertEqual(len(cal["selected_day"]["overlaps"]), 1)
+
+        # 5. Side-by-side comparison with timestamp offset adjustment & auto-align
+        audio_catalog.scan_catalog(force=True)
+        cmp_r = self.client.post(
+            "/api/calendar/compare/",
+            data=json.dumps({
+                "stations": ["5550001001", "5550001002"],
+                "start_s": 1791672400.0,
+                "end_s": 1791672402.0,
+                "offsets_ms": {"5550001001": 0, "5550001002": 50},
+                "auto_align": True,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(cmp_r.status_code, 200)
+        cd = cmp_r.json()
+        self.assertTrue(cd["success"])
+        self.assertEqual(len(cd["channels"]), 2)
+        self.assertEqual(cd["channels"][0]["color_hex"], "#ff00aa")

@@ -641,6 +641,8 @@ def main() -> None:
         st.markdown(
             f"""
 - **Live Full HTTPS Platform (Railway + OpenTelemetry Tracing):** [{railway_url}]({railway_url})
+- **Zero-Install USB / Phone Auto-Sync (Android WebUSB ADB & Apple iOS):** [{railway_url}/devices/]({railway_url}/devices/)
+- **Colour-Coded Device Calendar & Overlap Comparison:** [{railway_url}/calendar/]({railway_url}/calendar/)
 - **GitHub Repository:** [https://github.com/JayM3141/redvox-python-sdk](https://github.com/JayM3141/redvox-python-sdk)
 - **Docker Hub (Multi-Arch `linux/amd64`, `linux/arm64`):** `jaymcarthur510/redvox-python-sdk:latest`
 - **GitHub Container Registry (GHCR):** `ghcr.io/jaym3141/redvox-python-sdk:latest`
