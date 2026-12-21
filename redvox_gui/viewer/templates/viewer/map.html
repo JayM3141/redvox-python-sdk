@@ -216,6 +216,7 @@
                         <option value="dominant_freq_hz">Color by Dominant Freq (Hz)</option>
                         <option value="altitude_m">Color by Altitude (m)</option>
                         <option value="pressure_mean_kpa">Color by Pressure (kPa)</option>
+                        <option value="pressure_db_spl_rms">Color by Acoustic Pressure Level (dB SPL re 20 &mu;Pa)</option>
                     </select>
                     <button @click="loadServer3DPng()" class="btn btn-outline-info btn-sm">High-DPI PNG</button>
                 </div>
@@ -369,9 +370,12 @@ createApp({
                     const openBtn = (p.file_id || p.canonical_stem)
                         ? `<div class="mt-1"><a href="#" class="btn btn-danger btn-sm py-0 px-2" style="font-size:0.72rem;" data-rv-open-file data-rv-file-id="${p.file_id || ''}" data-rv-filename="${p.canonical_stem || ''}">Open Charts, Table &amp; Audio</a> <a href="/analysis/?file_ids=${fid}" class="btn btn-outline-dark btn-sm py-0 px-2" style="font-size:0.72rem;">2D/3D</a></div>`
                         : '';
+                    const baroLine = p.pressure_mean_kpa != null
+                        ? `<br>Baro: <b>${p.pressure_mean_kpa} kPa</b>${p.pressure_db_spl_rms != null ? ` (${p.pressure_db_spl_rms} dB SPL re 20&mu;Pa)` : ''}`
+                        : '';
                     new maplibregl.Popup()
                         .setLngLat(e.lngLat)
-                        .setHTML(`<strong>Station ${p.station_id}</strong> (${p.device})<br>YAMNet-521: <b>${p.yamnet_class}</b><br>RMS: ${p.audio_rms_db} dBFS | Alt: ${p.altitude_m}m<br><small>${p.timestamp_utc}</small>${openBtn}`)
+                        .setHTML(`<strong>Station ${p.station_id}</strong> (${p.device})<br>YAMNet-521: <b>${p.yamnet_class}</b><br>RMS: ${p.audio_rms_db} dBFS | Alt: ${p.altitude_m}m${baroLine}<br><small>${p.timestamp_utc}</small>${openBtn}`)
                         .addTo(this.map);
                 });
             } else {

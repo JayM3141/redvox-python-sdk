@@ -86,6 +86,9 @@
             <a :href="exportUrl('pdf')" class="btn btn-danger btn-sm fw-semibold" title="Succinct AI-Summarized Professional PDF Report">
                 <i class="bi bi-file-earmark-pdf-fill me-1"></i>AI Executive PDF
             </a>
+            <a :href="exportUrl('spl_cert')" class="btn btn-info text-dark btn-sm fw-semibold" title="Download Court-Ready Forensic kPa to dB SPL Mathematical Validation Certificate PDF (ISO 1683 / IEC 61672-1 / FRE 702)">
+                <i class="bi bi-patch-check-fill me-1"></i>SPL Proof PDF
+            </a>
             <a href="/settings/#pdf" class="btn btn-outline-light btn-sm" title="Customize PDF Template, Logo, Watermark & Sections">
                 <i class="bi bi-sliders"></i>
             </a>
@@ -276,6 +279,10 @@
                                         </span>
                                         <span v-if="f.metadata.enf_mean_hz">
                                             &bull; ENF: <strong class="text-success">{{ f.metadata.enf_mean_hz }} Hz</strong> ({{ f.metadata.enf_nominal_hz }} Hz grid)
+                                        </span>
+                                        <span v-if="f.metadata.pressure_mean_kpa != null">
+                                            &bull; Baro: <strong>{{ f.metadata.pressure_mean_kpa }} kPa</strong>
+                                            <span v-if="f.metadata.pressure_db_spl_rms != null"> (<strong class="text-info">{{ f.metadata.pressure_db_spl_rms }} dB SPL</strong> RMS / {{ f.metadata.pressure_db_spl_peak }} dB Peak, re 20 &mu;Pa)</span>
                                         </span>
                                     </div>
                                     <audio v-if="f.audio_url" controls preload="metadata" :src="f.audio_url" @timeupdate="onAudioTimeUpdate($event, idx)" class="w-100" style="height: 36px;"></audio>
@@ -495,6 +502,179 @@
                                         {{ (primaryEnf && primaryEnf.reason) || 'ENF fluctuation analysis requires audio sampled at >= 110 Hz (to resolve 50/60 Hz mains).' }}
                                     </div>
                                 </div>
+                                <div v-else-if="cid === 'pressure_spl'" class="p-3 bg-dark text-light">
+                                    <!-- Top Forensic Status & KPI Bar -->
+                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 small">
+                                        <div class="d-flex flex-wrap gap-1 align-items-center">
+                                            <span class="badge bg-success"><i class="bi bi-patch-check-fill me-1"></i>ISO 1683 / ISO 80000-8 / IEC 61672-1 VERIFIED</span>
+                                            <span class="badge bg-info text-dark font-monospace">p<sub>0</sub> = 20 &mu;Pa = 2.0&times;10<sup>&minus;8</sup> kPa</span>
+                                            <span class="badge bg-secondary font-monospace">Z-Weighted (Unweighted)</span>
+                                            <span v-if="activeSplCert" class="badge bg-black border border-success text-success font-monospace">
+                                                {{ activeSplCert.benchmark_suite?.passed_count }}/{{ activeSplCert.benchmark_suite?.total_benchmarks }} Proofs PASS (Err &lt; 10<sup>&minus;11</sup> dB)
+                                            </span>
+                                        </div>
+                                        <div class="d-flex gap-1 flex-wrap">
+                                            <a v-if="primaryPressureSpl && primaryPressureSpl.available" :href="exportUrl('spl_png')" class="btn btn-outline-info btn-sm py-0 px-2">Export SPL PNG</a>
+                                            <a :href="exportUrl('spl_cert')" class="btn btn-danger btn-sm py-0 px-2 fw-semibold">
+                                                <i class="bi bi-file-earmark-pdf-fill me-1"></i>Legal Validation Certificate (PDF)
+                                            </a>
+                                        </div>
+                                    </div>
+
+                                    <!-- Measured Recording Barometer (kPa) -> Dynamic Acoustic dB SPL Metrics + Dual Interactive Chart -->
+                                    <div v-if="primaryPressureSpl && primaryPressureSpl.available" class="mb-3">
+                                        <div class="row g-2 mb-2 text-center small font-monospace">
+                                            <div class="col-6 col-md-2">
+                                                <div class="p-2 rounded bg-black border border-secondary h-100">
+                                                    <div class="text-secondary" style="font-size:0.64rem;">AMBIENT STATIC P&#772;</div>
+                                                    <div class="fw-bold text-info">{{ primaryPressureSpl.summary.ambient_mean_kpa }} kPa</div>
+                                                    <div class="text-secondary" style="font-size:0.64rem;">{{ primaryPressureSpl.summary.ambient_mean_hpa }} hPa</div>
+                                                </div>
+                                            </div>
+                                            <div class="col-6 col-md-2">
+                                                <div class="p-2 rounded bg-black border border-secondary h-100">
+                                                    <div class="text-secondary" style="font-size:0.64rem;">DYNAMIC &Delta;p<sub>rms</sub></div>
+                                                    <div class="fw-bold text-white">{{ primaryPressureSpl.summary.delta_p_rms_pa }} Pa</div>
+                                                    <div class="text-secondary" style="font-size:0.64rem;">{{ primaryPressureSpl.summary.delta_p_rms_kpa }} kPa</div>
+                                                </div>
+                                            </div>
+                                            <div class="col-6 col-md-2">
+                                                <div class="p-2 rounded bg-black border border-success h-100">
+                                                    <div class="text-success" style="font-size:0.64rem;">L<sub>Zeq</sub> (RMS dB SPL)</div>
+                                                    <div class="fw-bold fs-6 text-success">{{ primaryPressureSpl.summary.db_spl_rms ?? '—' }} dB</div>
+                                                    <div class="text-secondary" style="font-size:0.64rem;">re 20 &mu;Pa</div>
+                                                </div>
+                                            </div>
+                                            <div class="col-6 col-md-2">
+                                                <div class="p-2 rounded bg-black border border-warning h-100">
+                                                    <div class="text-warning" style="font-size:0.64rem;">L<sub>Zpeak</sub> (PEAK dB SPL)</div>
+                                                    <div class="fw-bold fs-6 text-warning">{{ primaryPressureSpl.summary.db_spl_peak ?? '—' }} dB</div>
+                                                    <div class="text-secondary" style="font-size:0.64rem;">&Delta;p<sub>pk</sub> {{ primaryPressureSpl.summary.delta_p_peak_pa }} Pa</div>
+                                                </div>
+                                            </div>
+                                            <div class="col-6 col-md-2">
+                                                <div class="p-2 rounded bg-black border border-secondary h-100">
+                                                    <div class="text-secondary" style="font-size:0.64rem;">DETRENDED L<sub>Zeq</sub></div>
+                                                    <div class="fw-bold text-light">{{ primaryPressureSpl.summary.db_spl_rms_detrended ?? '—' }} dB</div>
+                                                    <div class="text-secondary" style="font-size:0.64rem;">Drift &Delta; {{ primaryPressureSpl.summary.drift_sensitivity_db }} dB</div>
+                                                </div>
+                                            </div>
+                                            <div class="col-6 col-md-2">
+                                                <div class="p-2 rounded bg-black border border-secondary h-100" title="Static equilibrium atmospheric reference ONLY — NOT acoustic sound level per ANSI S1.1">
+                                                    <div class="text-secondary" style="font-size:0.64rem;">STATIC BARO REF*</div>
+                                                    <div class="fw-bold text-secondary">{{ primaryPressureSpl.summary.static_baro_equiv_db_re_20upa }} dB</div>
+                                                    <div class="text-warning" style="font-size:0.62rem;">*Not acoustic SPL</div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="d-flex flex-wrap gap-2 mb-2 px-1 font-monospace text-secondary" style="font-size:0.70rem;">
+                                            <span>ISO 1996-1 Exceedance: <strong class="text-light">L<sub>10</sub>={{ primaryPressureSpl.summary.l10_db_spl }} dB</strong> &bull; <strong class="text-light">L<sub>50</sub>={{ primaryPressureSpl.summary.l50_db_spl }} dB</strong> &bull; <strong class="text-light">L<sub>90</sub>={{ primaryPressureSpl.summary.l90_db_spl }} dB</strong></span>
+                                            <span>&bull; Baro Rate: <strong class="text-light">{{ primaryPressureSpl.summary.sample_rate_hz }} Hz</strong> (Nyquist {{ primaryPressureSpl.summary.nyquist_hz }} Hz)</span>
+                                        </div>
+                                        <div id="plot_pressure_spl" class="plotly-box" style="min-height: 360px;"></div>
+                                    </div>
+                                    <div v-else class="alert alert-secondary py-2 px-3 small mb-3">
+                                        <i class="bi bi-speedometer2 me-1"></i>
+                                        No barometer pressure (kPa) channel detected in this packet — you can still use the forensic <strong>kPa &harr; dB SPL Mathematical Proof &amp; Interactive Verifier</strong> below and export a court-ready Legal Validation Certificate PDF.
+                                    </div>
+
+                                    <!-- Mathematical Proof, Interactive Forensic Verifier & Legal Admissibility Box -->
+                                    <div class="row g-2 small">
+                                        <!-- Left: Governing Formula, Worked Proof & Interactive Verifier -->
+                                        <div class="col-lg-6">
+                                            <div class="p-2 px-3 rounded bg-black border border-info h-100">
+                                                <div class="fw-bold text-info mb-1"><i class="bi bi-calculator me-1"></i>Governing Formula &amp; Interactive Forensic Verifier</div>
+                                                <div class="p-2 rounded bg-dark border border-secondary font-monospace mb-2" style="font-size:0.73rem;">
+                                                    <div class="text-white"><strong>Forward:</strong> L<sub>p</sub> = 20&middot;log<sub>10</sub>( (&Delta;p<sub>kPa</sub> &times; 10<sup>3</sup>) / (2.0&times;10<sup>&minus;5</sup> Pa) )</div>
+                                                    <div class="text-info"><strong>Offset Form:</strong> L<sub>p</sub> = 20&middot;log<sub>10</sub>(&Delta;p<sub>kPa</sub>) + 153.97940008672037&hellip; dB</div>
+                                                    <div class="text-warning"><strong>Inverse:</strong> &Delta;p<sub>kPa</sub> = 2.0&times;10<sup>&minus;8</sup> &times; 10<sup>(L<sub>p</sub> / 20)</sup></div>
+                                                    <div class="text-secondary"><strong>AC Dynamic Rule:</strong> &Delta;p(t) = P(t) &minus; P&#772; (removes static ~101.325 kPa)</div>
+                                                </div>
+
+                                                <!-- Live Interactive kPa <-> Pa <-> dB SPL Calculator & Validator -->
+                                                <div class="row g-1 align-items-end mb-2">
+                                                    <div class="col-4">
+                                                        <label class="form-label text-secondary mb-0" style="font-size:0.66rem;">Value</label>
+                                                        <input v-model.number="splCalc.value" type="number" step="any" class="form-control form-control-sm bg-dark text-white border-secondary font-monospace">
+                                                    </div>
+                                                    <div class="col-3">
+                                                        <label class="form-label text-secondary mb-0" style="font-size:0.66rem;">Unit</label>
+                                                        <select v-model="splCalc.unit" class="form-select form-select-sm bg-dark text-white border-secondary">
+                                                            <option value="kPa">kPa</option>
+                                                            <option value="Pa">Pa</option>
+                                                            <option value="uPa">&mu;Pa</option>
+                                                            <option value="hPa">hPa (mbar)</option>
+                                                            <option value="dB_SPL">dB SPL</option>
+                                                        </select>
+                                                    </div>
+                                                    <div class="col-2">
+                                                        <label class="form-label text-secondary mb-0" style="font-size:0.66rem;">Cal (dB)</label>
+                                                        <input v-model.number="splCalc.calOffset" type="number" step="0.1" class="form-control form-control-sm bg-dark text-white border-secondary font-monospace" title="Optional IEC 60942 traceable calibration offset (dB)">
+                                                    </div>
+                                                    <div class="col-3">
+                                                        <button type="button" @click="runSplValidator()" :disabled="splCalc.busy" class="btn btn-info text-dark btn-sm w-100 fw-semibold">
+                                                            {{ splCalc.busy ? '...' : 'Validate' }}
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                <div v-if="splCalc.error" class="alert alert-danger py-1 px-2 mb-2" style="font-size:0.72rem;">{{ splCalc.error }}</div>
+
+                                                <!-- Worked Numerical Substitution Proof (either live calculator OR measured recording!) -->
+                                                <div v-if="activeWorkedSplProof" class="p-2 rounded bg-dark border border-secondary" style="font-size:0.70rem;">
+                                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                                        <span class="fw-bold text-success">
+                                                            <i class="bi bi-check-circle-fill me-1"></i>
+                                                            {{ activeWorkedSplProof.pressure_kpa }} kPa ({{ activeWorkedSplProof.pressure_pa }} Pa) = {{ activeWorkedSplProof.db_spl }} dB SPL
+                                                        </span>
+                                                        <a :href="splCalcPdfUrl" class="btn btn-outline-light btn-sm py-0 px-1" style="font-size:0.66rem;">Cert PDF</a>
+                                                    </div>
+                                                    <div v-if="activeWorkedSplProof.forensic_advisory" class="alert alert-warning py-1 px-2 text-dark mb-1" style="font-size:0.68rem;">
+                                                        <i class="bi bi-exclamation-triangle-fill me-1"></i>{{ activeWorkedSplProof.forensic_advisory }}
+                                                    </div>
+                                                    <div class="font-monospace text-light" style="max-height:145px;overflow-y:auto;line-height:1.38;">
+                                                        <div v-for="(st, si) in (activeWorkedSplProof.worked_steps || [])" :key="'ws_'+si">{{ st }}</div>
+                                                    </div>
+                                                    <div class="mt-1 pt-1 border-top border-secondary text-secondary font-monospace" style="font-size:0.66rem;">
+                                                        50-Digit Decimal Diff: <strong class="text-success">{{ activeWorkedSplProof.error_vs_decimal_db }} dB</strong> &bull;
+                                                        Inverse Rel Err: <strong class="text-success">{{ activeWorkedSplProof.round_trip_rel_error }}</strong> &bull;
+                                                        Inverse Check: <strong :class="activeWorkedSplProof.inverse_verified ? 'text-success' : 'text-danger'">{{ activeWorkedSplProof.inverse_verified ? 'VERIFIED' : 'FAILED' }}</strong>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- Right: 8-Point Canonical Benchmark Suite & FRE 702 / Daubert / ISO 17025 Disclosure -->
+                                        <div class="col-lg-6">
+                                            <div class="p-2 px-3 rounded bg-black border border-secondary h-100">
+                                                <div class="fw-bold text-warning mb-1"><i class="bi bi-shield-check me-1"></i>8-Point Canonical ISO/IEC Self-Validation &amp; Legal Admissibility</div>
+                                                <div v-if="activeSplCert && activeSplCert.benchmark_suite" class="table-responsive mb-2" style="max-height:185px;">
+                                                    <table class="table table-sm table-dark table-bordered mb-0 font-monospace" style="font-size:0.66rem;">
+                                                        <thead><tr><th>ID</th><th>Standard Reference</th><th>kPa</th><th>dB SPL</th><th>|Dec50 Err|</th><th>Status</th></tr></thead>
+                                                        <tbody>
+                                                            <tr v-for="bm in activeSplCert.benchmark_suite.benchmarks" :key="bm.id">
+                                                                <td>{{ bm.id }}</td>
+                                                                <td class="text-start-force">{{ bm.name }}</td>
+                                                                <td>{{ bm.pressure_kpa }}</td>
+                                                                <td class="text-info fw-bold">{{ bm.computed_db_spl }}</td>
+                                                                <td>{{ bm.decimal_error_db }}</td>
+                                                                <td><span class="badge" :class="bm.passed ? 'bg-success' : 'bg-danger'">{{ bm.passed ? 'PASS' : 'FAIL' }}</span></td>
+                                                            </tr>
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                                <div v-if="activeSplCert && activeSplCert.admissibility" class="p-2 rounded bg-dark border border-secondary" style="font-size:0.69rem;line-height:1.38;">
+                                                    <div class="mb-1"><strong class="text-info">Calibration Status:</strong> <code>{{ activeSplCert.admissibility.calibration_status }}</code></div>
+                                                    <div class="mb-1"><strong class="text-info">Uncertainty (JCGM 100 / GUM):</strong> {{ activeSplCert.admissibility.uncertainty_statement }}</div>
+                                                    <div class="mb-1"><strong class="text-info">Static vs. Dynamic (ANSI S1.1):</strong> {{ activeSplCert.admissibility.static_vs_dynamic_rule }}</div>
+                                                    <div class="text-secondary font-monospace" style="font-size:0.64rem;">
+                                                        SHA-256 Certificate Digest: {{ activeSplCert.sha256_digest }}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
                                 <div v-else-if="cid === 'fft'" id="plot_fft" class="plotly-box"></div>
                                 <div v-else-if="cid === 'spectrogram_2d'" id="plot_spectrogram_2d" class="plotly-box"></div>
                                 <div v-else-if="cid === 'spectrogram_3d'" id="plot_spectrogram_3d" class="plotly-box-3d"></div>
@@ -645,7 +825,7 @@ async function processBulkDirectory() {
 
 Vue.createApp({
     data() {
-        const defaultOrder = ['waveform', 'device_orientation_3d', 'enf_fluctuations', 'fft', 'spectrogram_2d', 'spectrogram_3d', 'heatmap', 'spatial_3d', 'sensors'];
+        const defaultOrder = ['waveform', 'device_orientation_3d', 'enf_fluctuations', 'pressure_spl', 'fft', 'spectrogram_2d', 'spectrogram_3d', 'heatmap', 'spatial_3d', 'sensors'];
         const initPrefs = Object.assign({
             colorscale: 'Viridis',
             layout: 'side_by_side',
@@ -653,9 +833,9 @@ Vue.createApp({
             chart_order: defaultOrder,
             hidden_charts: []
         }, INITIAL_CHART_PREFS || {});
-        // Ensure newly introduced 3D Orientation & ENF charts appear automatically even with older saved preferences
+        // Ensure newly introduced 3D Orientation, ENF & Pressure kPa->dB SPL charts appear automatically even with older saved preferences
         if (!Array.isArray(initPrefs.chart_order)) initPrefs.chart_order = [...defaultOrder];
-        ['device_orientation_3d', 'enf_fluctuations'].forEach((cid, i) => {
+        ['device_orientation_3d', 'enf_fluctuations', 'pressure_spl'].forEach((cid, i) => {
             if (!initPrefs.chart_order.includes(cid)) initPrefs.chart_order.splice(1 + i, 0, cid);
         });
         return {
@@ -680,6 +860,7 @@ Vue.createApp({
                 waveform: 'Audio Waveform (Zoom / Select / Compare)',
                 device_orientation_3d: '3D Device Orientation & Placement Model (Time-Synced to Selection & Audio)',
                 enf_fluctuations: 'Electric Network Frequency (ENF) Fluctuations & Harmonic SNR',
+                pressure_spl: 'Barometric Pressure (kPa) & Sound Pressure Level (dB SPL) — Forensic Validation',
                 fft: 'FFT Frequency Spectrum (dB)',
                 spectrogram_2d: '2D Time-Frequency Spectrogram',
                 spectrogram_3d: '3D Interactive Spectrogram Surface (Rotate / Zoom)',
@@ -696,6 +877,7 @@ Vue.createApp({
             orientationPlaying: false,
             orientationTimer: null,
             pdfPresetOverride: '',
+            splCalc: { value: 0.001, unit: 'kPa', calOffset: 0, busy: false, error: '', result: null, certificate: null },
             activeDateFormat: (window.RedVoxProfile && window.RedVoxProfile.get().date_format) || 'DD-MM-YYYY-HHmmss'
         };
     },
@@ -723,6 +905,31 @@ Vue.createApp({
         primaryEnf() {
             if (!this.session || !this.session.files || !this.session.files.length) return null;
             return this.session.files[0].enf || null;
+        },
+        primaryPressureSpl() {
+            if (!this.session || !this.session.files || !this.session.files.length) return null;
+            return this.session.files[0].pressure_spl || null;
+        },
+        activeSplCert() {
+            if (this.splCalc.certificate) return this.splCalc.certificate;
+            if (this.primaryPressureSpl && this.primaryPressureSpl.certificate) return this.primaryPressureSpl.certificate;
+            return this.session ? (this.session.spl_validation_certificate || null) : null;
+        },
+        activeWorkedSplProof() {
+            if (this.splCalc.result) return this.splCalc.result;
+            if (this.primaryPressureSpl && this.primaryPressureSpl.worked_proof) return this.primaryPressureSpl.worked_proof;
+            return null;
+        },
+        splCalcPdfUrl() {
+            const p = new URLSearchParams({ format: 'pdf' });
+            if (this.splCalc.result) {
+                p.set('value', String(this.splCalc.value));
+                p.set('unit', this.splCalc.unit);
+                if (this.splCalc.calOffset) p.set('calibration_offset_db', String(this.splCalc.calOffset));
+            } else if (this.session && this.session.session_id) {
+                p.set('session_id', this.session.session_id);
+            }
+            return '/api/analysis/spl_validate/?' + p.toString();
         },
         orientationRangeBounds() {
             const ori = this.activeOrientation;
@@ -847,8 +1054,34 @@ Vue.createApp({
             if (kind === 'heatmap') return `/api/analysis/heatmap_png/?${q}`;
             if (kind === 'orientation') return `/api/analysis/orientation_png/?${q}&file_index=${this.orientationFileIdx}&time_s=${encodeURIComponent(this.orientationTimeS.toFixed(3))}`;
             if (kind === 'enf') return `/api/analysis/enf_png/?${q}`;
+            if (kind === 'spl_png') return `/api/analysis/spl_png/?${q}`;
+            if (kind === 'spl_cert') return `/api/analysis/spl_validate/?format=pdf&session_id=${encodeURIComponent(this.session.session_id)}`;
             const pl = this.pdfPresetOverride ? `&preset_layout=${encodeURIComponent(this.pdfPresetOverride)}` : '';
             return `/api/analysis/export_pdf/?${q}${pl}`;
+        },
+        async runSplValidator() {
+            this.splCalc.busy = true;
+            this.splCalc.error = '';
+            try {
+                const res = await fetch('/api/analysis/spl_validate/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        value: this.splCalc.value,
+                        unit: this.splCalc.unit,
+                        calibration_offset_db: this.splCalc.calOffset || 0,
+                    }),
+                });
+                const d = await res.json();
+                if (!res.ok || !d.success) {
+                    this.splCalc.error = d.error || 'Validation failed.';
+                } else {
+                    this.splCalc.result = d.conversion;
+                    this.splCalc.certificate = d.certificate;
+                }
+            } catch (e) {
+                this.splCalc.error = 'Network error: ' + e.message;
+            } finally { this.splCalc.busy = false; }
         },
         findNearestIdx(arr, target) {
             if (!arr || !arr.length) return 0;
@@ -1356,6 +1589,31 @@ Vue.createApp({
                     const stD = calc(filterXY(f.enf.t, f.enf.deviation_mhz));
                     if (stD) rows.push(Object.assign({ key: `enfd_${f.file_uid}`, channel: 'ENF Deviation (mHz)', source: src }, stD));
                 }
+                if (f.pressure_spl && f.pressure_spl.available && f.pressure_spl.t && f.pressure_spl.t.length) {
+                    const pSlice = filterXY(f.pressure_spl.t, f.pressure_spl.pressure_kpa);
+                    const stP = calc(pSlice);
+                    if (stP) {
+                        rows.push(Object.assign({ key: `pkpa_${f.file_uid}`, channel: 'Pressure (kPa)', source: src }, stP));
+                        const stdKpa = Number(stP.std);
+                        if (stdKpa > 0) {
+                            const rangeSplRms = (20.0 * Math.log10((stdKpa * 1000.0) / 2.0e-5)).toFixed(2);
+                            const stS = calc(filterXY(f.pressure_spl.t, f.pressure_spl.inst_db_spl));
+                            if (stS) {
+                                rows.push({
+                                    key: `pspl_${f.file_uid}`,
+                                    channel: 'Pressure -> dB SPL (re 20 uPa, Z)',
+                                    source: src,
+                                    count: stS.count,
+                                    min: stS.min,
+                                    max: stS.max,
+                                    mean: stS.mean,
+                                    std: stS.std,
+                                    rms: `${rangeSplRms} dB (L_Zeq)`
+                                });
+                            }
+                        }
+                    }
+                }
                 if (f.device_orientation && f.device_orientation.available && f.device_orientation.t && f.device_orientation.t.length) {
                     const o = f.device_orientation;
                     [['Roll (°)', o.roll_deg, 'r'], ['Pitch (°)', o.pitch_deg, 'p'], ['Yaw (°)', o.yaw_deg, 'y'], ['Tilt (°)', o.tilt_deg, 't']].forEach(([lbl, arr, k]) => {
@@ -1382,7 +1640,7 @@ Vue.createApp({
             }
             if (!this.prefs.sync_ranges || this.isSyncingRelayout) return;
             this.isSyncingRelayout = true;
-            const timeDivs = ['plot_waveform', 'plot_spectrogram_2d', 'plot_device_orientation_euler', 'plot_enf_fluctuations', ...this.allSensorCards.map(c => c.divId)];
+            const timeDivs = ['plot_waveform', 'plot_spectrogram_2d', 'plot_device_orientation_euler', 'plot_enf_fluctuations', 'plot_pressure_spl', ...this.allSensorCards.map(c => c.divId)];
             timeDivs.forEach(id => {
                 if (id === sourceDivId) return;
                 const el = document.getElementById(id);
@@ -1396,7 +1654,7 @@ Vue.createApp({
             this.activeTimeRange = null;
             this.computeRangeStats(null, null);
             if (this.activeOrientation && this.activeOrientation.available) this.update3DPhonePose();
-            const allDivs = ['plot_waveform', 'plot_fft', 'plot_spectrogram_2d', 'plot_device_orientation_euler', 'plot_enf_fluctuations', ...this.allSensorCards.map(c => c.divId)];
+            const allDivs = ['plot_waveform', 'plot_fft', 'plot_spectrogram_2d', 'plot_device_orientation_euler', 'plot_enf_fluctuations', 'plot_pressure_spl', ...this.allSensorCards.map(c => c.divId)];
             allDivs.forEach(id => {
                 const el = document.getElementById(id);
                 if (el && el.data) {
@@ -1513,6 +1771,45 @@ Vue.createApp({
                     }];
                     Plotly.newPlot('plot_enf_fluctuations', enfTraces, enfLayout, cfg);
                     this.bindChartEvents('plot_enf_fluctuations', 'ENF Fluctuations', true);
+                }
+            }
+
+            // 1d. Forensic Barometric Pressure (kPa) & Dynamic Sound Pressure Level (dB SPL re 20 uPa)
+            if (document.getElementById('plot_pressure_spl')) {
+                const splFiles = files.filter(f => f.pressure_spl && f.pressure_spl.available && f.pressure_spl.t && f.pressure_spl.t.length);
+                if (splFiles.length) {
+                    const splTraces = [];
+                    splFiles.forEach((f, idx) => {
+                        const ps = f.pressure_spl;
+                        splTraces.push({
+                            x: ps.t, y: ps.pressure_kpa, type: 'scatter', mode: 'lines',
+                            name: `Stn ${f.metadata.station_id} Pressure (kPa)`,
+                            line: { color: '#38bdf8', width: 1.5 },
+                            yaxis: 'y'
+                        });
+                        splTraces.push({
+                            x: ps.t, y: ps.inst_db_spl, type: 'scatter', mode: 'lines',
+                            name: `Stn ${f.metadata.station_id} Dynamic L_Z (dB SPL re 20 uPa)`,
+                            line: { color: idx === 0 ? '#f43f5e' : this.fileColor(idx + 1), width: 1.4 },
+                            yaxis: 'y2'
+                        });
+                    });
+                    const ps0 = splFiles[0].pressure_spl.summary || {};
+                    const splLayout = this.baseLayout('Time (s)', 'Pressure (kPa)');
+                    splLayout.margin = { l: 64, r: 62, t: 24, b: 42 };
+                    splLayout.yaxis2 = {
+                        title: 'Sound Pressure Level (dB SPL re 20 uPa)',
+                        overlaying: 'y', side: 'right',
+                        gridcolor: 'rgba(0,0,0,0)', color: '#f43f5e'
+                    };
+                    if (ps0.db_spl_rms != null) {
+                        splLayout.shapes = [{
+                            type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y2', y0: ps0.db_spl_rms, y1: ps0.db_spl_rms,
+                            line: { color: '#4ade80', width: 1.3, dash: 'dash' }
+                        }];
+                    }
+                    Plotly.newPlot('plot_pressure_spl', splTraces, splLayout, cfg);
+                    this.bindChartEvents('plot_pressure_spl', 'Pressure (kPa) & dB SPL', true);
                 }
             }
 

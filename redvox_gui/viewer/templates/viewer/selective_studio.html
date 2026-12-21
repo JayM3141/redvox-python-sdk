@@ -385,6 +385,7 @@
                     <span class="text-white-50 mx-1">|</span>
                     <a :href="exportUrl('merged_sensors', 'parquet')" class="btn btn-outline-info btn-sm py-0">Merged Sensors Parquet</a>
                     <a :href="exportUrl('merged_sensors', 'xlsx')" class="btn btn-outline-success btn-sm py-0">Merged Sensors Excel</a>
+                    <a href="/api/analysis/spl_validate/?format=pdf" class="btn btn-outline-light btn-sm py-0" title="Download ISO 1683 / IEC 61672-1 Legal Validation Certificate PDF for kPa to dB SPL conversion"><i class="bi bi-patch-check-fill text-info me-1"></i>SPL Proof PDF</a>
                 </div>
             </div>
             <div class="card-body p-2">
@@ -398,7 +399,7 @@
                             <tr>
                                 <th>UTC Start</th><th>Station</th><th>Device</th><th>Dur(s)</th>
                                 <th>RMS dB</th><th>Freq Hz</th><th>ENF (Hz / SNR)</th><th>Device Pose</th><th>YAMNet-521 Top</th><th>Score</th>
-                                <th>Pressure kPa</th><th>Accel |a|</th><th>Light lux</th><th>Lat / Lon</th><th>Speakers</th><th>Files</th>
+                                <th>Pressure kPa / dB SPL</th><th>Accel |a|</th><th>Light lux</th><th>Lat / Lon</th><th>Speakers</th><th>Files</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -427,7 +428,13 @@
                                 </td>
                                 <td><span class="badge bg-primary">{{ r.yamnet_top_class || '—' }}</span></td>
                                 <td>{{ r.yamnet_top_score ? Math.round(r.yamnet_top_score * 100) + '%' : '—' }}</td>
-                                <td>{{ r.pressure_mean_kpa ?? '—' }}</td>
+                                <td class="font-monospace" style="font-size:0.72rem;">
+                                    <div v-if="r.pressure_mean_kpa != null">{{ r.pressure_mean_kpa }} kPa</div>
+                                    <div v-if="r.pressure_db_spl_rms != null" :title="'ISO 1683 / IEC 61672-1 (Z-weighted): L_Zeq=' + r.pressure_db_spl_rms + ' dB SPL, L_Zpeak=' + (r.pressure_db_spl_peak ?? '—') + ' dB SPL, Δp_rms=' + (r.pressure_delta_rms_pa ?? '—') + ' Pa'">
+                                        <span class="badge bg-info text-dark">{{ r.pressure_db_spl_rms }} dB SPL</span>
+                                    </div>
+                                    <span v-if="r.pressure_mean_kpa == null && r.pressure_db_spl_rms == null">—</span>
+                                </td>
                                 <td>{{ r.accel_mag_mean ?? '—' }}</td>
                                 <td>{{ r.light_mean_lux ?? '—' }}</td>
                                 <td>{{ r.latitude != null ? (r.latitude.toFixed(4) + ', ' + r.longitude.toFixed(4)) : '—' }}</td>

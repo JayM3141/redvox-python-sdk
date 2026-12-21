@@ -183,6 +183,10 @@ def build_spatial_dataset(
             freq_f = float(freq_raw) if (freq_raw is not None and not (isinstance(freq_raw, float) and math.isnan(freq_raw))) else 0.0
             press_raw = row.get("pressure_mean_kpa")
             press_f = float(press_raw) if (press_raw is not None and not (isinstance(press_raw, float) and math.isnan(press_raw))) else None
+            pspl_raw = row.get("pressure_db_spl_rms")
+            pspl_f = float(pspl_raw) if (pspl_raw is not None and not (isinstance(pspl_raw, float) and math.isnan(pspl_raw))) else None
+            ppk_raw = row.get("pressure_db_spl_peak")
+            ppk_f = float(ppk_raw) if (ppk_raw is not None and not (isinstance(ppk_raw, float) and math.isnan(ppk_raw))) else None
             acc_raw = row.get("accel_mag_mean")
             acc_f = float(acc_raw) if (acc_raw is not None and not (isinstance(acc_raw, float) and math.isnan(acc_raw))) else None
             sid = str(row.get("station_id") or "Unknown")
@@ -224,6 +228,8 @@ def build_spatial_dataset(
                     "audio_rms_db": round(rms_f, 2),
                     "dominant_freq_hz": round(freq_f, 1),
                     "pressure_mean_kpa": round(press_f, 4) if press_f is not None else None,
+                    "pressure_db_spl_rms": round(pspl_f, 2) if pspl_f is not None else None,
+                    "pressure_db_spl_peak": round(ppk_f, 2) if ppk_f is not None else None,
                     "accel_mag_mean": round(acc_f, 4) if acc_f is not None else None,
                     "yamnet_class": ym_lbl,
                     "yamnet_class_index": ym_idx,

@@ -270,6 +270,12 @@ def _extract_api1000(file_path: Path) -> Dict[str, Any]:
             vals = obj.get_samples().get_values()
             ts = obj.get_timestamps().get_timestamps()
             rate, t0, t1 = _estimate_rate_from_timestamps(ts)
+            st_dict = _scalar_stats(vals)
+            if s_type == "pressure" and st_dict:
+                from .spl_metrology_engine import summarize_pressure_stats_to_spl
+                st_dict.update(summarize_pressure_stats_to_spl(
+                    st_dict.get("mean"), st_dict.get("std"), st_dict.get("min"), st_dict.get("max")
+                ))
             sensor_records.append({
                 "sensor_type": s_type,
                 "sensor_description": obj.get_sensor_description() or s_type,
@@ -278,7 +284,7 @@ def _extract_api1000(file_path: Path) -> Dict[str, Any]:
                 "sample_count": int(len(vals)),
                 "first_timestamp_us": t0,
                 "last_timestamp_us": t1,
-                "stats": _scalar_stats(vals),
+                "stats": st_dict,
                 "events": {},
             })
             if s_type in ("pressure", "light"):
@@ -459,6 +465,12 @@ def _extract_api900(file_path: Path) -> Dict[str, Any]:
         b = p.barometer_sensor()
         vals = b.payload_values()
         rate, t0, t1 = _estimate_rate_from_timestamps(b.timestamps_microseconds_utc())
+        b_stats = _scalar_stats(vals)
+        if b_stats:
+            from .spl_metrology_engine import summarize_pressure_stats_to_spl
+            b_stats.update(summarize_pressure_stats_to_spl(
+                b_stats.get("mean"), b_stats.get("std"), b_stats.get("min"), b_stats.get("max")
+            ))
         sensor_records.append({
             "sensor_type": "pressure",
             "sensor_description": "API 900 Barometer",
@@ -467,7 +479,7 @@ def _extract_api900(file_path: Path) -> Dict[str, Any]:
             "sample_count": int(len(vals)),
             "first_timestamp_us": t0,
             "last_timestamp_us": t1,
-            "stats": _scalar_stats(vals),
+            "stats": b_stats,
             "events": {},
         })
         ml_sensor_data["pressure"] = {"samples": np.asarray(vals, dtype=np.float64)}

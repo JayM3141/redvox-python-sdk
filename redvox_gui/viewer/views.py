@@ -879,6 +879,7 @@ def analysis(request):
 
     if analyzed_files:
         from .enf_engine import compute_cross_file_enf_correlation
+        from .spl_metrology_engine import build_spl_validation_certificate
         session_id = f"an_{datetime.now(dt_timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
         sess_payload = {
             'session_id': session_id,
@@ -887,6 +888,7 @@ def analysis(request):
             'file_count': len(analyzed_files),
             'files': analyzed_files,
             'cross_file_enf': compute_cross_file_enf_correlation(analyzed_files),
+            'spl_validation_certificate': build_spl_validation_certificate(),
         }
         try:
             (_analysis_sessions_dir() / f'{session_id}.json').write_text(json.dumps(sess_payload), encoding='utf-8')

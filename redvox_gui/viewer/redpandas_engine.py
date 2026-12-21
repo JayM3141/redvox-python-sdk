@@ -51,6 +51,8 @@ NUMERIC_SENSOR_COLUMNS: Tuple[str, ...] = (
     "audio_peak",
     "dominant_freq_hz",
     "pressure_kpa",
+    "pressure_delta_pa",
+    "pressure_db_spl",
     "accel_x",
     "accel_y",
     "accel_z",
@@ -270,7 +272,17 @@ def _extract_packet_sensor_timeseries(
                 s = pkt_obj.get_sensors()
                 if s.has_pressure():
                     obj = s.get_pressure()
-                    cols["pressure_kpa"] = _extract_binned_series(obj.get_samples().get_values(), obj.get_timestamps().get_timestamps(), edges)
+                    pk = _extract_binned_series(obj.get_samples().get_values(), obj.get_timestamps().get_timestamps(), edges)
+                    cols["pressure_kpa"] = pk
+                    fin = pk[np.isfinite(pk)]
+                    if fin.size >= 2:
+                        dp_pa = (pk - float(np.mean(fin))) * 1000.0
+                        cols["pressure_delta_pa"] = dp_pa
+                        cols["pressure_db_spl"] = np.where(
+                            np.isfinite(dp_pa),
+                            20.0 * np.log10(np.maximum(np.abs(dp_pa), 1.0e-8) / 2.0e-5),
+                            np.nan,
+                        )
                 if s.has_light():
                     obj = s.get_light()
                     cols["light_lux"] = _extract_binned_series(obj.get_samples().get_values(), obj.get_timestamps().get_timestamps(), edges)
@@ -305,7 +317,17 @@ def _extract_packet_sensor_timeseries(
             else:
                 if pkt_obj.has_barometer_sensor():
                     obj = pkt_obj.barometer_sensor()
-                    cols["pressure_kpa"] = _extract_binned_series(obj.payload_values(), obj.timestamps_microseconds_utc(), edges)
+                    pk = _extract_binned_series(obj.payload_values(), obj.timestamps_microseconds_utc(), edges)
+                    cols["pressure_kpa"] = pk
+                    fin = pk[np.isfinite(pk)]
+                    if fin.size >= 2:
+                        dp_pa = (pk - float(np.mean(fin))) * 1000.0
+                        cols["pressure_delta_pa"] = dp_pa
+                        cols["pressure_db_spl"] = np.where(
+                            np.isfinite(dp_pa),
+                            20.0 * np.log10(np.maximum(np.abs(dp_pa), 1.0e-8) / 2.0e-5),
+                            np.nan,
+                        )
                 if pkt_obj.has_light_sensor():
                     obj = pkt_obj.light_sensor()
                     cols["light_lux"] = _extract_binned_series(obj.payload_values(), obj.timestamps_microseconds_utc(), edges)
@@ -517,6 +539,10 @@ def build_redpandas_master_and_merged_sensors(
             "sensor_events": "; ".join(sensor_events_flat[:8]),
             "pressure_mean_kpa": _stat("pressure", "mean"),
             "pressure_std_kpa": _stat("pressure", "std"),
+            "pressure_delta_rms_pa": _stat("pressure", "delta_p_rms_pa"),
+            "pressure_db_spl_rms": _stat("pressure", "db_spl_rms"),
+            "pressure_db_spl_peak": _stat("pressure", "db_spl_peak"),
+            "pressure_static_equiv_db": _stat("pressure", "static_baro_equiv_db_re_20upa"),
             "accel_mag_mean": _stat("accelerometer", "mean", "magnitude"),
             "accel_mag_max": _stat("accelerometer", "max", "magnitude"),
             "gyro_mag_mean": _stat("gyroscope", "mean", "magnitude"),

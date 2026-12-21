@@ -669,12 +669,24 @@ def extract_packet_aux_telemetry(packets: Sequence[AudioPacketMetadata]) -> Dict
     telemetry: Dict[str, Any] = {}
     if pressures:
         pv = np.concatenate(pressures)
+        pv = pv[np.isfinite(pv)]
         if pv.size:
+            from .spl_metrology_engine import summarize_pressure_stats_to_spl
+            p_mean = float(np.mean(pv))
+            p_std = float(np.std(pv))
+            p_min = float(np.min(pv))
+            p_max = float(np.max(pv))
+            spl_m = summarize_pressure_stats_to_spl(p_mean, p_std, p_min, p_max)
             telemetry["pressure_kpa"] = {
-                "mean": round(float(np.mean(pv)), 4),
-                "min": round(float(np.min(pv)), 4),
-                "max": round(float(np.max(pv)), 4),
+                "mean": round(p_mean, 4),
+                "std": round(p_std, 6),
+                "min": round(p_min, 4),
+                "max": round(p_max, 4),
                 "samples": int(pv.size),
+                "delta_p_rms_pa": spl_m.get("delta_p_rms_pa"),
+                "db_spl_rms": spl_m.get("db_spl_rms"),
+                "db_spl_peak": spl_m.get("db_spl_peak"),
+                "static_equiv_db": spl_m.get("static_baro_equiv_db_re_20upa"),
             }
     if lights:
         lv = np.concatenate(lights)

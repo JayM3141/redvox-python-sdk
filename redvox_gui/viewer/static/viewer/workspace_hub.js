@@ -685,8 +685,20 @@
                     <table class="table table-sm table-striped mb-0 small" style="font-size:0.76rem;">
                         <thead><tr><th>Sensor</th><th>Unit</th><th>Rate (Hz)</th><th>Samples</th><th>Min</th><th>Max</th><th>Mean</th><th>Std</th><th>RMS</th></tr></thead>
                         <tbody>
-                            ${f.sensors.map(s => `
-                                <tr>
+                            ${f.sensors.map(s => {
+                                const spl = s.spl_metrics;
+                                const splRow = spl && spl.db_spl_rms != null
+                                    ? `<tr class="table-info">
+                                        <td class="fw-bold"><i class="bi bi-patch-check-fill text-success me-1"></i>Pressure &rarr; dB SPL (ISO 1683 / IEC 61672-1)</td>
+                                        <td>dB SPL (re 20 &mu;Pa, Z)</td>
+                                        <td>${fmtNum(s.sample_rate_hz, 2)}</td>
+                                        <td>${esc(s.sample_count)}</td>
+                                        <td colspan="2" class="font-monospace">L<sub>Zeq</sub> (RMS): <strong>${fmtNum(spl.db_spl_rms, 2)} dB SPL</strong> (&Delta;p=${fmtNum(spl.delta_p_rms_pa, 4)} Pa)</td>
+                                        <td colspan="2" class="font-monospace">L<sub>Zpeak</sub>: <strong>${fmtNum(spl.db_spl_peak, 2)} dB SPL</strong> &bull; Static Ref: ${fmtNum(spl.static_baro_equiv_db_re_20upa, 2)} dB</td>
+                                        <td><a href="/api/analysis/spl_validate/?format=pdf&value=${encodeURIComponent(spl.delta_p_rms_kpa || 0.001)}&unit=kPa" class="btn btn-outline-danger btn-sm py-0 px-1" style="font-size:0.68rem;" title="Download Court-Ready kPa -> dB SPL Legal Validation Certificate PDF">Proof PDF</a></td>
+                                    </tr>`
+                                    : '';
+                                return `<tr>
                                     <td class="fw-semibold">${esc(s.sensor_name)}</td>
                                     <td>${esc(s.unit || '—')}</td>
                                     <td>${fmtNum(s.sample_rate_hz, 2)}</td>
@@ -696,8 +708,8 @@
                                     <td class="font-monospace">${fmtNum(s.mean, 4)}</td>
                                     <td class="font-monospace">${fmtNum(s.std, 4)}</td>
                                     <td class="font-monospace">${fmtNum(s.rms, 4)}</td>
-                                </tr>
-                            `).join('')}
+                                </tr>${splRow}`;
+                            }).join('')}
                         </tbody>
                     </table>
                 </div>

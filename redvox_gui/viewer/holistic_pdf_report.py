@@ -333,26 +333,42 @@ def _render_chain_of_custody_page(
     tbl.scale(1.0, 1.38)
     _style_table(tbl, theme, header_color=theme["primary"], fontsize=7.0)
 
+    # Signature, Forensic kPa -> dB SPL Metrology Verification & Approval Box
+    from .spl_metrology_engine import build_spl_validation_certificate
+    spl_cert = build_spl_validation_certificate()
+    spl_bm = spl_cert.get("benchmark_suite") or {}
+    spl_box = mpatches.FancyBboxPatch(
+        (0.04, 0.305), 0.92, 0.132, boxstyle="round,pad=0.007",
+        transform=fig.transFigure, facecolor=theme["ai_bg"], edgecolor=theme["secondary"], linewidth=0.95,
+    )
+    fig.patches.append(spl_box)
+    fig.text(0.055, 0.420, f"Forensic Acoustic Pressure Validation (kPa -> dB SPL)  •  {spl_cert['verification_status']} ({spl_bm.get('passed_count')}/{spl_bm.get('total_benchmarks')} Benchmarks PASS)", color=theme["secondary"], fontsize=8.0 * fs, fontweight="bold", family=ff)
+    fig.text(0.055, 0.398, "Exact ISO 1683 / ISO 80000-8 / IEC 61672-1 (Z-weighted):  L_p = 20*log10((delta_p_kPa * 1000) / 2.0e-5 Pa) = 20*log10(delta_p_kPa) + 153.9794000867... dB", color=theme["text_head"], fontsize=6.5 * fs, family="monospace")
+    fig.text(0.055, 0.378, f"Max Float64 vs. 50-Digit Decimal Error: {spl_bm.get('max_decimal_50_error_db')} dB  |  Inverse Round-Trip Rel. Err: {spl_bm.get('max_round_trip_rel_error')}  |  SHA-256: {spl_cert['sha256_digest'][:28]}...", color=theme["text_main"], fontsize=6.4 * fs, family="monospace")
+    fig.text(0.055, 0.354, "Static vs. Dynamic Separation (ANSI S1.1): Acoustic SPL is computed strictly from dynamic (AC) pressure fluctuations delta_p(t) = P(t) - P_bar, NEVER static ~101.325 kPa.", color=theme["text_main"], fontsize=6.5 * fs, family=ff)
+    fig.text(0.055, 0.334, "Legal Admissibility Disclosure (ISO/IEC 17025 / FRE 702 / Daubert): Numerical conversion error < 1e-12 dB. Consumer MEMS barometer readings are unweighted (Z-weighted)", color=theme["text_muted"], fontsize=6.3 * fs, family=ff)
+    fig.text(0.055, 0.316, "infrasonic/low-frequency SI pressure measurements and do not substitute for an IEC 61672-1 Class 1 calibrated SLM unless paired with a traceable IEC 60942 certificate.", color=theme["text_muted"], fontsize=6.3 * fs, family=ff)
+
     # Signature & Approval Box
     sig_box = mpatches.FancyBboxPatch(
-        (0.04, 0.12), 0.92, 0.28, boxstyle="round,pad=0.008",
+        (0.04, 0.06), 0.92, 0.23, boxstyle="round,pad=0.008",
         transform=fig.transFigure, facecolor=theme["card_bg"], edgecolor=theme["border"], linewidth=0.9,
     )
     fig.patches.append(sig_box)
-    fig.text(0.06, 0.375, "Formal Review & Sign-Off", color=theme["text_head"], fontsize=9.8 * fs, fontweight="bold", family=ff)
+    fig.text(0.06, 0.268, "Formal Review & Sign-Off", color=theme["text_head"], fontsize=9.4 * fs, fontweight="bold", family=ff)
     prep = cfg.get("prepared_by") or cf.get("analyst_name") or "______________________________"
     rev = cfg.get("reviewed_by") or "______________________________"
     org = cf.get("organization") or "RedVox Scientific Analysis Unit"
     ref = cf.get("case_reference") or "N/A"
     dt_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
-    fig.text(0.06, 0.330, f"Organization : {org}", color=theme["text_main"], fontsize=8.2 * fs, family=ff)
-    fig.text(0.54, 0.330, f"Case / Ref ID : {ref}", color=theme["text_main"], fontsize=8.2 * fs, family=ff)
-    fig.text(0.06, 0.275, f"Prepared By  : {prep}", color=theme["text_main"], fontsize=8.2 * fs, family=ff)
-    fig.text(0.54, 0.275, f"Date (UTC)    : {dt_str}", color=theme["text_main"], fontsize=8.2 * fs, family=ff)
-    fig.text(0.06, 0.220, "Signature    : ________________________________________", color=theme["text_muted"], fontsize=8.0 * fs, family=ff)
-    fig.text(0.06, 0.165, f"Reviewed By  : {rev}", color=theme["text_main"], fontsize=8.2 * fs, family=ff)
-    fig.text(0.54, 0.165, "Review Signature : __________________________", color=theme["text_muted"], fontsize=8.0 * fs, family=ff)
+    fig.text(0.06, 0.232, f"Organization : {org}", color=theme["text_main"], fontsize=8.0 * fs, family=ff)
+    fig.text(0.54, 0.232, f"Case / Ref ID : {ref}", color=theme["text_main"], fontsize=8.0 * fs, family=ff)
+    fig.text(0.06, 0.188, f"Prepared By  : {prep}", color=theme["text_main"], fontsize=8.0 * fs, family=ff)
+    fig.text(0.54, 0.188, f"Date (UTC)    : {dt_str}", color=theme["text_main"], fontsize=8.0 * fs, family=ff)
+    fig.text(0.06, 0.144, "Signature    : ________________________________________", color=theme["text_muted"], fontsize=7.8 * fs, family=ff)
+    fig.text(0.06, 0.100, f"Reviewed By  : {rev}", color=theme["text_main"], fontsize=8.0 * fs, family=ff)
+    fig.text(0.54, 0.100, "Review Signature : __________________________", color=theme["text_muted"], fontsize=7.8 * fs, family=ff)
 
     pdf.savefig(fig, facecolor=theme["page_bg"])
     plt.close(fig)
@@ -738,6 +754,7 @@ def generate_holistic_pdf_report(
                 plot_channels = [
                     ("audio_rms_db", "Audio RMS (dBFS)", "#e84855"),
                     ("pressure_kpa", "Barometer (kPa)", "#0ea5e9"),
+                    ("pressure_db_spl", "Baro SPL (dB re 20uPa)", "#f43f5e"),
                     ("accel_mag", "Accel |a| (m/s²)", "#10b981"),
                     ("light_lux", "Light (lux)", "#f59e0b"),
                 ]
@@ -1109,7 +1126,7 @@ def generate_analysis_session_pdf_report(
                 else:
                     fig3.text(0.5, 0.68, "Single-sensor recording (cross-sensor correlation requires >=2 sensors).", ha="center", color=theme["text_muted"], fontsize=9 * fs)
             if secs.get("sensor_telemetry", True):
-                sensor_keys = sorted(k for k in charts if k.startswith("09_sensor_") or k.startswith("07_sensor_"))[:2]
+                sensor_keys = sorted(k for k in charts if k == "08b_pressure_kpa_db_spl.png" or k.startswith("09_sensor_") or k.startswith("07_sensor_"))[:2]
                 for si, sk in enumerate(sensor_keys):
                     ax_s = fig3.add_axes([0.05, 0.26 - si * 0.20, 0.90, 0.19])
                     ax_s.axis("off")

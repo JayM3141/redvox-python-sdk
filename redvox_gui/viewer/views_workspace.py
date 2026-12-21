@@ -990,6 +990,18 @@ def api_workspace_inspect_bundle(request):
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Bundle fallback parse note for %s: %s", base["filename"], exc)
 
+        # Enrich any kPa pressure sensor rows with ISO 1683 / IEC 61672-1 dynamic dB SPL metrics
+        from .spl_metrology_engine import summarize_pressure_stats_to_spl
+        pressure_spl_summary = None
+        for s_row in sensors:
+            if s_row.get("sensor_type") == "pressure" or str(s_row.get("unit") or "").lower() == "kpa":
+                spl_s = summarize_pressure_stats_to_spl(
+                    s_row.get("mean"), s_row.get("std"), s_row.get("min"), s_row.get("max")
+                )
+                s_row["spl_metrics"] = spl_s
+                if pressure_spl_summary is None:
+                    pressure_spl_summary = spl_s
+
         # Transcript & sound labels
         transcript_data: Optional[Dict[str, Any]] = None
         sound_annotations: List[Dict[str, Any]] = []
@@ -1044,6 +1056,7 @@ def api_workspace_inspect_bundle(request):
             "file_size_bytes": int(meta.file_size_bytes if meta else (path.stat().st_size if (path and path.exists()) else 0)),
             "waveform_peaks": peaks,
             "sensors": sensors,
+            "pressure_spl": pressure_spl_summary,
             "transcript": transcript_data,
             "sound_annotations": sound_annotations,
             "artifact_urls": artifact_urls,

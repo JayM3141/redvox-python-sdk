@@ -749,8 +749,8 @@
                                         <span v-if="ch.lag_vs_ref_ms !== undefined">&bull; Lag: <strong class="text-warning">[[ ch.lag_vs_ref_ms ]] ms</strong> (r=[[ ch.corr_vs_ref ]])</span>
                                     </div>
                                     <div class="d-flex flex-wrap gap-2 text-secondary" v-if="Object.keys(ch.telemetry || {}).length">
-                                        <span v-if="ch.telemetry.pressure_kpa" class="badge bg-dark border border-secondary text-light">
-                                            Baro: [[ ch.telemetry.pressure_kpa.mean ]] kPa
+                                        <span v-if="ch.telemetry.pressure_kpa" class="badge bg-dark border border-secondary text-light" title="ISO 1683 / IEC 61672-1 dynamic barometric fluctuation converted from kPa to dB SPL (re 20 uPa, Z-weighted)">
+                                            Baro: [[ ch.telemetry.pressure_kpa.mean ]] kPa<span v-if="ch.telemetry.pressure_kpa.db_spl_rms !== null && ch.telemetry.pressure_kpa.db_spl_rms !== undefined"> &bull; <strong class="text-info">[[ ch.telemetry.pressure_kpa.db_spl_rms ]] dB SPL</strong></span>
                                         </span>
                                         <span v-if="ch.telemetry.accelerometer_m_s2" class="badge bg-dark border border-secondary text-light">
                                             Accel: [[ ch.telemetry.accelerometer_m_s2.mean ]] m/s&sup2;

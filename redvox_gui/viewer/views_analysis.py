@@ -43,6 +43,13 @@ from .enf_engine import (
     extract_enf_fluctuations,
     render_enf_matplotlib_png,
 )
+from .spl_metrology_engine import (
+    analyze_pressure_kpa_to_spl,
+    build_spl_validation_certificate,
+    generate_spl_validation_certificate_pdf,
+    render_pressure_spl_matplotlib_png,
+    verify_single_conversion,
+)
 from .holistic_processor import convert_samples_to_wav_bytes, extract_holistic_packet_data
 from .profile_settings import (
     format_timestamp_with_pattern,
@@ -355,9 +362,27 @@ def analyze_single_packet_interactive(
     if enf_data.get("available") and len(enf_data.get("deviation_mhz") or []) >= 4:
         corr_inputs["enf_dev_mhz"] = np.asarray(enf_data["deviation_mhz"], dtype=np.float64)
 
+    # Forensic Barometer Pressure (kPa) -> Dynamic Acoustic Sound Pressure Level (dB SPL re 20 uPa)
+    p_raw_entry = ml_sdata.get("pressure")
+    p_samples = p_raw_entry.get("samples", []) if isinstance(p_raw_entry, dict) else []
+    p_sr = 0.0
+    for rec in (hol.get("sensor_records") or []):
+        if str(rec.get("sensor_type") or "") == "pressure":
+            p_sr = float(rec.get("sample_rate_hz") or 0.0)
+            break
+    pressure_spl = analyze_pressure_kpa_to_spl(
+        p_samples,
+        sample_rate_hz=p_sr,
+        duration_s=duration_s,
+        source_context={"filename": filename, "station_id": station_id, "device": device_label, "timestamp": formatted_ts},
+    )
+    if pressure_spl.get("available") and len(pressure_spl.get("inst_db_spl") or []) >= 4:
+        corr_inputs["pressure_db_spl"] = np.asarray(pressure_spl["inst_db_spl"], dtype=np.float64)
+
     correlation = _compute_correlation_matrix(corr_inputs)
     orient_sum = device_orientation.get("summary") or {}
     enf_sum = enf_data.get("summary") or {}
+    pspl_sum = pressure_spl.get("summary") or {}
     gc.collect()
 
     return {
@@ -392,6 +417,12 @@ def analyze_single_packet_interactive(
             "enf_mean_hz": enf_sum.get("mean_hz"),
             "enf_snr_db": enf_sum.get("mean_snr_db"),
             "enf_quality": enf_sum.get("quality_grade", "Unavailable"),
+            "pressure_mean_kpa": pspl_sum.get("ambient_mean_kpa"),
+            "pressure_delta_rms_pa": pspl_sum.get("delta_p_rms_pa"),
+            "pressure_db_spl_rms": pspl_sum.get("db_spl_rms"),
+            "pressure_db_spl_peak": pspl_sum.get("db_spl_peak"),
+            "pressure_db_spl_detrended": pspl_sum.get("db_spl_rms_detrended"),
+            "pressure_static_equiv_db": pspl_sum.get("static_baro_equiv_db_re_20upa"),
         },
         "hardware_info": hol.get("hardware_metadata") or {},
         "stats": stats,
@@ -406,6 +437,7 @@ def analyze_single_packet_interactive(
         "ml_bands": yamnet_bands,
         "device_orientation": device_orientation,
         "enf": enf_data,
+        "pressure_spl": pressure_spl,
     }
 
 
@@ -549,6 +581,13 @@ def _render_matplotlib_charts_from_session(
     if any((f.get("enf") or {}).get("available") for f in files_list):
         charts["08_enf_fluctuations.png"] = render_enf_matplotlib_png(
             files_list, title=f"ENF Fluctuations — {meta_sub}"
+        )
+
+    # 8b. Forensic Barometric Pressure (kPa) & Dynamic Sound Pressure Level (dB SPL re 20 uPa)
+    pspl0 = primary.get("pressure_spl") or {}
+    if pspl0.get("available"):
+        charts["08b_pressure_kpa_db_spl.png"] = render_pressure_spl_matplotlib_png(
+            pspl0, title=f"Barometric Pressure (kPa) & Acoustic dB SPL — {meta_sub}"
         )
 
     # 9. Auxiliary Sensors
@@ -806,6 +845,7 @@ def api_analysis_interactive(request):
             "truncated": total_matched > len(analyzed),
             "files": analyzed,
             "cross_file_enf": cross_file_enf,
+            "spl_validation_certificate": build_spl_validation_certificate(),
         }
         (_analysis_sessions_dir() / f"{session_id}.json").write_text(
             json.dumps(session_payload), encoding="utf-8"
@@ -947,3 +987,115 @@ def api_analysis_enf_png(request):
     resp["Content-Disposition"] = f'attachment; filename="redvox_enf_fluctuations_{session_id}.png"'
     resp["Content-Length"] = str(len(png_bytes))
     return resp
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def api_analysis_spl_png(request):
+    """Export standalone high-DPI PNG of Barometric Pressure (kPa) & Dynamic Sound Pressure Level (dB SPL)."""
+    session_id = request.GET.get("session_id") or request.POST.get("session_id") or ""
+    file_idx = int(request.GET.get("file_index") or request.POST.get("file_index") or 0)
+    sess = _load_session_payload(session_id)
+    files_list = sess.get("files") or []
+    target = files_list[min(max(0, file_idx), len(files_list) - 1)] if files_list else {}
+    pspl = target.get("pressure_spl") or {}
+    if not pspl.get("available"):
+        return JsonResponse({"success": False, "error": "No barometer pressure (kPa) channel in selected file."}, status=400)
+    meta = target.get("metadata") or {}
+    png_bytes = render_pressure_spl_matplotlib_png(
+        pspl,
+        title=f"Barometric Pressure (kPa) & dB SPL — Stn {meta.get('station_id', 'RedVox')} ({target.get('filename', '')})",
+    )
+    resp = HttpResponse(png_bytes, content_type="image/png")
+    resp["Content-Disposition"] = f'attachment; filename="redvox_pressure_spl_{session_id}.png"'
+    resp["Content-Length"] = str(len(png_bytes))
+    return resp
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def api_analysis_spl_validate(request):
+    """
+    Forensic kPa <-> Pa <-> dB SPL (re 20 uPa) converter, 50-digit Decimal mathematical proof,
+    8-point ISO 1683 / IEC 61672-1 validation suite, and court-ready Legal Admissibility Certificate
+    (returns JSON by default, or a standalone 2-page PDF certificate when ``format=pdf``).
+    """
+    from .views_workspace import parse_request_params
+
+    params = parse_request_params(request)
+    fmt = str(params.get("format") or "json").strip().lower()
+    session_id = str(params.get("session_id") or "").strip()
+    raw_val = params.get("value")
+    unit = str(params.get("unit") or "kPa").strip()
+    context_mode = str(params.get("context_mode") or "dynamic_acoustic_rms").strip()
+    try:
+        cal_off = float(params.get("calibration_offset_db") or 0.0)
+    except (TypeError, ValueError):
+        cal_off = 0.0
+    raw_u = params.get("expanded_uncertainty_db")
+    try:
+        exp_u = float(raw_u) if raw_u not in (None, "") else None
+    except (TypeError, ValueError):
+        exp_u = None
+    cal_model = str(params.get("calibrator_model") or "").strip()
+    cal_cert_id = str(params.get("calibration_certificate_id") or "").strip()
+
+    spl_data = None
+    if session_id:
+        try:
+            sess = _load_session_payload(session_id)
+            fidx = int(params.get("file_index") or 0)
+            flist = sess.get("files") or []
+            if flist:
+                spl_data = flist[min(max(0, fidx), len(flist) - 1)].get("pressure_spl")
+        except Http404:
+            spl_data = None
+
+    conversion = None
+    try:
+        if raw_val not in (None, ""):
+            res = verify_single_conversion(
+                float(raw_val),
+                input_unit=unit,
+                context_mode=context_mode,
+                calibration_offset_db=cal_off,
+                expanded_uncertainty_db=exp_u,
+                calibrator_model=cal_model,
+                calibration_certificate_id=cal_cert_id,
+            )
+            conversion = res["conversion"]
+            cert = res["certificate"]
+        elif spl_data and spl_data.get("certificate"):
+            cert = spl_data["certificate"]
+            conversion = spl_data.get("worked_proof")
+        else:
+            # Default illustrative proof at the IEC 60942 1.0 Pa (0.001 kPa) calibrator point
+            res = verify_single_conversion(
+                0.001,
+                input_unit="kPa",
+                context_mode="dynamic_acoustic_rms",
+                calibration_offset_db=cal_off,
+                expanded_uncertainty_db=exp_u,
+                calibrator_model=cal_model,
+                calibration_certificate_id=cal_cert_id,
+            )
+            conversion = res["conversion"]
+            cert = res["certificate"]
+    except ValueError as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=400)
+
+    if fmt == "pdf":
+        cf = get_saved_custom_report_fields()
+        pdf_bytes = generate_spl_validation_certificate_pdf(cert, spl_data=spl_data, custom_fields=cf)
+        resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+        tag = session_id or datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        resp["Content-Disposition"] = f'attachment; filename="redvox_spl_legal_validation_{tag}.pdf"'
+        resp["Content-Length"] = str(len(pdf_bytes))
+        return resp
+
+    return JsonResponse({
+        "success": True,
+        "conversion": conversion,
+        "certificate": cert,
+        "has_measured_series": bool(spl_data and spl_data.get("available")),
+    })

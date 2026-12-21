@@ -1492,3 +1492,154 @@ class RedVoxPlatformUpgradesTests(TestCase):
         spec = self.client.get("/swagger.json").json()
         self.assertIn("/api/workspace/state/", spec["paths"])
         self.assertIn("/api/workspace/inspect_bundle/", spec["paths"])
+
+    def test_forensic_kpa_to_db_spl_metrology_validation_and_legal_certificate(self):
+        """
+        Verify ISO 1683 / ISO 80000-8 / IEC 61672-1 / ANSI S1.1 / FRE 702 forensic kPa <-> dB SPL
+        metrology engine, 8-point canonical benchmark proofs, 50-digit Decimal accuracy,
+        bijective inverse round-trip, static-vs-dynamic pressure separation, detrending,
+        API validator (JSON + PDF certificate), Signal Analysis / RedPandas / Workspace /
+        Holistic PDF integration, and OpenAPI registration.
+        """
+        from .audio_engine import audio_catalog
+        from .models import ProcessedPacket
+        from .spl_metrology_engine import (
+            analyze_pressure_kpa_to_spl,
+            run_canonical_benchmark_suite,
+            verify_single_conversion,
+        )
+
+        # 1. Automated 8-point canonical ISO/IEC benchmark suite
+        bench = run_canonical_benchmark_suite()
+        self.assertTrue(bench["all_passed"])
+        self.assertEqual(bench["passed_count"], 8)
+        self.assertEqual(bench["total_benchmarks"], 8)
+        self.assertLess(bench["max_forward_error_db"], 1e-11)
+        self.assertLess(bench["max_decimal_50_error_db"], 1e-11)
+        self.assertLess(bench["max_offset_equivalence_error_db"], 1e-11)
+        self.assertLess(bench["max_round_trip_rel_error"], 1e-12)
+
+        # 2. Single-value conversions: 0.001 kPa (= 1 Pa = 93.9794 dB SPL), static 101.325 kPa advisory, & inverse 120 dB SPL -> 0.02 kPa
+        v_1pa = verify_single_conversion(0.001, "kPa")
+        conv = v_1pa["conversion"]
+        self.assertAlmostEqual(conv["db_spl"], 93.9794, places=4)
+        self.assertTrue(conv["inverse_verified"])
+        self.assertLess(conv["error_vs_decimal_db"], 1e-11)
+        self.assertLess(conv["round_trip_rel_error"], 1e-12)
+        self.assertEqual(conv["forensic_advisory"], "")
+        self.assertGreaterEqual(len(conv["worked_steps"]), 8)
+        self.assertEqual(len(v_1pa["certificate"]["sha256_digest"]), 64)
+        self.assertEqual(v_1pa["certificate"]["verification_status"], "MATHEMATICALLY_VERIFIED")
+
+        v_atm = verify_single_conversion(101.325, "kPa")
+        self.assertAlmostEqual(v_atm["conversion"]["db_spl"], 194.0937, places=3)
+        self.assertIn("ANSI/ASA S1.1", v_atm["conversion"]["forensic_advisory"])
+
+        v_inv = verify_single_conversion(120.0, "dB_SPL")
+        self.assertAlmostEqual(v_inv["conversion"]["pressure_kpa"], 0.02, places=8)
+        self.assertAlmostEqual(v_inv["conversion"]["pressure_pa"], 20.0, places=6)
+        self.assertTrue(v_inv["conversion"]["inverse_verified"])
+
+        # 3. Barometer time-series analysis: known 0.002 kPa (2 Pa peak => 1.4142 Pa RMS => 96.9897 dB SPL) sine + linear drift
+        t = np.linspace(0.0, 10.0, 200, endpoint=False)
+        p_kpa = 101.325 + 0.001 * (t - 5.0) + 0.002 * np.sin(2.0 * np.pi * 1.0 * t)
+        ts_res = analyze_pressure_kpa_to_spl(p_kpa, sample_rate_hz=20.0, duration_s=10.0)
+        self.assertTrue(ts_res["available"])
+        s = ts_res["summary"]
+        self.assertAlmostEqual(s["ambient_mean_kpa"], 101.325, places=3)
+        self.assertGreater(s["db_spl_rms"], s["db_spl_rms_detrended"])  # drift increases un-detrended RMS
+        self.assertAlmostEqual(s["db_spl_rms_detrended"], 96.99, delta=0.25)
+        self.assertGreater(s["db_spl_peak"], s["db_spl_rms_detrended"])
+        self.assertGreaterEqual(s["l10_db_spl"], s["l50_db_spl"])
+        self.assertGreaterEqual(s["l50_db_spl"], s["l90_db_spl"])
+        self.assertEqual(ts_res["certificate"]["verification_status"], "MATHEMATICALLY_VERIFIED")
+
+        # 4. API validator endpoint: GET JSON, POST calibrated JSON, and standalone 2-page PDF certificate
+        r_get = self.client.get("/api/analysis/spl_validate/?value=0.001&unit=kPa")
+        self.assertEqual(r_get.status_code, 200)
+        rj = r_get.json()
+        self.assertTrue(rj["success"])
+        self.assertTrue(rj["certificate"]["benchmark_suite"]["all_passed"])
+        self.assertAlmostEqual(rj["conversion"]["db_spl"], 93.9794, places=4)
+
+        r_post = self.client.post(
+            "/api/analysis/spl_validate/",
+            data=json.dumps({
+                "value": 0.001,
+                "unit": "kPa",
+                "calibration_offset_db": 1.25,
+                "expanded_uncertainty_db": 0.35,
+                "calibrator_model": "B&K Type 4231 Class 1",
+                "calibration_certificate_id": "NIST-CAL-2026-0042",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(r_post.status_code, 200)
+        rp = r_post.json()
+        self.assertAlmostEqual(rp["conversion"]["db_spl_calibrated"], 95.2294, places=4)
+        self.assertEqual(rp["certificate"]["admissibility"]["calibration_status"], "FIELD_CALIBRATED_TRACEABLE")
+        self.assertEqual(rp["certificate"]["admissibility"]["expanded_uncertainty_k2_db"], 0.35)
+
+        r_pdf = self.client.get("/api/analysis/spl_validate/?value=0.001&unit=kPa&format=pdf")
+        self.assertEqual(r_pdf.status_code, 200)
+        self.assertEqual(r_pdf["Content-Type"], "application/pdf")
+        self.assertTrue(r_pdf.content.startswith(b"%PDF-"))
+        self.assertGreater(len(r_pdf.content), 8000)
+
+        # 5. End-to-end packet ingest -> Signal Analysis pressure_spl, PNG, PDF, RedPandas, Workspace Drawer, Holistic PDF
+        with tempfile.TemporaryDirectory() as src_tmp:
+            p1 = _make_test_rdvxm(Path(src_tmp), "8880001001", 1791849600.0, sr=8000.0, duration_s=2.0, include_sensors=True)
+            up1 = SimpleUploadedFile(p1.name, p1.read_bytes(), content_type="application/octet-stream")
+            ing_r = self.client.post("/api/passive/ingest_local/", {"files": [up1]})
+            self.assertEqual(ing_r.status_code, 200)
+
+        pkt = ProcessedPacket.objects.get(station_id="8880001001")
+        audio_catalog.scan_catalog(force=True)
+
+        # Interactive Signal Analysis returns pressure_spl + certificate + PNG + PDF
+        an_r = self.client.get(f"/api/analysis/interactive/?packet_ids={pkt.id}")
+        self.assertEqual(an_r.status_code, 200)
+        an_j = an_r.json()
+        self.assertTrue(an_j["success"])
+        self.assertIn("spl_validation_certificate", an_j)
+        f0 = an_j["files"][0]
+        self.assertTrue(f0["pressure_spl"]["available"])
+        self.assertIsNotNone(f0["pressure_spl"]["summary"]["db_spl_rms"])
+        self.assertIsNotNone(f0["metadata"]["pressure_db_spl_rms"])
+
+        sid = an_j["session_id"]
+        png_r = self.client.get(f"/api/analysis/spl_png/?session_id={sid}&file_idx=0")
+        self.assertEqual(png_r.status_code, 200)
+        self.assertEqual(png_r["Content-Type"], "image/png")
+        self.assertTrue(png_r.content.startswith(b"\x89PNG"))
+
+        an_pdf = self.client.get(f"/api/analysis/export_pdf/?session_id={sid}")
+        self.assertEqual(an_pdf.status_code, 200)
+        self.assertTrue(an_pdf.content.startswith(b"%PDF-"))
+
+        # RedPandas Master Table exposes pressure_db_spl_rms & pressure_db_spl_peak
+        rp_master = self.client.get("/api/redpandas/master/?preset=all").json()
+        self.assertTrue(rp_master["success"])
+        self.assertGreaterEqual(len(rp_master["rows"]), 1)
+        row0 = rp_master["rows"][0]
+        self.assertIsNotNone(row0.get("pressure_db_spl_rms"))
+        self.assertIsNotNone(row0.get("pressure_db_spl_peak"))
+
+        # Unified Workspace inspect_bundle includes pressure_spl & sensor spl_metrics
+        bd = self.client.get(f"/api/workspace/inspect_bundle/?packet_ids={pkt.id}").json()
+        self.assertTrue(bd["success"])
+        bf0 = bd["files"][0]
+        self.assertIsNotNone(bf0.get("pressure_spl"))
+        self.assertIsNotNone(bf0["pressure_spl"].get("db_spl_rms"))
+        pres_sensor = next(sr for sr in bf0["sensors"] if sr["sensor_type"] == "pressure")
+        self.assertIsNotNone(pres_sensor["spl_metrics"]["db_spl_rms"])
+
+        # Holistic PDF report embeds forensic SPL validation attestation cleanly
+        h_pdf = self.client.get("/api/report/holistic_pdf/?scope=overall")
+        self.assertEqual(h_pdf.status_code, 200)
+        self.assertTrue(h_pdf.content.startswith(b"%PDF-"))
+
+        # OpenAPI spec documents new SPL metrology endpoints
+        sw = self.client.get("/swagger.json").json()
+        self.assertIn("/api/analysis/spl_validate/", sw["paths"])
+        self.assertIn("/api/analysis/spl_png/", sw["paths"])
