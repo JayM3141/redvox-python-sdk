@@ -277,29 +277,58 @@
             </div>
         </div>
 
+        <div v-if="packets.length > 0" class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2 px-1 small">
+            <div class="d-flex align-items-center gap-2">
+                <button @click="toggleAllPackets(true)" class="btn btn-outline-dark btn-sm py-0 px-2">Select All ({{ packets.length }})</button>
+                <button v-if="selectedPacketIds.length" @click="toggleAllPackets(false)" class="btn btn-outline-secondary btn-sm py-0 px-2">Clear ({{ selectedPacketIds.length }})</button>
+                <span class="text-muted">Click any canonical filename to plot, play, inspect table &amp; export</span>
+            </div>
+            <button @click="openPacketGroup(selectedPacketIds.length ? selectedPacketIds : packets.slice(0, 5).map(p => p.id))" class="btn btn-danger btn-sm py-0 px-2 fw-semibold">
+                <i class="bi bi-bar-chart-line me-1"></i>{{ selectedPacketIds.length ? ('Explore ' + selectedPacketIds.length + ' Selected') : 'Explore Latest 5' }}
+            </button>
+        </div>
+
         <div v-for="pkt in packets" :key="pkt.id" class="card mb-3">
             <div class="card-body">
                 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
-                    <div>
-                        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                            <span class="badge bg-dark">Station {{ pkt.station_id }}</span>
-                            <span class="badge bg-secondary">{{ pkt.api_version }}</span>
-                            <span class="badge" :style="{backgroundColor: pkt.device_color || '#0dcaf0', color: '#fff'}">
-                                {{ pkt.device_display_name || (pkt.device_make + ' ' + pkt.device_model) }}
-                            </span>
-                            <span class="badge bg-light text-dark border">{{ pkt.source }}</span>
-                            <span class="small text-muted">
-                                <i class="bi bi-clock me-1"></i>{{ formatUtc(pkt.packet_start_utc) }} ({{ pkt.duration_s }}s)
-                            </span>
-                            <span v-if="pkt.location && pkt.location.latitude !== null" class="small text-muted">
-                                <i class="bi bi-geo-alt me-1"></i>{{ pkt.location.latitude.toFixed(4) }}, {{ pkt.location.longitude.toFixed(4) }}
-                            </span>
+                    <div class="d-flex align-items-start gap-2">
+                        <input type="checkbox" class="form-check-input mt-1" :value="pkt.id" v-model="selectedPacketIds" @change="syncPacketBatch()">
+                        <div>
+                            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                                <span class="badge bg-dark">Station {{ pkt.station_id }}</span>
+                                <span class="badge bg-secondary">{{ pkt.api_version }}</span>
+                                <span class="badge" :style="{backgroundColor: pkt.device_color || '#0dcaf0', color: '#fff'}">
+                                    {{ pkt.device_display_name || (pkt.device_make + ' ' + pkt.device_model) }}
+                                </span>
+                                <span class="badge bg-light text-dark border">{{ pkt.source }}</span>
+                                <span class="small text-muted">
+                                    <i class="bi bi-clock me-1"></i>{{ formatUtc(pkt.packet_start_utc) }} ({{ pkt.duration_s }}s)
+                                </span>
+                                <span v-if="pkt.location && pkt.location.latitude !== null" class="small text-muted">
+                                    <i class="bi bi-geo-alt me-1"></i>{{ pkt.location.latitude.toFixed(4) }}, {{ pkt.location.longitude.toFixed(4) }}
+                                </span>
+                            </div>
+                            <div class="stem-code">
+                                <a href="#" class="rv-file-link" @click.prevent="openPacketExplorer(pkt)" title="Open waveform, interactive charts, tabular sensor data, audio, transcript &amp; exports">
+                                    <i class="bi bi-file-earmark-music text-info me-1"></i>{{ pkt.canonical_stem }}
+                                </a>
+                            </div>
                         </div>
-                        <div class="stem-code">Canonical Stem: {{ pkt.canonical_stem }}</div>
                     </div>
-                    <button @click="openDetail(pkt.id)" class="btn btn-primary btn-sm fw-semibold">
-                        <i class="bi bi-eye me-1"></i> Inspect Full Record &amp; Diarized Transcript
-                    </button>
+                    <div class="d-flex flex-wrap gap-1">
+                        <button @click="openPacketExplorer(pkt)" class="btn btn-info text-dark btn-sm fw-semibold">
+                            <i class="bi bi-soundwave me-1"></i>Charts &amp; Table
+                        </button>
+                        <a :href="'/analysis/?packet_ids=' + pkt.id" class="btn btn-outline-danger btn-sm fw-semibold">
+                            <i class="bi bi-graph-up me-1"></i>2D/3D
+                        </a>
+                        <a :href="'/audio-enhancer/?packet_ids=' + pkt.id" class="btn btn-outline-primary btn-sm">
+                            <i class="bi bi-sliders2"></i>
+                        </a>
+                        <button @click="openDetail(pkt.id)" class="btn btn-primary btn-sm fw-semibold">
+                            <i class="bi bi-eye me-1"></i> Transcript
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Inline Audio Player + Correlated File Links -->
@@ -752,7 +781,8 @@ createApp({
                 poll_interval_seconds: 60, initial_lookback_seconds: 3600,
                 auto_convert_wav: true, auto_transcribe: true, auto_diarize: true, auto_sound_label: true
             },
-            refreshTimer: null
+            refreshTimer: null,
+            selectedPacketIds: []
         };
     },
     mounted() {
@@ -765,8 +795,11 @@ createApp({
                 this.stationForm.station_id = p.station_ids[0];
             }
         }
+        const sp = new URLSearchParams(window.location.search || '');
+        if (sp.get('station_id')) this.filters.station_id = sp.get('station_id').trim();
         this.refreshAll();
         this.refreshTimer = setInterval(() => this.loadStatus(), 15000);
+        window.addEventListener('redvox-data-updated', () => this.refreshAll());
     },
     beforeUnmount() {
         if (this.refreshTimer) clearInterval(this.refreshTimer);
@@ -775,6 +808,25 @@ createApp({
         notify(msg, isError = false) {
             this.bannerMsg = msg;
             this.bannerError = isError;
+        },
+        openPacketExplorer(pkt) {
+            if (!window.RedVoxWorkspace) return;
+            window.RedVoxWorkspace.openFiles({ packet_id: pkt.id, filename: pkt.canonical_stem });
+        },
+        openPacketGroup(ids) {
+            if (!window.RedVoxWorkspace || !ids || !ids.length) return;
+            window.RedVoxWorkspace.openFiles({ packet_ids: ids });
+        },
+        toggleAllPackets(checked) {
+            this.selectedPacketIds = checked ? this.packets.map(p => p.id) : [];
+            this.syncPacketBatch();
+        },
+        syncPacketBatch() {
+            if (!window.RedVoxWorkspace) return;
+            window.RedVoxWorkspace.syncBatchBar(
+                this.selectedPacketIds.map(id => ({ packet_id: id })),
+                () => { this.selectedPacketIds = []; }
+            );
         },
         formatUtc(iso) {
             if (!iso) return '—';
@@ -875,6 +927,9 @@ createApp({
                 const r = data.run;
                 this.notify(`Poll #${r.id} (${r.status}): ${r.stations_online}/${r.stations_checked} stations online, ${r.packets_processed} new processed, ${r.packets_skipped_duplicate} skipped duplicates.`);
                 await this.refreshAll();
+                if (r.packets_processed > 0 && window.RedVoxWorkspace) {
+                    window.RedVoxWorkspace.notifyDataUpdated('cloud_sync', { forceToast: true });
+                }
             } catch (e) {
                 this.notify(e.message, true);
             } finally { this.busy = false; }
@@ -892,6 +947,7 @@ createApp({
                 if (!res.ok) throw new Error(data.error || 'Demo pipeline failed');
                 this.notify(`Demo packet '${data.packet.canonical_stem}' ${data.status}: ${data.packet.sensors.length} holistic sensors, ${data.packet.transcript.speaker_count} speakers diarized, ${data.packet.sound_annotations.length} RedVox sound annotations.`);
                 await this.refreshAll();
+                if (window.RedVoxWorkspace) window.RedVoxWorkspace.notifyDataUpdated('upload', { forceToast: true });
                 this.selectedPacket = data.packet;
                 this.modalTab = 'transcript';
             } catch (e) {
@@ -958,6 +1014,9 @@ createApp({
                 this.uploadResult = data;
                 this.notify(`Ingested ${data.processed.length} new packet(s), skipped ${data.skipped_duplicates.length} duplicate(s).`);
                 await this.refreshAll();
+                if ((data.processed || []).length > 0 && window.RedVoxWorkspace) {
+                    window.RedVoxWorkspace.notifyDataUpdated('upload', { forceToast: true });
+                }
             } catch (e) {
                 this.notify(e.message, true);
             } finally { this.busy = false; }

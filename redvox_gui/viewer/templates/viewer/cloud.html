@@ -194,6 +194,22 @@
 
     <!-- RIGHT COLUMN: Discovered Sessions + Interactive Swagger Explorer & Multi-Language SDKs -->
     <div class="col-lg-8">
+        {% if sync_result %}
+        <div class="card mb-3 border-success shadow-sm">
+            <div class="card-body py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+                <div>
+                    <i class="bi bi-check-circle-fill text-success me-1"></i>
+                    <strong>Cloud Sync Complete:</strong> {{ sync_result.downloaded_files|default:0 }} new, {{ sync_result.skipped_existing|default:0 }} cached. All open tabs refreshed automatically!
+                </div>
+                <div class="d-flex flex-wrap gap-1">
+                    <button type="button" class="btn btn-info text-dark btn-sm py-0 px-2 fw-semibold" onclick="window.RedVoxWorkspace && window.RedVoxWorkspace.openFiles({latest: 5, title: 'Synced Cloud Recordings'})"><i class="bi bi-bar-chart-line me-1"></i>View &amp; Plot</button>
+                    <a href="/analysis/" class="btn btn-danger btn-sm py-0 px-2 fw-semibold">Signal Analysis</a>
+                    <a href="/nextgen/" class="btn btn-primary btn-sm py-0 px-2 fw-semibold">Audio Studio</a>
+                    <a href="/calendar/" class="btn btn-warning text-dark btn-sm py-0 px-2 fw-semibold">Calendar</a>
+                </div>
+            </div>
+        </div>
+        {% endif %}
         {% if discovered_sessions %}
         <div class="card mb-3 border-info">
             <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
@@ -552,6 +568,11 @@ function copySdkSnippet() {
 document.addEventListener('DOMContentLoaded', () => {
     renderSdkSnippet();
     window.addEventListener('redvox-profile-updated', renderSdkSnippet);
+    {% if sync_result %}
+    if (window.RedVoxWorkspace) {
+        window.RedVoxWorkspace.notifyDataUpdated('cloud_sync', { forceToast: true });
+    }
+    {% endif %}
 });
 </script>
 {% endblock %}

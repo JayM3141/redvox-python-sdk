@@ -611,12 +611,25 @@
     <!-- TAB 3: Extracted Files & Audit Log -->
     <div v-if="activeTab === 'files'">
         <div class="card mb-3">
-            <div class="card-header">Recent Extracted Packets (Per-Device Ledger)</div>
+            <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span>
+                    <i class="bi bi-files me-1 text-info"></i>Recent Extracted Packets (Per-Device Ledger)
+                    <span class="small text-muted ms-1">&mdash; click any filename to plot, play, inspect table &amp; export</span>
+                </span>
+                <div class="d-flex flex-wrap gap-1" v-if="recentFiles.length">
+                    <button @click="openLatestExtracted()" class="btn btn-danger btn-sm py-0 px-2 fw-semibold">
+                        <i class="bi bi-bar-chart-line me-1"></i>Explore Latest 5
+                    </button>
+                    <a href="/analysis/" class="btn btn-outline-primary btn-sm py-0 px-2">2D/3D Analysis</a>
+                    <a href="/calendar/" class="btn btn-outline-dark btn-sm py-0 px-2">Calendar</a>
+                </div>
+            </div>
             <div class="table-responsive">
                 <table class="table table-sm table-hover mb-0 small">
                     <thead>
                         <tr>
-                            <th>Filename</th>
+                            <th style="width:28px;"><input type="checkbox" class="form-check-input" :checked="allFilesSelected" @change="toggleAllExtracted($event.target.checked)"></th>
+                            <th>Filename (click to open)</th>
                             <th>Device</th>
                             <th>Platform</th>
                             <th>Station</th>
@@ -624,14 +637,20 @@
                             <th>Status</th>
                             <th>Phone Copy</th>
                             <th>Pulled (UTC)</th>
+                            <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
                         <tr v-if="recentFiles.length === 0">
-                            <td colspan="8" class="text-muted py-4">No files extracted yet.</td>
+                            <td colspan="10" class="text-muted py-4">No files extracted yet.</td>
                         </tr>
                         <tr v-for="f in recentFiles" :key="f.id">
-                            <td class="font-monospace">{{ f.filename }}</td>
+                            <td><input type="checkbox" class="form-check-input" :value="f.id" v-model="selectedFileIds" @change="syncBatchSelection()"></td>
+                            <td class="font-monospace text-start-force">
+                                <a href="#" class="rv-file-link" @click.prevent="openExtractedFile(f)" title="Open waveform, charts, tabular sensor data, audio, transcript &amp; exports">
+                                    <i class="bi bi-file-earmark-music text-info me-1"></i>{{ f.filename }}
+                                </a>
+                            </td>
                             <td>{{ f.device_label }}</td>
                             <td><span class="badge bg-secondary">{{ f.platform }}</span></td>
                             <td>{{ f.station_id || '—' }}</td>
@@ -643,6 +662,13 @@
                             </td>
                             <td>{{ f.deleted_from_device ? 'Removed (verified)' : 'Kept' }}</td>
                             <td>{{ formatIso(f.pulled_at) }}</td>
+                            <td>
+                                <div class="btn-group btn-group-sm">
+                                    <button @click="openExtractedFile(f)" class="btn btn-outline-info py-0 px-1" title="View, plot &amp; play"><i class="bi bi-soundwave"></i></button>
+                                    <a :href="f.processed_packet_id ? ('/analysis/?packet_ids=' + f.processed_packet_id) : ('/analysis/?extracted_ids=' + f.id)" class="btn btn-outline-danger py-0 px-1" title="2D/3D Signal Analysis"><i class="bi bi-graph-up"></i></a>
+                                    <a :href="f.processed_packet_id ? ('/nextgen/?packet_ids=' + f.processed_packet_id) : ('/nextgen/?stations=' + encodeURIComponent(f.station_id || ''))" class="btn btn-outline-primary py-0 px-1" title="Audio Studio"><i class="bi bi-play-fill"></i></a>
+                                </div>
+                            </td>
                         </tr>
                     </tbody>
                 </table>
@@ -821,6 +847,8 @@ createApp({
             devices: [],
             recentRuns: [],
             recentFiles: [],
+            selectedFileIds: [],
+            _lastKnownIngested: -1,
             wifiTarget: '',
             // WebUSB state
             webusbSupported: false,
@@ -849,6 +877,11 @@ createApp({
             librarySources: [],
             _pollTimer: null,
         };
+    },
+    computed: {
+        allFilesSelected() {
+            return this.recentFiles.length > 0 && this.selectedFileIds.length === this.recentFiles.length;
+        },
     },
     mounted() {
         this.loadStatus();
@@ -915,6 +948,35 @@ createApp({
         async copyText(txt) {
             try { await navigator.clipboard.writeText(txt); this.notify('Copied endpoint URL to clipboard.'); } catch {}
         },
+        openExtractedFile(f) {
+            if (!window.RedVoxWorkspace) return;
+            window.RedVoxWorkspace.openFiles({
+                packet_id: f.processed_packet_id || undefined,
+                extracted_id: f.id,
+                filename: f.filename,
+            });
+        },
+        openLatestExtracted() {
+            if (!window.RedVoxWorkspace) return;
+            const refs = this.recentFiles.slice(0, 5);
+            window.RedVoxWorkspace.openFiles({
+                packet_ids: refs.map(x => x.processed_packet_id).filter(Boolean),
+                extracted_ids: refs.map(x => x.id),
+                title: 'Latest Extracted Device Recordings',
+            });
+        },
+        toggleAllExtracted(checked) {
+            this.selectedFileIds = checked ? this.recentFiles.map(f => f.id) : [];
+            this.syncBatchSelection();
+        },
+        syncBatchSelection() {
+            if (!window.RedVoxWorkspace) return;
+            const sel = new Set(this.selectedFileIds);
+            const refs = this.recentFiles
+                .filter(f => sel.has(f.id))
+                .map(f => ({ extracted_id: f.id, packet_id: f.processed_packet_id || undefined }));
+            window.RedVoxWorkspace.syncBatchBar(refs, () => { this.selectedFileIds = []; });
+        },
         async loadStatus(silent = false) {
             try {
                 const r = await fetch('/api/devices/status/');
@@ -923,10 +985,16 @@ createApp({
                 this.serverUrl = d.server_url || this.serverUrl;
                 this.caps = d.capabilities || {};
                 this.watcher = d.watcher || {};
+                const prevIng = this._lastKnownIngested;
                 this.totals = d.totals || this.totals;
+                const curIng = Number(this.totals.files_ingested || 0) + Number(this.totals.files_pulled || 0);
+                this._lastKnownIngested = curIng;
                 this.devices = d.devices || [];
                 this.recentRuns = d.recent_runs || [];
                 this.recentFiles = d.recent_files || [];
+                if (prevIng >= 0 && curIng > prevIng && window.RedVoxWorkspace) {
+                    window.RedVoxWorkspace.notifyDataUpdated('usb_sync', { forceToast: true });
+                }
                 if (!silent || !this.config.updated_at) {
                     this.config = d.config || {};
                     this.cfgForm = {
@@ -961,6 +1029,9 @@ createApp({
                 const run = d.run || {};
                 this.notify(`Sync complete: ${run.files_pulled || 0} pulled, ${run.files_ingested || 0} ingested, ${run.files_skipped_duplicate || 0} duplicates, ${run.files_failed || 0} failed.`, (run.files_failed || 0) > 0);
                 await this.loadStatus(true);
+                if (((run.files_pulled || 0) + (run.files_ingested || 0)) > 0 && window.RedVoxWorkspace) {
+                    window.RedVoxWorkspace.notifyDataUpdated('usb_sync', { forceToast: true });
+                }
             } catch (e) { this.notify('Sync failed: ' + e, true); }
             finally { this.busy = false; }
         },
@@ -1060,6 +1131,7 @@ createApp({
                     res.errors.forEach((er) => this.pushWebUsbLog('WARN: ' + er));
                 }
                 await this.loadStatus(true);
+                if (window.RedVoxWorkspace) window.RedVoxWorkspace.notifyDataUpdated('webusb_sync', { forceToast: true });
             } catch (e) {
                 this.pushWebUsbLog('ERROR: ' + (e.message || e));
                 this.notify(e.message || String(e), true);
@@ -1172,6 +1244,7 @@ createApp({
                 await flush();
                 this.folderProgress = `Done! ${ingested} ingested, ${skipped} duplicates skipped, ${failed} failed.`;
                 await this.loadStatus(true);
+                if (ingested > 0 && window.RedVoxWorkspace) window.RedVoxWorkspace.notifyDataUpdated('upload', { forceToast: true });
             } catch (e) {
                 this.folderProgress = 'Upload error: ' + (e.message || e);
             } finally {
@@ -1238,6 +1311,7 @@ createApp({
                 if (!dryRun) {
                     await this.loadLibrarySources();
                     await this.loadStatus(true);
+                    if (window.RedVoxWorkspace) window.RedVoxWorkspace.notifyDataUpdated('library_import', { forceToast: true });
                 }
             } catch (e) {
                 this.impResult = { error: String(e), failed_count: 1, discovered: 0, new_count: 0, moved_count: 0, copied_count: 0, indexed_in_place_count: 0, duplicate_count: 0, duplicate_sha256_count: 0 };
@@ -1250,6 +1324,7 @@ createApp({
                 const d = await r.json();
                 this.notify(`Rescanned ${s.label}: ${(d.summary && d.summary.indexed_in_place_count) || 0} new.`);
                 await this.loadLibrarySources();
+                if (window.RedVoxWorkspace) window.RedVoxWorkspace.notifyDataUpdated('library_import');
             } finally { this.busy = false; }
         },
         async removeSource(s) {

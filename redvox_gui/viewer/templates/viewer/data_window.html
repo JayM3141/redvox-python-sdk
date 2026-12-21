@@ -266,7 +266,15 @@
                         {% if data_window_summary.saved_files %}
                         <div class="d-flex flex-column gap-2">
                             {% for file_name in data_window_summary.saved_files %}
-                            <div class="small text-break border rounded px-3 py-2">{{ file_name }}</div>
+                            <div class="small text-break border rounded px-3 py-2 font-monospace">
+                                {% if '.rdvxm' in file_name or '.rdvxz' in file_name %}
+                                <a href="#" class="rv-file-link" data-rv-open-file data-rv-filename="{{ file_name }}">
+                                    <i class="bi bi-file-earmark-music text-info me-1"></i>{{ file_name }}
+                                </a>
+                                {% else %}
+                                {{ file_name }}
+                                {% endif %}
+                            </div>
                             {% endfor %}
                         </div>
                         {% else %}

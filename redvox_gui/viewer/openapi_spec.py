@@ -1347,6 +1347,13 @@ def build_openapi_spec(request=None) -> Dict[str, Any]:
         "/api/calendar/compare/": {
             "post": _op("Mobile Device USB & Wireless Sync", "Side-by-side comparison & analytics of overlapping devices with per-device timestamp offset (ms) & FFT auto-align", request_body=_json_body({"stations": {"type": "array", "items": {"type": "string"}}, "start_s": {"type": "number"}, "end_s": {"type": "number"}, "offsets_ms": {"type": "object"}, "auto_align": {"type": "boolean", "default": False}}, required=["stations", "start_s", "end_s"]), operation_id="compareOverlappingDevices")
         },
+        "/api/workspace/state/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Get unified workspace ingest revision, counts, registered devices, available dates & recent clickable files", parameters=[_param("light", "query", "boolean", "Return revision and counts only", default=False), _param("refresh", "query", "boolean", "Force rescan of audio catalog", default=False), _param("limit", "query", "integer", "Max recent files to return", default=40)], operation_id="getWorkspaceState")
+        },
+        "/api/workspace/inspect_bundle/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Inspect a single file, multi-file group, or date range (metadata, sensors, waveform peaks, transcript, exports & tab deep links)", parameters=[_param("file_ids", "query", "string", "Comma-separated catalog file IDs"), _param("packet_ids", "query", "string", "Comma-separated ProcessedPacket IDs"), _param("extracted_ids", "query", "string", "Comma-separated ExtractedDeviceFile IDs"), _param("filename", "query", "string", "Exact filename or canonical stem"), _param("sample", "query", "string", "Bundled sample filename"), _param("stations", "query", "string", "Comma-separated station IDs"), _param("date", "query", "string", "UTC date (YYYY-MM-DD or YYYY-MM)"), _param("start", "query", "string", "Start epoch or ISO-8601 UTC"), _param("end", "query", "string", "End epoch or ISO-8601 UTC"), _param("latest", "query", "integer", "Return newest N files when no explicit selector is supplied")], operation_id="inspectWorkspaceBundle"),
+            "post": _op("Mobile Device USB & Wireless Sync", "Inspect a single file, multi-file group, or date range via JSON body", request_body=_json_body({"file_ids": {"type": "array", "items": {"type": "string"}}, "packet_ids": {"type": "array", "items": {"type": "integer"}}, "extracted_ids": {"type": "array", "items": {"type": "integer"}}, "filename": {"type": "string"}, "stations": {"type": "array", "items": {"type": "string"}}, "date": {"type": "string"}, "latest": {"type": "integer"}}), operation_id="inspectWorkspaceBundlePost"),
+        },
     }
 
     return {

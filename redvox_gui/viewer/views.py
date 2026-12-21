@@ -399,6 +399,8 @@ def dashboard(request):
 # ─── File Inspector ──────────────────────────────────────────────────────────
 
 def inspect(request):
+    from .views_workspace import _parse_int_list, resolve_unified_targets
+
     context = {}
     if request.method == 'POST' and request.FILES.get('file'):
         uploaded = request.FILES['file']
@@ -428,6 +430,43 @@ def inspect(request):
             context['traceback'] = traceback.format_exc()
         finally:
             os.unlink(tmp_path)
+    elif request.method == 'GET':
+        sample_q = (request.GET.get('sample') or '').strip()
+        file_id_q = (request.GET.get('file_id') or request.GET.get('file_ids') or '').split(',')[0].strip()
+        packet_id_q = _parse_int_list(request.GET.get('packet_id') or request.GET.get('packet_ids'))[:1]
+        extracted_id_q = _parse_int_list(request.GET.get('extracted_id') or request.GET.get('extracted_ids'))[:1]
+        filename_q = (request.GET.get('filename') or request.GET.get('file') or '').strip()
+        has_sel = bool(sample_q or file_id_q or packet_id_q or extracted_id_q or filename_q)
+        latest_flag = 1 if (request.GET.get('latest') in ('1', 'true', 'yes') or not has_sel) else 0
+        try:
+            entries, _ = resolve_unified_targets(
+                file_ids=[file_id_q] if file_id_q else (),
+                packet_ids=packet_id_q,
+                extracted_ids=extracted_id_q,
+                sample=sample_q,
+                filename=filename_q,
+                latest=latest_flag,
+                max_items=1,
+            )
+            if entries and entries[0].get('path') and entries[0]['path'].exists():
+                target_path = entries[0]['path']
+                ext = target_path.suffix.lower()
+                if ext == '.rdvxz':
+                    context['result'] = _inspect_rdvxz(str(target_path))
+                elif ext == '.rdvxm':
+                    context['result'] = _inspect_rdvxm_file(str(target_path))
+                elif ext == '.json':
+                    context['result'] = _inspect_json(str(target_path))
+                if context.get('result') is not None:
+                    context['filename'] = entries[0]['filename']
+                    context['inspected_file_id'] = entries[0].get('file_id') or ''
+                    context['inspected_packet_id'] = entries[0].get('packet_id') or ''
+                    context['auto_loaded'] = not has_sel
+            elif has_sel:
+                context['error'] = 'Requested file was not found in the indexed catalog or sample directory.'
+        except Exception as e:
+            if has_sel:
+                context['error'] = str(e)
 
     return render(request, 'viewer/inspect.html', context)
 

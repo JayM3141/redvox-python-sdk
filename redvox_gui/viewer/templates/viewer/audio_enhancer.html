@@ -202,7 +202,9 @@
                             </thead>
                             <tbody>
                                 <tr v-for="f in result.individual_files" :key="f.index">
-                                    <td>{{ f.filename }}</td>
+                                    <td class="font-monospace">
+                                        <a href="#" class="rv-file-link" data-rv-open-file :data-rv-file-id="f.file_id || ''" :data-rv-packet-id="f.packet_id || ''" :data-rv-filename="f.filename">{{ f.filename }}</a>
+                                    </td>
                                     <td><span class="badge bg-dark">{{ f.station_id }}</span></td>
                                     <td class="font-monospace">{{ f.formatted_timestamp }}</td>
                                     <td>{{ f.duration_s }}s</td>
@@ -265,7 +267,9 @@
                             </tr>
                             <tr v-for="tr in enhancedTranscripts" :key="tr.id">
                                 <td class="font-monospace" style="font-size:0.72rem;">{{ formatTs(tr.created_at) }}</td>
-                                <td>{{ (tr.source_filenames || []).join(', ') }}</td>
+                                <td>
+                                    <a v-for="(fn, fi) in (tr.source_filenames || [])" :key="fi" href="#" class="rv-file-link me-1 font-monospace" style="font-size:0.72rem;" data-rv-open-file :data-rv-filename="fn">{{ fn }}</a>
+                                </td>
                                 <td><span class="badge bg-info text-dark">{{ (tr.plugins_applied || []).length }} plugin(s)</span></td>
                                 <td>{{ tr.speaker_count }}</td>
                                 <td style="max-width:200px;" class="text-truncate">{{ tr.full_text }}</td>
@@ -306,7 +310,8 @@ Vue.createApp({
             busy: false,
             transcribing: false,
             notice: '',
-            noticeErr: false
+            noticeErr: false,
+            pendingPacketIds: [],
         };
     },
     computed: {
@@ -316,10 +321,45 @@ Vue.createApp({
             return total ? `${total} file(s) selected` : 'No files selected';
         }
     },
-    mounted() {
-        this.loadPlugins();
+    async mounted() {
+        await this.loadPlugins();
+        await this.autoPreviewInitial();
+        window.addEventListener('redvox-data-updated', async () => {
+            await this.refreshCatalog();
+            if (!this.result && !this.busy && this.catalogTracks.length) {
+                this.selectedCatalogIds = [this.catalogTracks[0].id];
+                await this.runEnhancement({ bypass: true, silent: true });
+            }
+        });
     },
     methods: {
+        async refreshCatalog() {
+            try {
+                const r = await fetch('/api/audio/catalog/?refresh=0');
+                const d = await r.json();
+                if (d.tracks) this.catalogTracks = d.tracks.slice(0, 250);
+            } catch (_) {}
+        },
+        async autoPreviewInitial() {
+            const sp = new URLSearchParams(window.location.search || '');
+            const urlFids = (sp.get('file_ids') || sp.get('file_id') || '').split(',').map(s => s.trim()).filter(Boolean);
+            const urlPids = (sp.get('packet_ids') || sp.get('packet_id') || '').split(',').map(s => s.trim()).filter(Boolean);
+            const saved = window.RedVoxWorkspace ? window.RedVoxWorkspace.getSelection() : null;
+            if (urlFids.length) {
+                this.selectedCatalogIds = urlFids.slice(0, 4);
+                await this.runEnhancement({ bypass: true, silent: true });
+            } else if (urlPids.length) {
+                this.pendingPacketIds = urlPids.slice(0, 4);
+                await this.runEnhancement({ bypass: true, silent: true });
+            } else if (saved && (saved.file_ids?.length || saved.packet_ids?.length)) {
+                this.selectedCatalogIds = (saved.file_ids || []).slice(0, 2);
+                this.pendingPacketIds = this.selectedCatalogIds.length ? [] : (saved.packet_ids || []).slice(0, 2);
+                await this.runEnhancement({ bypass: true, silent: true });
+            } else if (this.catalogTracks.length) {
+                this.selectedCatalogIds = [this.catalogTracks[0].id];
+                await this.runEnhancement({ bypass: true, silent: true });
+            }
+        },
         formatTs(v) {
             return window.RedVoxProfile ? window.RedVoxProfile.formatTimestamp(v) : String(v || '—');
         },
@@ -354,30 +394,42 @@ Vue.createApp({
             this.notice = `Loaded preset: ${pr.name}`;
             this.noticeErr = false;
         },
-        async runEnhancement() {
+        async runEnhancement(opts = {}) {
+            const isBypass = Boolean(opts && opts.bypass);
+            const isSilent = Boolean(opts && opts.silent);
             this.busy = true;
-            this.notice = '';
+            if (!isSilent) this.notice = '';
             this.latestTranscript = null;
             this.latestTranscriptTxt = '';
             try {
                 const fd = new FormData();
                 this.uploadedFiles.forEach(f => fd.append('files', f));
                 fd.append('file_ids', JSON.stringify(this.selectedCatalogIds));
+                if (this.pendingPacketIds.length && !this.selectedCatalogIds.length && !this.uploadedFiles.length) {
+                    fd.append('packet_ids', this.pendingPacketIds.join(','));
+                }
                 fd.append('merge_sequential', this.mergeSequential ? 'true' : 'false');
                 fd.append('gap_mode', this.gapMode);
-                const enabledSteps = this.plugins
-                    .filter(p => p.enabled)
-                    .map(p => ({ plugin_id: p.plugin_id, enabled: true, params: p.params }));
+                const enabledSteps = isBypass
+                    ? []
+                    : this.plugins
+                        .filter(p => p.enabled)
+                        .map(p => ({ plugin_id: p.plugin_id, enabled: true, params: p.params }));
                 fd.append('plugins_json', JSON.stringify(enabledSteps));
 
                 const resp = await fetch('/api/enhancer/process/', { method: 'POST', body: fd });
                 const data = await resp.json();
                 if (!data.success) {
-                    this.notice = data.error || 'Enhancement failed.';
-                    this.noticeErr = true;
+                    if (!isSilent) { this.notice = data.error || 'Enhancement failed.'; this.noticeErr = true; }
                 } else {
                     this.result = data;
-                    this.notice = `Processed ${data.file_count} file(s) with ${data.plugins_applied.length} plugin(s). Ready for A/B playback & export!`;
+                    if (!this.selectedCatalogIds.length && (data.resolved_file_ids || []).length) {
+                        this.selectedCatalogIds = data.resolved_file_ids;
+                    }
+                    this.pendingPacketIds = [];
+                    this.notice = isBypass
+                        ? `Auto-loaded ${data.file_count} file(s) in instant bypass preview — click "Apply Active Plugins & Audition" to run ${this.enabledCount} toggled plugin(s).`
+                        : `Processed ${data.file_count} file(s) with ${data.plugins_applied.length} plugin(s). Ready for A/B playback & export!`;
                     this.noticeErr = false;
                     this.$nextTick(() => this.renderCharts());
                 }

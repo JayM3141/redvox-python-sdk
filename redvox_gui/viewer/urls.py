@@ -11,6 +11,7 @@ from . import views_analysis
 from . import views_settings
 from . import views_ml_routing_memory
 from . import views_devices
+from . import views_workspace
 from . import openapi_spec
 
 urlpatterns = [
@@ -103,6 +104,8 @@ urlpatterns = [
     path('calendar/', views_devices.device_calendar_view, name='device_calendar'),
     path('api/calendar/data/', views_devices.api_calendar_data, name='api_calendar_data'),
     path('api/calendar/compare/', views_devices.api_calendar_compare, name='api_calendar_compare'),
+    path('api/workspace/state/', views_workspace.api_workspace_state, name='api_workspace_state'),
+    path('api/workspace/inspect_bundle/', views_workspace.api_workspace_inspect_bundle, name='api_workspace_inspect_bundle'),
     path('selective-studio/', views_selective.selective_studio_view, name='selective_studio'),
     path('api/selective/discover/', views_selective.api_selective_discover, name='api_selective_discover'),
     path('api/selective/pull_remote/', views_selective.api_selective_pull_remote, name='api_selective_pull_remote'),

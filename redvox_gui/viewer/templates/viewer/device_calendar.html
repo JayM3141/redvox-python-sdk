@@ -270,11 +270,19 @@
                 {{ cal.selected_day.packet_count }} packet(s),
                 {{ (cal.selected_day.overlaps || []).length }} overlapping window(s)
             </span>
-            <button v-if="(cal.selected_day.swimlanes || []).length >= 2 && (cal.selected_day.overlaps || []).length > 0"
-                    @click="compareOverlap(cal.selected_day.overlaps[0])"
-                    class="btn btn-warning btn-sm fw-semibold text-dark">
-                <i class="bi bi-layout-split me-1"></i> Compare Longest Overlap Side-by-Side
-            </button>
+            <div class="d-flex flex-wrap gap-1">
+                <button v-if="cal.selected_day.packet_count > 0" @click="openDayExplorer()" class="btn btn-info text-dark btn-sm fw-semibold">
+                    <i class="bi bi-bar-chart-line me-1"></i> Explore Day's Files
+                </button>
+                <a v-if="cal.selected_day.packet_count > 0" :href="'/analysis/?date=' + encodeURIComponent(cal.selected_day.date)" class="btn btn-danger btn-sm fw-semibold">
+                    <i class="bi bi-graph-up me-1"></i> Analyze Day (2D/3D)
+                </a>
+                <button v-if="(cal.selected_day.swimlanes || []).length >= 2 && (cal.selected_day.overlaps || []).length > 0"
+                        @click="compareOverlap(cal.selected_day.overlaps[0])"
+                        class="btn btn-warning btn-sm fw-semibold text-dark">
+                    <i class="bi bi-layout-split me-1"></i> Compare Longest Overlap Side-by-Side
+                </button>
+            </div>
         </div>
         <div class="card-body">
             <div v-if="(cal.selected_day.swimlanes || []).length === 0" class="text-muted small py-3 text-center">
@@ -295,8 +303,10 @@
                              :style="overlapBandStyle(ov, cal.selected_day.date)"></div>
                         <div v-for="(sp, si) in lane.spans" :key="'sp-'+si"
                              class="swim-bar"
+                             style="cursor:pointer;"
                              :style="{left: (sp.start_min / 14.4) + '%', width: Math.max(0.4, (sp.end_min - sp.start_min) / 14.4) + '%', backgroundColor: lane.color_hex}"
-                             :title="sp.filename + ' (' + sp.duration_s + 's)'"></div>
+                             :title="'Click to open ' + sp.filename + ' (' + sp.duration_s + 's)'"
+                             @click="openPacket(sp)"></div>
                     </div>
                 </div>
 
@@ -397,31 +407,48 @@
 
     <!-- Selected Day Packet Table -->
     <div class="card" v-if="cal.selected_day && (cal.selected_day.packets || []).length > 0">
-        <div class="card-header">Packets Recorded on {{ cal.selected_day.date }}</div>
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span>Packets Recorded on {{ cal.selected_day.date }} <span class="small text-muted">&mdash; click any filename to plot, play, view table &amp; export</span></span>
+            <button @click="openDayExplorer()" class="btn btn-outline-primary btn-sm py-0 px-2">Open All {{ cal.selected_day.packets.length }} in Explorer</button>
+        </div>
         <div class="table-responsive">
             <table class="table table-sm table-hover mb-0 small">
                 <thead>
                     <tr>
+                        <th style="width:28px;"><input type="checkbox" class="form-check-input" :checked="allDayPacketsSelected" @change="toggleAllDayPackets($event.target.checked)"></th>
                         <th>Device</th>
                         <th>Station ID</th>
                         <th>Start (UTC)</th>
                         <th>Duration</th>
                         <th>Rate</th>
                         <th>Source</th>
-                        <th>Filename</th>
+                        <th>Filename (click to open)</th>
+                        <th>Actions</th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr v-for="(p, pi) in cal.selected_day.packets" :key="pi">
+                        <td><input type="checkbox" class="form-check-input" :checked="selectedPacketKeys.includes(packetKey(p, pi))" @change="toggleDayPacket(p, pi)"></td>
                         <td>
                             <span class="badge" :style="{backgroundColor: p.device.color_hex, color:'#fff'}">{{ p.device.display_name }}</span>
                         </td>
                         <td>{{ p.station_id }}</td>
-                        <td>{{ p.start_iso.replace('T',' ').slice(0,19) }}</td>
+                        <td class="font-monospace">{{ formatTs(p.start_iso) }}</td>
                         <td>{{ p.duration_s }}s</td>
                         <td>{{ p.sample_rate_hz }} Hz</td>
                         <td>{{ p.source }}</td>
-                        <td class="font-monospace">{{ p.filename }}</td>
+                        <td class="font-monospace text-start-force">
+                            <a href="#" class="rv-file-link" @click.prevent="openPacket(p)" title="Open waveform, charts, table, audio, transcript &amp; exports">
+                                <i class="bi bi-file-earmark-music text-info me-1"></i>{{ p.filename }}
+                            </a>
+                        </td>
+                        <td>
+                            <div class="btn-group btn-group-sm">
+                                <button @click="openPacket(p)" class="btn btn-outline-info py-0 px-1" title="View, plot &amp; play"><i class="bi bi-soundwave"></i></button>
+                                <a :href="packetLink('/analysis/', p)" class="btn btn-outline-danger py-0 px-1" title="2D/3D Signal Analysis"><i class="bi bi-graph-up"></i></a>
+                                <a :href="packetLink('/nextgen/', p)" class="btn btn-outline-primary py-0 px-1" title="Audio Studio"><i class="bi bi-play-fill"></i></a>
+                            </div>
+                        </td>
                     </tr>
                 </tbody>
             </table>
@@ -451,9 +478,14 @@ createApp({
             compareBusy: false,
             syncPlaying: false,
             _audioEls: {},
+            selectedPacketKeys: [],
         };
     },
     computed: {
+        allDayPacketsSelected() {
+            const pkts = this.cal?.selected_day?.packets || [];
+            return pkts.length > 0 && this.selectedPacketKeys.length === pkts.length;
+        },
         currentYm() {
             if (!this.cal.year || !this.cal.month) return '';
             return `${String(this.cal.year).padStart(4,'0')}-${String(this.cal.month).padStart(2,'0')}`;
@@ -468,9 +500,62 @@ createApp({
         },
     },
     mounted() {
+        const sp = new URLSearchParams(window.location.search || '');
+        if (sp.get('date')) this.anchorDate = sp.get('date').trim().slice(0, 10);
         this.loadCalendar();
+        window.addEventListener('redvox-data-updated', () => this.loadCalendar());
     },
     methods: {
+        formatTs(iso) {
+            if (!iso) return '—';
+            if (window.RedVoxProfile) return window.RedVoxProfile.formatTimestamp(iso);
+            return String(iso).replace('T', ' ').slice(0, 19);
+        },
+        packetKey(p, idx) {
+            return p.file_id ? 'f:' + p.file_id : (p.packet_id ? 'p:' + p.packet_id : 'i:' + idx);
+        },
+        packetLink(base, p) {
+            if (p.file_id) return `${base}?file_ids=${encodeURIComponent(p.file_id)}`;
+            if (p.packet_id) return `${base}?packet_ids=${encodeURIComponent(p.packet_id)}`;
+            return `${base}?filename=${encodeURIComponent(p.filename || '')}`;
+        },
+        openPacket(p) {
+            if (!window.RedVoxWorkspace) return;
+            window.RedVoxWorkspace.openFiles({
+                file_id: p.file_id || undefined,
+                packet_id: p.packet_id || undefined,
+                filename: p.filename,
+            });
+        },
+        openDayExplorer() {
+            if (!window.RedVoxWorkspace || !this.cal?.selected_day?.date) return;
+            window.RedVoxWorkspace.openFiles({
+                date: this.cal.selected_day.date,
+                title: `All recordings on ${this.cal.selected_day.date}`,
+            });
+        },
+        toggleDayPacket(p, idx) {
+            const k = this.packetKey(p, idx);
+            const pos = this.selectedPacketKeys.indexOf(k);
+            if (pos >= 0) this.selectedPacketKeys.splice(pos, 1);
+            else this.selectedPacketKeys.push(k);
+            this.syncDayBatch();
+        },
+        toggleAllDayPackets(checked) {
+            const pkts = this.cal?.selected_day?.packets || [];
+            this.selectedPacketKeys = checked ? pkts.map((p, i) => this.packetKey(p, i)) : [];
+            this.syncDayBatch();
+        },
+        syncDayBatch() {
+            if (!window.RedVoxWorkspace) return;
+            const pkts = this.cal?.selected_day?.packets || [];
+            const sel = new Set(this.selectedPacketKeys);
+            const refs = [];
+            pkts.forEach((p, i) => {
+                if (sel.has(this.packetKey(p, i))) refs.push({ file_id: p.file_id || undefined, packet_id: p.packet_id || undefined });
+            });
+            window.RedVoxWorkspace.syncBatchBar(refs, () => { this.selectedPacketKeys = []; });
+        },
         setAudioRef(sid, el) {
             if (el) this._audioEls[sid] = el;
             else delete this._audioEls[sid];

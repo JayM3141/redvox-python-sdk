@@ -236,7 +236,7 @@ def audio_enhancer_view(request):
     """Render the Standalone Audio Enhancer & Plugin Control Panel (separate from ML Studio)."""
     import redvox
 
-    audio_catalog.ensure_scanned()
+    audio_catalog.scan_catalog(force=False)
     return render(request, "viewer/audio_enhancer.html", {
         "sdk_version": redvox.VERSION,
         "tracks_json": json.dumps([m.to_dict() for m in audio_catalog.all_items()[:250]]),
@@ -275,32 +275,38 @@ def api_enhancer_process(request):
     reg = get_plugin_registry()
     date_fmt = get_active_date_format()
 
-    # Parse plugins, options & catalog file_ids from either multipart POST or JSON body
-    if request.content_type and "application/json" in request.content_type and request.body:
+    # Parse plugins, options & server-side selectors from either multipart POST, JSON body, or query string
+    from .views_workspace import _parse_int_list, _split_csv, parse_request_params, resolve_unified_targets
+
+    params = parse_request_params(request)
+    raw_plugins_val = params.get("plugins_json") if "plugins_json" in params else params.get("plugins")
+    if isinstance(raw_plugins_val, str):
         try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except Exception:  # noqa: BLE001
-            payload = {}
-        raw_plugins = payload.get("plugins") or []
-        file_ids = payload.get("file_ids") or []
-        merge_sequential = bool(payload.get("merge_sequential", True))
-        gap_mode = str(payload.get("gap_mode") or "skip").lower()
-    else:
-        raw_p_str = request.POST.get("plugins_json") or request.POST.get("plugins") or "[]"
-        try:
-            raw_plugins = json.loads(raw_p_str)
+            raw_plugins = json.loads(raw_plugins_val or "[]")
         except Exception:  # noqa: BLE001
             raw_plugins = []
-        raw_fids = request.POST.get("file_ids") or ""
-        if raw_fids.strip().startswith("["):
-            try:
-                file_ids = json.loads(raw_fids)
-            except Exception:  # noqa: BLE001
-                file_ids = []
-        else:
-            file_ids = [s.strip() for s in raw_fids.split(",") if s.strip()]
-        merge_sequential = str(request.POST.get("merge_sequential", "true")).lower() in ("1", "true", "yes", "on")
-        gap_mode = str(request.POST.get("gap_mode") or "skip").lower()
+    elif isinstance(raw_plugins_val, list):
+        raw_plugins = raw_plugins_val
+    else:
+        raw_plugins = []
+
+    file_ids = _split_csv(params.get("file_ids") or params.get("file_id"))
+    packet_ids = _parse_int_list(params.get("packet_ids") or params.get("packet_id"))
+    extracted_ids = _parse_int_list(params.get("extracted_ids") or params.get("extracted_id"))
+    filename = str(params.get("filename") or "").strip()
+    stations = _split_csv(params.get("stations") or params.get("station_id"))
+    date_str = str(params.get("date") or "").strip()
+    try:
+        latest_n = int(params.get("latest") or 0)
+    except (TypeError, ValueError):
+        latest_n = 0
+    try:
+        max_files = min(8, max(1, int(params.get("max_files") or 6)))
+    except (TypeError, ValueError):
+        max_files = 6
+    merge_raw = params.get("merge_sequential", True)
+    merge_sequential = merge_raw if isinstance(merge_raw, bool) else str(merge_raw).lower() in ("1", "true", "yes", "on")
+    gap_mode = str(params.get("gap_mode") or "skip").lower()
 
     # Filter enabled plugin steps
     steps: List[Dict[str, Any]] = []
@@ -326,13 +332,28 @@ def api_enhancer_process(request):
             temp_paths.append(tp)
             entries.append(_load_packet_audio_entry(tp, Path(up.name).name))
 
-        for fid in file_ids:
-            meta = audio_catalog.get_metadata_by_id(str(fid))
-            if meta is None:
-                audio_catalog.scan_catalog(force=True)
-                meta = audio_catalog.get_metadata_by_id(str(fid))
-            if meta is not None and meta.file_path.exists():
-                entries.append(_load_packet_audio_entry(meta.file_path, meta.filename))
+        has_server_selector = bool(file_ids or packet_ids or extracted_ids or filename or stations or date_str or latest_n > 0)
+        resolved_file_ids: List[str] = []
+        if has_server_selector and len(entries) < max_files:
+            resolved, _ = resolve_unified_targets(
+                file_ids=file_ids,
+                packet_ids=packet_ids,
+                extracted_ids=extracted_ids,
+                filename=filename,
+                stations=stations,
+                date=date_str,
+                latest=latest_n,
+                max_items=max_files - len(entries),
+            )
+            for item_r in resolved:
+                p = item_r.get("path")
+                if p is not None and p.exists() and p.suffix.lower() in (".rdvxm", ".rdvxz"):
+                    loaded = _load_packet_audio_entry(p, item_r["filename"])
+                    loaded["file_id"] = item_r.get("file_id") or ""
+                    loaded["packet_id"] = item_r.get("packet_id")
+                    entries.append(loaded)
+                    if loaded["file_id"]:
+                        resolved_file_ids.append(loaded["file_id"])
 
         if not entries:
             return JsonResponse(
@@ -379,6 +400,8 @@ def api_enhancer_process(request):
             metrics = compute_enhancement_metrics(orig_sig, enh_sig, enh_sr)
             individual_results.append({
                 "index": idx,
+                "file_id": item.get("file_id") or "",
+                "packet_id": item.get("packet_id"),
                 "filename": item["filename"],
                 "station_id": item["station_id"],
                 "device_label": item["device_label"],
@@ -461,6 +484,7 @@ def api_enhancer_process(request):
         return JsonResponse({
             "success": True,
             "session_uid": session_uid,
+            "resolved_file_ids": resolved_file_ids,
             "is_merged": is_merged,
             "file_count": len(entries),
             "duration_s": round(total_dur_s, 3),

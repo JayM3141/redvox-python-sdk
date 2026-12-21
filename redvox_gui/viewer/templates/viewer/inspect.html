@@ -38,6 +38,16 @@
                 </div>
             </div>
         </div>
+
+        <div class="card mt-3">
+            <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center small">
+                <span><i class="bi bi-collection-play me-1 text-info"></i>Indexed Server Files</span>
+                <span class="badge bg-secondary" id="rvInspectCount">0</span>
+            </div>
+            <div class="list-group list-group-flush small" id="rvInspectRecentList" style="max-height:320px;overflow-y:auto;">
+                <div class="list-group-item text-muted text-center py-3">Loading recordings...</div>
+            </div>
+        </div>
     </div>
 
     <div class="col-lg-8">
@@ -54,10 +64,23 @@
 
         {% if result %}
         <div class="card mb-3">
-            <div class="card-header d-flex align-items-center justify-content-between"
+            <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2"
                  style="{% if 'API 900' in result.type %}background:#1d4ed8;color:#fff{% elif 'API 1000' in result.type %}background:#7c3aed;color:#fff{% else %}background:#064e3b;color:#fff{% endif %}">
-                <span><i class="bi bi-file-earmark-binary me-2"></i>{{ filename }}</span>
-                <span class="badge bg-white bg-opacity-25">{{ result.type }}</span>
+                <span>
+                    <i class="bi bi-file-earmark-binary me-2"></i>{{ filename }}
+                    {% if auto_loaded %}<span class="badge bg-info text-dark ms-1">Auto-loaded latest</span>{% endif %}
+                </span>
+                <div class="d-flex align-items-center gap-1 flex-wrap">
+                    {% if inspected_file_id or inspected_packet_id %}
+                    <button type="button" class="btn btn-light btn-sm py-0 px-2 fw-semibold" data-rv-open-file data-rv-file-id="{{ inspected_file_id }}" data-rv-packet-id="{{ inspected_packet_id }}" data-rv-filename="{{ filename }}">
+                        <i class="bi bi-soundwave me-1"></i>Charts &amp; Audio
+                    </button>
+                    <a href="/analysis/?{% if inspected_file_id %}file_ids={{ inspected_file_id }}{% else %}packet_ids={{ inspected_packet_id }}{% endif %}" class="btn btn-warning text-dark btn-sm py-0 px-2 fw-semibold">
+                        <i class="bi bi-graph-up me-1"></i>2D/3D Analysis
+                    </a>
+                    {% endif %}
+                    <span class="badge bg-white bg-opacity-25">{{ result.type }}</span>
+                </div>
             </div>
             <div class="card-body">
                 {% if result.json_preview %}
@@ -138,5 +161,29 @@ function updateFileName(input) {
     const el = document.getElementById('fileName');
     el.textContent = input.files[0] ? input.files[0].name : '';
 }
+function renderInspectRecent(snap) {
+    const list = document.getElementById('rvInspectRecentList');
+    const cnt = document.getElementById('rvInspectCount');
+    if (!list || !snap) return;
+    const files = snap.recent_files || [];
+    if (cnt) cnt.textContent = String(snap.total_files || files.length);
+    if (!files.length) {
+        list.innerHTML = '<div class="list-group-item text-muted text-center py-3">No recordings on server yet.</div>';
+        return;
+    }
+    list.innerHTML = files.slice(0, 30).map(f => {
+        const href = f.file_id ? `/inspect/?file_id=${encodeURIComponent(f.file_id)}` : `/inspect/?packet_id=${encodeURIComponent(f.packet_id)}`;
+        const safeFn = String(f.filename || '').replace(/</g, '&lt;');
+        return `<div class="list-group-item py-1 px-2 d-flex justify-content-between align-items-center gap-1">
+            <a href="${href}" class="font-monospace text-truncate rv-file-link" style="font-size:0.74rem;" title="${safeFn}">${safeFn}</a>
+            <button type="button" class="btn btn-outline-info btn-sm py-0 px-1 flex-shrink-0" data-rv-open-file data-rv-file-id="${f.file_id || ''}" data-rv-packet-id="${f.packet_id || ''}" data-rv-filename="${safeFn}" title="Open charts, table &amp; audio"><i class="bi bi-soundwave"></i></button>
+        </div>`;
+    }).join('');
+}
+document.addEventListener('DOMContentLoaded', () => {
+    if (window.RedVoxWorkspace?.getLastSnapshot()) renderInspectRecent(window.RedVoxWorkspace.getLastSnapshot());
+    window.addEventListener('redvox-workspace-state', (e) => renderInspectRecent(e.detail));
+    window.addEventListener('redvox-data-updated', (e) => renderInspectRecent(e.detail?.state));
+});
 </script>
 {% endblock %}

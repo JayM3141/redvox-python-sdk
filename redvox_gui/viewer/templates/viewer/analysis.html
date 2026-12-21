@@ -161,6 +161,44 @@
                 </div>
             </div>
 
+            <!-- Server Library & Recent Recordings (Click Any File to Auto-Analyze — No Re-Upload Needed!) -->
+            <div class="card mb-3">
+                <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center small">
+                    <span><i class="bi bi-collection-play text-info me-1"></i>Server Library</span>
+                    {% verbatim %}
+                    <span class="badge bg-info text-dark">{{ serverFiles.length }}</span>
+                    {% endverbatim %}
+                </div>
+                {% verbatim %}
+                <div class="card-body p-2 small">
+                    <div class="input-group input-group-sm mb-2">
+                        <input v-model="serverSearch" type="text" class="form-control form-control-sm" placeholder="Filter file, device, date...">
+                        <button type="button" class="btn btn-outline-secondary" @click="loadServerFiles(true)" title="Refresh library"><i class="bi bi-arrow-clockwise"></i></button>
+                    </div>
+                    <div v-if="selectedServerKeys.length" class="mb-2 d-flex gap-1">
+                        <button type="button" class="btn btn-danger btn-sm flex-grow-1 fw-semibold py-0" :disabled="busy" @click="analyzeSelectedServerFiles()">
+                            Compare {{ selectedServerKeys.length }} Selected
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm py-0" @click="selectedServerKeys = []">Clear</button>
+                    </div>
+                    <div class="list-group list-group-flush" style="max-height: 220px; overflow-y: auto;">
+                        <div v-if="!filteredServerFiles.length" class="text-muted text-center py-3" style="font-size:0.74rem;">
+                            No indexed recordings yet. Upload above or sync a phone on <a href="/devices/">USB Sync</a>.
+                        </div>
+                        <div v-for="sf in filteredServerFiles.slice(0, 60)" :key="sf.file_id || ('p'+sf.packet_id)"
+                             class="list-group-item px-1 py-1 d-flex align-items-center gap-1" style="font-size:0.72rem;">
+                            <input type="checkbox" class="form-check-input m-0 flex-shrink-0" :value="sf.file_id ? ('f:'+sf.file_id) : ('p:'+sf.packet_id)" v-model="selectedServerKeys">
+                            <span class="d-inline-block rounded-circle flex-shrink-0" :style="{width:'7px',height:'7px',background:sf.device_color || '#38bdf8'}"></span>
+                            <a href="#" class="rv-file-link font-monospace text-truncate flex-grow-1" :title="sf.filename + ' — ' + sf.device_display_name + ' (' + sf.duration_s + 's)'" @click.prevent="analyzeSingleServerFile(sf)">
+                                {{ sf.filename }}
+                            </a>
+                            <span class="text-muted flex-shrink-0">{{ sf.duration_s }}s</span>
+                        </div>
+                    </div>
+                </div>
+                {% endverbatim %}
+            </div>
+
             <!-- Saved Custom Report Text/Metadata Fields (Persisted Across Sessions!) -->
             <div class="card mb-3">
                 <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
@@ -200,6 +238,13 @@
         <div class="col-lg-9">
             {% verbatim %}
             <div v-if="ajaxError" class="alert alert-danger py-2 small">{{ ajaxError }}</div>
+            <div v-if="session && session.truncated" class="alert alert-info py-1 px-3 small d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-info-circle me-1"></i>Showing <strong>{{ session.files.length }}</strong> of <strong>{{ session.total_matched }}</strong> matching recording(s) to keep 3D charts fast &amp; responsive.</span>
+                <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2" onclick="window.RedVoxWorkspace && window.RedVoxWorkspace.openQuickBrowser()">Browse All</button>
+            </div>
+            <div v-if="autoLoadNote && !ajaxError" class="small text-muted mb-2">
+                <i class="bi bi-lightning-charge text-info me-1"></i>{{ autoLoadNote }}
+            </div>
 
             <div v-if="session && session.files && session.files.length">
                 <!-- 1. Loaded Audio Metadata + In-Browser Playback Strip -->
@@ -500,9 +545,17 @@
                 </div>
             </div>
 
+            <div v-else-if="busy" class="card text-center p-5">
+                <div class="spinner-border text-danger mx-auto mb-3" role="status"></div>
+                <h5 class="fw-bold">Rendering Interactive 2D/3D Signal Analysis...</h5>
+                <p class="text-muted small mb-0">
+                    Computing waveforms, FFT spectra, 2D/3D spectrograms, 3D phone orientation, ENF fluctuations, and cross-sensor correlations automatically.
+                </p>
+            </div>
+
             <div v-else class="card text-center p-5">
                 <i class="bi bi-bar-chart-line fs-1 text-primary"></i>
-                <h5 class="fw-bold mt-3">Upload One or Multiple RedVox Files to Launch Interactive 2D/3D Analysis</h5>
+                <h5 class="fw-bold mt-3">Upload or Select RedVox Files to Launch Interactive 2D/3D Analysis</h5>
                 <p class="text-muted small mb-0">
                     Supports single or multi-file comparison (side-by-side &amp; superimposed), 3D rotatable Spectrograms &amp; Geospatial views, synchronized range statistics, audio playback, and AI-summarized PDF/Collage exports.
                 </p>
@@ -612,6 +665,10 @@ Vue.createApp({
             enfNominalPref: '',
             busy: false,
             ajaxError: '',
+            autoLoadNote: '',
+            serverFiles: [],
+            serverSearch: '',
+            selectedServerKeys: [],
             saveMsg: '',
             colorscales: INITIAL_COLORSCALES,
             prefs: initPrefs,
@@ -643,6 +700,13 @@ Vue.createApp({
         };
     },
     computed: {
+        filteredServerFiles() {
+            const q = (this.serverSearch || '').trim().toLowerCase();
+            if (!q) return this.serverFiles || [];
+            return (this.serverFiles || []).filter(sf =>
+                `${sf.filename} ${sf.device_display_name} ${sf.station_id} ${sf.date}`.toLowerCase().includes(q)
+            );
+        },
         visibleChartOrder() {
             const hidden = new Set(this.prefs.hidden_charts || []);
             return (this.prefs.chart_order || []).filter(cid => !hidden.has(cid));
@@ -760,7 +824,17 @@ Vue.createApp({
         });
         if (this.session) {
             this.$nextTick(() => this.renderAllCharts());
+        } else {
+            this.autoLoadInitialSession();
         }
+        this.loadServerFiles(false);
+        window.addEventListener('redvox-data-updated', (ev) => {
+            if (ev.detail?.state?.recent_files) this.serverFiles = ev.detail.state.recent_files;
+            else this.loadServerFiles(false);
+            if (!this.busy) {
+                this.loadServerAnalysis({ latest: 3, max_files: 3 }, 'Auto-refreshed with newly ingested recording(s).');
+            }
+        });
     },
     methods: {
         fileColor(idx) { return TRACE_PALETTE[idx % TRACE_PALETTE.length]; },
@@ -1056,6 +1130,105 @@ Vue.createApp({
                 }
             } catch (err) { this.ajaxError = 'Error: ' + err.message; }
             finally { this.busy = false; }
+        },
+        async loadServerFiles(refresh = false) {
+            try {
+                const res = await fetch(`/api/workspace/state/?limit=150${refresh ? '&refresh=1' : ''}`, { cache: 'no-store' });
+                if (!res.ok) return;
+                const d = await res.json();
+                if (d.success) this.serverFiles = d.recent_files || [];
+            } catch (_) {}
+        },
+        async autoLoadInitialSession() {
+            const sp = new URLSearchParams(window.location.search || '');
+            const urlSel = {
+                file_ids: sp.get('file_ids') || sp.get('file_id') || '',
+                packet_ids: sp.get('packet_ids') || sp.get('packet_id') || '',
+                extracted_ids: sp.get('extracted_ids') || sp.get('extracted_id') || '',
+                stations: sp.get('stations') || sp.get('station_id') || '',
+                date: sp.get('date') || '',
+                start: sp.get('start') || '',
+                end: sp.get('end') || '',
+                filename: sp.get('filename') || '',
+                sample: sp.get('sample') || '',
+            };
+            const hasUrl = Object.values(urlSel).some(v => String(v || '').trim().length > 0);
+            if (hasUrl) {
+                await this.loadServerAnalysis({ ...urlSel, max_files: 4 }, 'Loaded selection from link.');
+                return;
+            }
+            const saved = window.RedVoxWorkspace ? window.RedVoxWorkspace.getSelection() : null;
+            if (saved) {
+                const ok = await this.loadServerAnalysis({
+                    file_ids: (saved.file_ids || []).slice(0, 3),
+                    packet_ids: (saved.packet_ids || []).slice(0, 3),
+                    extracted_ids: (saved.extracted_ids || []).slice(0, 3),
+                    stations: saved.stations || [],
+                    date: saved.date || '',
+                    filename: saved.filename || '',
+                    sample: saved.sample || '',
+                    max_files: 3,
+                }, saved.label ? `Auto-loaded active workspace selection: ${saved.label}` : 'Auto-loaded active workspace selection.');
+                if (ok) return;
+            }
+            await this.loadServerAnalysis({ latest: 3, max_files: 3 }, 'Auto-rendered latest indexed recording(s).');
+        },
+        analyzeSingleServerFile(sf) {
+            this.loadServerAnalysis({
+                file_ids: sf.file_id ? [sf.file_id] : [],
+                packet_ids: sf.packet_id ? [sf.packet_id] : [],
+                filename: sf.filename,
+                max_files: 1,
+            }, `Loaded ${sf.filename}`);
+        },
+        analyzeSelectedServerFiles() {
+            const fids = [], pids = [];
+            this.selectedServerKeys.forEach(k => {
+                if (k.startsWith('f:')) fids.push(k.slice(2));
+                else if (k.startsWith('p:')) pids.push(k.slice(2));
+            });
+            if (!fids.length && !pids.length) return;
+            this.loadServerAnalysis({ file_ids: fids.slice(0, 6), packet_ids: pids.slice(0, 6), max_files: 6 }, `Comparing ${Math.min(6, fids.length + pids.length)} selected file(s).`);
+        },
+        async loadServerAnalysis(payload, noteText = '') {
+            this.busy = true;
+            this.ajaxError = '';
+            try {
+                const body = { ...payload };
+                if (this.enfNominalPref) body.enf_nominal_hz = this.enfNominalPref;
+                const resp = await fetch('/api/analysis/interactive/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                const data = await resp.json();
+                if (!resp.ok || !data.success) {
+                    if (!payload.latest) this.ajaxError = data.error || 'Analysis failed.';
+                    return false;
+                }
+                if (data.empty || !data.files || !data.files.length) {
+                    return false;
+                }
+                this.stopOrientationPlayback();
+                this.session = data;
+                this.orientationFileIdx = 0;
+                this.orientationTimeS = 0.0;
+                this.selectedPoint = null;
+                this.activeTimeRange = null;
+                this.autoLoadNote = noteText;
+                if (window.RedVoxWorkspace) {
+                    window.RedVoxWorkspace.setSelection({
+                        file_ids: data.files.map(f => f.file_id).filter(Boolean),
+                        packet_ids: data.files.map(f => f.packet_id).filter(Boolean),
+                        label: data.files.length === 1 ? data.files[0].filename : `${data.files.length} analyzed file(s)`,
+                    }, false);
+                }
+                this.$nextTick(() => this.renderAllCharts());
+                return true;
+            } catch (err) {
+                if (!payload.latest) this.ajaxError = 'Error: ' + err.message;
+                return false;
+            } finally { this.busy = false; }
         },
         async loadSampleAjax() {
             if (!this.selectedSample) return;

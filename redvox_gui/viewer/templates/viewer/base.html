@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+{% load static %}
 <html lang="{{ rv_lang_code|default:'en-GB' }}" dir="{{ rv_lang_dir|default:'ltr' }}" style="font-size: calc(16px * {{ rv_appearance.font_scale|default:1.0 }});">
 <head>
     <meta charset="UTF-8">
@@ -78,12 +79,35 @@
             transition: background 0.15s;
         }
         .rv-profile-pill:hover { background: rgba(255,255,255,0.2); color: #fff; }
+        /* Clickable RedVox filenames across every page */
+        .rv-file-link {
+            color: #0284c7;
+            text-decoration: none;
+            cursor: pointer;
+            font-weight: 600;
+            border-bottom: 1px dashed rgba(2, 132, 199, 0.45);
+            transition: color 0.12s, border-color 0.12s;
+        }
+        .rv-file-link:hover { color: #e84855; border-bottom-color: #e84855; text-decoration: none; }
+        body.rv-dark-theme .rv-file-link, .bg-dark .rv-file-link, .track-row .rv-file-link {
+            color: #38bdf8;
+            border-bottom-color: rgba(56, 189, 248, 0.45);
+        }
+        body.rv-dark-theme .rv-file-link:hover, .bg-dark .rv-file-link:hover, .track-row .rv-file-link:hover {
+            color: #fb7185;
+            border-bottom-color: #fb7185;
+        }
+        body.rv-dark-theme .modal-content { background-color: var(--rv-card, #111827); color: var(--rv-text, #f1f5f9); border: 1px solid var(--rv-border, #334155); }
     </style>
 </head>
 <body class="{% if rv_appearance.dark_mode %}rv-dark-theme{% endif %}">
 <nav class="navbar d-flex align-items-center gap-2" role="navigation" aria-label="Main Navigation">
     <a class="navbar-brand py-2" href="/" aria-label="RedVox SDK GUI Home">Red<span>Vox</span> SDK &mdash; GUI</a>
     <div class="ms-auto d-flex align-items-center gap-2 flex-wrap py-1">
+        <button type="button" class="rv-profile-pill d-flex align-items-center gap-1" id="rvWorkspaceFilesPill" onclick="window.RedVoxWorkspace && window.RedVoxWorkspace.openQuickBrowser()" title="Browse all indexed RedVox recordings, dates & devices">
+            <i class="bi bi-collection-play-fill text-info"></i>
+            <span id="rvWorkspaceFilesCount">Library</span>
+        </button>
         <a href="{% url 'settings_page' %}" class="rv-profile-pill text-decoration-none d-flex align-items-center gap-1" title="Open Full Settings, 2FA, Themes & PDF Customiser">
             <i class="bi bi-sliders"></i>
             <span>{{ rv_i18n.nav_settings|default:"Settings" }}</span>
@@ -557,6 +581,7 @@ window.RedVoxProfile = (function() {
     };
 })();
 </script>
+<script src="{% static 'viewer/workspace_hub.js' %}"></script>
 {% block extra_js %}{% endblock %}
 </body>
 </html>

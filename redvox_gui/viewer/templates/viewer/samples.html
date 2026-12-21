@@ -28,7 +28,15 @@
                     <tbody>
                         {% for f in files %}
                         <tr>
-                            <td class="small font-monospace">{{ f.name }}</td>
+                            <td class="small font-monospace">
+                                {% if f.ext != '.json' %}
+                                <a href="{% url 'analysis' %}?sample={{ f.name }}" class="rv-file-link" data-rv-open-file data-rv-sample="{{ f.name }}" data-rv-filename="{{ f.name }}" title="Click to open interactive charts, waveform, tabular data, audio &amp; exports">
+                                    <i class="bi bi-file-earmark-music text-info me-1"></i>{{ f.name }}
+                                </a>
+                                {% else %}
+                                <a href="{% url 'inspect' %}?sample={{ f.name }}" class="rv-file-link">{{ f.name }}</a>
+                                {% endif %}
+                            </td>
                             <td>
                                 {% if f.ext == '.rdvxz' %}
                                 <span class="badge bg-primary">API 900 .rdvxz</span>

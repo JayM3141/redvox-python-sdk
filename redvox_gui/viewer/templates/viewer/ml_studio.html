@@ -875,8 +875,34 @@ Vue.createApp({
       tgtForm: { name: '', provider: 'redvox_peer_direct', ecosystem_mode: 'same_ecosystem', endpoint_url: '', api_key: '', namespace_or_index: 'redvox-memory', sync_mode: 'vectors_only', sync_direction: 'bidirectional', vector_encoding: 'float32' },
     };
   },
-  mounted() { this.loadAll(); },
+  mounted() {
+    this.syncActiveFileId();
+    this.loadAll();
+    window.addEventListener('redvox-data-updated', async () => {
+      try {
+        const r = await fetch('/api/audio/catalog/?refresh=0');
+        const d = await r.json();
+        if (d.tracks) this.tracks = d.tracks.slice(0, 250);
+      } catch (_) {}
+      this.syncActiveFileId();
+      this.loadAll();
+    });
+  },
   methods: {
+    syncActiveFileId() {
+      const sp = new URLSearchParams(window.location.search || '');
+      const urlFid = (sp.get('file_ids') || sp.get('file_id') || '').split(',')[0].trim();
+      const saved = window.RedVoxWorkspace ? window.RedVoxWorkspace.getSelection() : null;
+      const fid = urlFid || (saved && saved.file_ids && saved.file_ids[0]) || (this.tracks[0] && this.tracks[0].id) || '';
+      if (!fid) return;
+      if (!this.routerForm.file_id || urlFid) this.routerForm.file_id = fid;
+      if (!this.voiceForm.file_id || urlFid) this.voiceForm.file_id = fid;
+      if (!this.alignForm.file_id || urlFid) this.alignForm.file_id = fid;
+      if (!this.pluginForm.file_id || urlFid) this.pluginForm.file_id = fid;
+      if (!this.rlExec.file_id || urlFid) this.rlExec.file_id = fid;
+      if (!this.voiceCompare.file_id_a) this.voiceCompare.file_id_a = fid;
+      if (!this.voiceCompare.file_id_b && this.tracks[1]) this.voiceCompare.file_id_b = this.tracks[1].id;
+    },
     async loadAll() {
       const [s, fc, pl] = await Promise.all([
         fetch('/api/ml-studio/status/').then(r => r.json()),

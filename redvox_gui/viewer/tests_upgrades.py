@@ -1377,3 +1377,118 @@ class RedVoxPlatformUpgradesTests(TestCase):
         self.assertTrue(cd["success"])
         self.assertEqual(len(cd["channels"]), 2)
         self.assertEqual(cd["channels"][0]["color_hex"], "#ff00aa")
+
+    def test_unified_workspace_auto_render_clickable_bundle_and_server_loaders(self):
+        """
+        Verify /api/workspace/state/, /api/workspace/inspect_bundle/, server-side loaders on
+        /api/analysis/interactive/ (GET & POST with latest/packet_ids/file_ids/date),
+        /api/enhancer/process/ (packet_ids/latest), /inspect/?packet_id=... / auto-load,
+        OpenAPI registration, and workspace_hub.js static asset + template wiring.
+        """
+        from .audio_engine import audio_catalog
+        from .models import ProcessedPacket
+
+        audio_catalog.scan_catalog(force=True)
+
+        # 1. Empty-state safety: workspace state, inspect_bundle & latest analysis all return HTTP 200 cleanly
+        st_empty = self.client.get("/api/workspace/state/").json()
+        self.assertTrue(st_empty["success"])
+        self.assertEqual(st_empty["total_files"], 0)
+        rev_empty = st_empty["revision"]
+
+        bd_empty = self.client.get("/api/workspace/inspect_bundle/?latest=1").json()
+        self.assertTrue(bd_empty["success"])
+        self.assertTrue(bd_empty["empty"])
+
+        an_empty = self.client.get("/api/analysis/interactive/?latest=1").json()
+        self.assertTrue(an_empty["success"])
+        self.assertTrue(an_empty["empty"])
+
+        # 2. Ingest two packets across 2 stations on 2026-10-12 via the live passive ingest endpoint
+        with tempfile.TemporaryDirectory() as src_tmp:
+            src_dir = Path(src_tmp)
+            p1 = _make_test_rdvxm(src_dir, "7770001001", 1791763200.0, sr=8000.0, duration_s=1.5, f0=220.0)
+            p2 = _make_test_rdvxm(src_dir, "7770001002", 1791763210.0, sr=8000.0, duration_s=1.5, f0=330.0)
+            up1 = SimpleUploadedFile(p1.name, p1.read_bytes(), content_type="application/octet-stream")
+            up2 = SimpleUploadedFile(p2.name, p2.read_bytes(), content_type="application/octet-stream")
+            ing_r = self.client.post("/api/passive/ingest_local/", {"files": [up1, up2]})
+            self.assertEqual(ing_r.status_code, 200)
+            self.assertEqual(len(ing_r.json().get("processed") or []), 2)
+
+        pkt1 = ProcessedPacket.objects.get(station_id="7770001001")
+        pkt2 = ProcessedPacket.objects.get(station_id="7770001002")
+        audio_catalog.scan_catalog(force=True)
+
+        # 3. Workspace state revision MUST change and expose recent clickable files + deep links
+        st_full = self.client.get("/api/workspace/state/?refresh=1").json()
+        self.assertTrue(st_full["success"])
+        self.assertNotEqual(st_full["revision"], rev_empty)
+        self.assertEqual(st_full["total_files"], 2)
+        self.assertEqual(len(st_full["recent_files"]), 2)
+        self.assertIn("analysis", st_full["recent_files"][0]["links"])
+
+        st_light = self.client.get("/api/workspace/state/?light=1").json()
+        self.assertEqual(st_light["revision"], st_full["revision"])
+        self.assertNotIn("recent_files", st_light)
+
+        # 4. Inspect bundle by packet_ids, date range, and latest=2
+        bd_pkt = self.client.get(f"/api/workspace/inspect_bundle/?packet_ids={pkt1.id}").json()
+        self.assertTrue(bd_pkt["success"])
+        self.assertFalse(bd_pkt["empty"])
+        self.assertEqual(bd_pkt["returned_count"], 1)
+        self.assertEqual(bd_pkt["files"][0]["station_id"], "7770001001")
+        self.assertGreater(len(bd_pkt["files"][0]["sensors"]), 0)
+        self.assertIn("pdf", bd_pkt["exports"])
+        self.assertIn("csv", bd_pkt["exports"])
+
+        bd_date = self.client.get("/api/workspace/inspect_bundle/?date=2026-10-12").json()
+        self.assertTrue(bd_date["success"])
+        self.assertEqual(bd_date["total_matched"], 2)
+        self.assertIn("/api/audio/continuous/", bd_date["merged_stream_url"])
+
+        # 5. Server-side interactive analysis (GET latest & POST packet_ids)
+        an_latest = self.client.get("/api/analysis/interactive/?latest=1")
+        self.assertEqual(an_latest.status_code, 200)
+        an_lj = an_latest.json()
+        self.assertTrue(an_lj["success"])
+        self.assertEqual(an_lj["file_count"], 1)
+        self.assertEqual(an_lj["total_matched"], 2)
+        self.assertTrue(an_lj["truncated"])
+        self.assertTrue(an_lj["files"][0]["metadata"].get("device_color", "").startswith("#"))
+
+        an_multi = self.client.post(
+            "/api/analysis/interactive/",
+            data=json.dumps({"packet_ids": [pkt1.id, pkt2.id]}),
+            content_type="application/json",
+        )
+        self.assertEqual(an_multi.status_code, 200)
+        self.assertEqual(an_multi.json()["file_count"], 2)
+
+        # 6. Server-side Audio Enhancer accepts packet_ids without upload
+        enh_r = self.client.post(
+            "/api/enhancer/process/",
+            data=json.dumps({"packet_ids": [pkt1.id], "plugins": []}),
+            content_type="application/json",
+        )
+        self.assertEqual(enh_r.status_code, 200)
+        enh_j = enh_r.json()
+        self.assertTrue(enh_j["success"])
+        self.assertEqual(enh_j["file_count"], 1)
+
+        # 7. /inspect/ auto-loads latest AND honours ?packet_id=
+        insp_auto = self.client.get("/inspect/")
+        self.assertEqual(insp_auto.status_code, 200)
+        self.assertContains(insp_auto, "Auto-loaded latest")
+        insp_pid = self.client.get(f"/inspect/?packet_id={pkt2.id}")
+        self.assertEqual(insp_pid.status_code, 200)
+        self.assertContains(insp_pid, "7770001002")
+
+        # 8. Templates include workspace_hub.js & clickable link styling; OpenAPI lists new endpoints
+        dash = self.client.get("/")
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, "workspace_hub.js")
+        self.assertContains(dash, "rvWorkspaceFilesPill")
+
+        spec = self.client.get("/swagger.json").json()
+        self.assertIn("/api/workspace/state/", spec["paths"])
+        self.assertIn("/api/workspace/inspect_bundle/", spec["paths"])

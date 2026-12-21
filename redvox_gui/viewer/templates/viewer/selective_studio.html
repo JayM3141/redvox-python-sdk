@@ -206,6 +206,12 @@
                             Available Files &mdash; {{ rangeLabel || 'All Files' }} ({{ selectedCount }} / {{ files.length }} selected)
                         </span>
                         <div class="d-flex gap-1">
+                            <button v-if="sourceMode === 'local' && selectedIds.length" @click="openSelectedInExplorer()" class="btn btn-info text-dark btn-sm py-0 fw-semibold">
+                                <i class="bi bi-bar-chart-line me-1"></i>Explore ({{ selectedIds.length }})
+                            </button>
+                            <a v-if="sourceMode === 'local' && selectedIds.length" :href="'/analysis/?file_ids=' + encodeURIComponent(selectedIds.slice(0, 6).join(','))" class="btn btn-danger btn-sm py-0 fw-semibold">
+                                <i class="bi bi-graph-up me-1"></i>2D/3D
+                            </a>
                             <button @click="toggleSelectAll(true)" class="btn btn-outline-light btn-sm py-0">Select All</button>
                             <button @click="toggleSelectAll(false)" class="btn btn-outline-secondary btn-sm py-0 text-white">Clear</button>
                         </div>
@@ -235,7 +241,12 @@
                                     </td>
                                     <td class="font-monospace" style="font-size: 0.72rem;">{{ formatTs(f.timestamp_iso || f.timestamp_utc || f.epoch_s || f.filename) }}</td>
                                     <td><span class="badge bg-dark">{{ f.station_id }}</span></td>
-                                    <td class="text-truncate" style="max-width: 190px;" :title="f.filename">{{ f.filename }}</td>
+                                    <td class="text-truncate" style="max-width: 190px;" :title="f.filename">
+                                        <a v-if="sourceMode === 'local'" href="#" class="rv-file-link font-monospace" data-rv-open-file :data-rv-file-id="f.id" :data-rv-filename="f.filename" title="Click to plot, play, inspect table &amp; export">
+                                            {{ f.filename }}
+                                        </a>
+                                        <span v-else class="font-monospace">{{ f.filename }}</span>
+                                    </td>
                                     <td>
                                         <span v-if="sourceMode === 'local'">{{ f.duration_s ? f.duration_s.toFixed(1) + 's' : '—' }} &middot; {{ f.api_version }}</span>
                                         <span v-else class="badge" :class="f.already_local ? 'bg-success' : 'bg-info text-dark'">{{ f.already_local ? 'Downloaded' : 'Remote Only' }}</span>
@@ -392,7 +403,12 @@
                         </thead>
                         <tbody>
                             <tr v-for="r in filteredRpRows" :key="r.file_id + r.packet_start_utc">
-                                <td class="font-monospace">{{ formatTs(r.packet_start_utc || r.epoch_s || r.filename) }}</td>
+                                <td class="font-monospace">
+                                    <a v-if="r.file_id" href="#" class="rv-file-link" data-rv-open-file :data-rv-file-id="r.file_id" :data-rv-filename="r.filename || ''" title="Click to plot, play &amp; export">
+                                        {{ formatTs(r.packet_start_utc || r.epoch_s || r.filename) }}
+                                    </a>
+                                    <span v-else>{{ formatTs(r.packet_start_utc || r.epoch_s || r.filename) }}</span>
+                                </td>
                                 <td class="fw-bold">{{ r.station_id }}</td>
                                 <td>{{ r.device }}</td>
                                 <td>{{ r.duration_s }}</td>
@@ -527,6 +543,7 @@ createApp({
             rangeLabel: 'All Files Overall',
             files: [],
             selectedIds: [],
+            pendingUrlFileIds: [],
             selectedRemoteUrls: [],
             mergedResult: null,
             waveformTargetFileId: '',
@@ -555,14 +572,27 @@ createApp({
             if (p.station_ids_str && !this.query.stations) this.query.stations = p.station_ids_str;
             if (p.cloud_username && !this.cloudCreds.username) this.cloudCreds.username = p.cloud_username;
         }
-        // Honour incoming file_ids passed from Interactive Map Polygon/Star selection!
+        // Honour incoming URL params passed from Map, Calendar, or Unified Explorer!
         const sp = new URLSearchParams(window.location.search);
-        if (sp.get('file_ids')) {
-            this.selectedIds = sp.get('file_ids').split(',').filter(Boolean);
+        if (sp.get('file_ids') || sp.get('file_id')) {
+            this.pendingUrlFileIds = (sp.get('file_ids') || sp.get('file_id')).split(',').filter(Boolean);
+            this.selectedIds = [...this.pendingUrlFileIds];
         }
+        if (sp.get('stations') || sp.get('station_id')) this.query.stations = (sp.get('stations') || sp.get('station_id')).trim();
+        if (sp.get('date')) this.query.date = sp.get('date').trim();
+        if (sp.get('start')) { this.query.start = sp.get('start').trim(); this.query.preset = 'custom'; }
+        if (sp.get('end')) { this.query.end = sp.get('end').trim(); this.query.preset = 'custom'; }
+        if (sp.get('tab') && ['files', 'waveform', 'redpandas', 'heatmap'].includes(sp.get('tab'))) this.tab = sp.get('tab');
         this.discoverFiles();
+        window.addEventListener('redvox-data-updated', () => {
+            if (this.sourceMode === 'local') this.discoverFiles();
+        });
     },
     methods: {
+        openSelectedInExplorer() {
+            if (!window.RedVoxWorkspace || !this.selectedIds.length) return;
+            window.RedVoxWorkspace.openFiles({ file_ids: this.selectedIds.slice(0, 40) });
+        },
         formatTs(v) { return window.RedVoxProfile ? window.RedVoxProfile.formatTimestamp(v) : String(v || '—'); },
         msg(text, err = false) { this.notice = text; this.noticeErr = err; },
         selectPreset(key) {
@@ -618,7 +648,22 @@ createApp({
                 this.files = data.files || [];
                 this.rangeLabel = data.range_label || this.query.preset;
                 if (this.sourceMode === 'local') {
-                    this.selectedIds = this.files.map(f => f.id);
+                    if (this.pendingUrlFileIds.length) {
+                        const avail = new Set(this.files.map(f => f.id));
+                        const kept = this.pendingUrlFileIds.filter(id => avail.has(id));
+                        this.selectedIds = kept.length ? kept : this.files.map(f => f.id);
+                        this.pendingUrlFileIds = [];
+                    } else {
+                        this.selectedIds = this.files.map(f => f.id);
+                    }
+                    if (this.files.length > 0) {
+                        if (!this.waveformTargetFileId && this.files.length > 4) {
+                            this.waveformTargetFileId = this.selectedIds[0] || this.files[0].id;
+                        }
+                        if (this.tab === 'waveform') this.loadWaveformYamnet();
+                        else if (this.tab === 'redpandas') this.loadRedPandasTable();
+                        else if (this.tab === 'heatmap') this.loadCorrelationHeatmap();
+                    }
                 } else {
                     this.selectedRemoteUrls = this.files.filter(f => !f.already_local).map(f => f.signed_url);
                 }
@@ -640,6 +685,7 @@ createApp({
                 this.msg(`Pulled ${data.downloaded} selected file(s) (${data.skipped_existing} already cached). Switching to Local Catalog...`);
                 this.sourceMode = 'local';
                 await this.discoverFiles();
+                if (window.RedVoxWorkspace) window.RedVoxWorkspace.notifyDataUpdated('cloud_sync', { forceToast: true });
             } catch (e) {
                 this.msg(e.message, true);
             } finally { this.busy = false; }

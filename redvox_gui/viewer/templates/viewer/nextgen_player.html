@@ -173,7 +173,8 @@
                     <div v-if="currentTrack" class="d-flex align-items-center justify-content-between mt-3 pt-2 border-top border-secondary border-opacity-25 flex-wrap gap-2 text-secondary small">
                         <div class="d-flex align-items-center gap-2 flex-wrap">
                             <span class="badge" :class="currentTrack.api_version === 'API 1000' ? 'bg-danger' : 'bg-success'">[[ currentTrack.api_version ]]</span>
-                            <strong class="text-white">[[ currentTrack.filename ]]</strong>
+                            <a href="#" @click.prevent="openTrackExplorer(currentTrack)" class="rv-file-link fw-bold" title="Open waveform, charts, tabular sensor data, transcript &amp; exports">[[ currentTrack.filename ]]</a>
+                            <a :href="'/analysis/?file_ids=' + encodeURIComponent(currentTrack.id)" class="btn btn-outline-danger btn-sm py-0 px-2" style="font-size:0.7rem;"><i class="bi bi-graph-up me-1"></i>2D/3D</a>
                             <span class="text-info font-mono">Station: [[ currentTrack.station_id ]]</span>
                             <span v-if="currentTrack.device" class="badge bg-dark border border-secondary text-light">[[ currentTrack.device ]]</span>
                         </div>
@@ -299,6 +300,14 @@
                                 <i class="bi bi-soundwave me-1"></i> Play Stitched Stream
                             </button>
 
+                            <button @click="openSelectedExplorer" :disabled="!activeTargetTracks.length" class="btn btn-outline-warning btn-sm fw-semibold" title="Open interactive charts, tabular sensor data, transcript &amp; exports for target files">
+                                <i class="bi bi-bar-chart-line me-1"></i> Charts &amp; Table
+                            </button>
+
+                            <a v-if="activeTargetTracks.length" :href="'/analysis/?file_ids=' + encodeURIComponent(activeTargetTracks.slice(0, 4).map(t => t.id).join(','))" class="btn btn-outline-danger btn-sm fw-semibold" title="Open in 2D/3D Signal Analysis Studio">
+                                <i class="bi bi-graph-up me-1"></i> 2D/3D
+                            </a>
+
                             <div class="btn-group btn-group-sm">
                                 <button @click="downloadBulk('zip_wav')" :disabled="!activeTargetTracks.length" class="btn btn-danger fw-semibold">
                                     <i class="bi bi-file-earmark-zip me-1"></i> Bulk Download WAVs (ZIP)
@@ -398,15 +407,16 @@
                                                                 <span class="badge" :class="track.api_version === 'API 1000' ? 'bg-danger-subtle text-danger' : 'bg-success-subtle text-success'" style="font-size: 0.62rem;">[[ track.api_version ]]</span>
                                                                 <span v-if="track.source === 'cloud'" class="badge bg-info text-dark" style="font-size: 0.6rem;">CLOUD</span>
                                                             </div>
-                                                            <span class="text-white d-block text-truncate small">[[ track.filename ]]</span>
+                                                            <a href="#" @click.stop.prevent="openTrackExplorer(track)" class="rv-file-link d-block text-truncate small" title="Click to open charts, tabular sensor data, audio, transcript &amp; exports">[[ track.filename ]]</a>
                                                         </div>
                                                     </div>
 
                                                     <div class="d-flex align-items-center gap-2 flex-shrink-0">
                                                         <span class="text-secondary font-mono small d-none d-md-inline">[[ track.sample_rate_hz ]] Hz</span>
                                                         <span class="text-white font-mono fw-semibold small">[[ track.duration_formatted ]]</span>
+                                                        <a :href="'/analysis/?file_ids=' + encodeURIComponent(track.id)" @click.stop class="btn btn-outline-danger btn-sm py-0 px-2" style="font-size: 0.72rem;" title="2D/3D Signal Analysis"><i class="bi bi-graph-up"></i></a>
                                                         <a :href="track.download_url" @click.stop class="btn btn-outline-info btn-sm py-0 px-2" style="font-size: 0.72rem;" title="Download WAV"><i class="bi bi-download"></i></a>
-                                                        <button @click.stop="inspectedTrack = track" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.72rem;">Inspect</button>
+                                                        <button @click.stop="openTrackExplorer(track)" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.72rem;">Explore</button>
                                                     </div>
                                                 </div>
                                             </div>
@@ -438,13 +448,14 @@
                                         <span v-if="track.device" class="text-secondary small">([[ track.device ]])</span>
                                         <span class="badge" :class="track.api_version === 'API 1000' ? 'bg-danger-subtle text-danger' : 'bg-success-subtle text-success'" style="font-size: 0.62rem;">[[ track.api_version ]]</span>
                                     </div>
-                                    <span class="text-white d-block text-truncate small">[[ track.filename ]]</span>
+                                    <a href="#" @click.stop.prevent="openTrackExplorer(track)" class="rv-file-link d-block text-truncate small" title="Click to open charts, tabular sensor data, audio, transcript &amp; exports">[[ track.filename ]]</a>
                                 </div>
                             </div>
                             <div class="d-flex align-items-center gap-2 flex-shrink-0">
                                 <span class="text-white font-mono fw-semibold small">[[ track.duration_formatted ]]</span>
+                                <a :href="'/analysis/?file_ids=' + encodeURIComponent(track.id)" @click.stop class="btn btn-outline-danger btn-sm py-0 px-2" style="font-size: 0.72rem;" title="2D/3D Signal Analysis"><i class="bi bi-graph-up"></i></a>
                                 <a :href="track.download_url" @click.stop class="btn btn-outline-info btn-sm py-0 px-2" style="font-size: 0.72rem;"><i class="bi bi-download"></i></a>
-                                <button @click.stop="inspectedTrack = track" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.72rem;">Inspect</button>
+                                <button @click.stop="openTrackExplorer(track)" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.72rem;">Explore</button>
                             </div>
                         </div>
                     </div>
@@ -1146,6 +1157,9 @@ const app = createApp({
         const audioEl = ref(null);
         const canvasEl = ref(null);
         const currentTrack = ref(null);
+        const staticWaveformPeaks = ref([]);
+        let staticPeaksTrackId = '';
+        let appliedInitialUrl = false;
         const continuousStreamMode = ref(false);
         const continuousStreamLabel = ref('');
         const continuousGapMode = ref('skip');
@@ -1389,6 +1403,85 @@ const app = createApp({
             }
         }
 
+        async function loadStaticWaveform(track) {
+            if (!track || !track.id || track.id === staticPeaksTrackId) return;
+            staticPeaksTrackId = track.id;
+            try {
+                const r = await fetch(`/api/audio/metadata/${encodeURIComponent(track.id)}/`);
+                if (r.ok) {
+                    const d = await r.json();
+                    if (Array.isArray(d.waveform_peaks)) staticWaveformPeaks.value = d.waveform_peaks;
+                }
+            } catch (_) {}
+        }
+
+        function openTrackExplorer(track) {
+            if (!track) return;
+            if (window.RedVoxWorkspace) {
+                window.RedVoxWorkspace.openFiles({ file_id: track.id, filename: track.filename });
+            } else {
+                inspectedTrack.value = track;
+            }
+        }
+
+        function openSelectedExplorer() {
+            const list = activeTargetTracks.value || [];
+            if (!list.length || !window.RedVoxWorkspace) return;
+            window.RedVoxWorkspace.openFiles({
+                file_ids: list.slice(0, 40).map(t => t.id),
+                title: list.length === 1 ? list[0].filename : `${list.length} audio file(s)`,
+            });
+        }
+
+        async function applyInitialSelection(tracks) {
+            if (appliedInitialUrl || !tracks || !tracks.length) return;
+            appliedInitialUrl = true;
+            const sp = new URLSearchParams(window.location.search || '');
+            if (sp.get('tab') === 'multidevice') activeTab.value = 'multidevice';
+            let targetFids = (sp.get('file_ids') || sp.get('file_id') || '').split(',').map(s => s.trim()).filter(Boolean);
+            const targetPids = (sp.get('packet_ids') || sp.get('packet_id') || '').split(',').map(s => s.trim()).filter(Boolean);
+            const targetDate = (sp.get('date') || '').trim();
+            const targetStns = (sp.get('stations') || sp.get('station_id') || '').split(',').map(s => s.trim()).filter(Boolean);
+
+            if (!targetFids.length && targetPids.length) {
+                try {
+                    const br = await fetch('/api/workspace/inspect_bundle/?include_peaks=0&packet_ids=' + encodeURIComponent(targetPids.join(',')));
+                    const bd = await br.json();
+                    if (bd.success && Array.isArray(bd.file_ids)) targetFids = bd.file_ids;
+                } catch (_) {}
+            }
+            if (!targetFids.length && !targetDate && !targetStns.length && window.RedVoxWorkspace) {
+                const saved = window.RedVoxWorkspace.getSelection();
+                if (saved && saved.file_ids && saved.file_ids.length) targetFids = saved.file_ids;
+            }
+
+            if (targetFids.length) {
+                const want = new Set(targetFids);
+                const matched = tracks.filter(t => want.has(t.id));
+                if (matched.length) {
+                    selectedYear.value = 'ALL';
+                    selectedTrackIds.value = matched.map(t => t.id);
+                    currentTrack.value = matched[0];
+                    if (audioEl.value) { audioEl.value.src = matched[0].stream_url; }
+                    loadStaticWaveform(matched[0]);
+                    return;
+                }
+            }
+            if (targetDate) {
+                selectedYear.value = 'ALL';
+                const matched = tracks.filter(t => t.formatted_date === targetDate);
+                if (matched.length) {
+                    selectedTrackIds.value = matched.map(t => t.id);
+                    currentTrack.value = matched[0];
+                    loadStaticWaveform(matched[0]);
+                    return;
+                }
+            }
+            if (targetStns.length === 1) {
+                stationFilter.value = targetStns[0];
+            }
+        }
+
         // Catalog & Overlap Loading
         async function loadCatalog(force = false) {
             loading.value = true;
@@ -1397,8 +1490,13 @@ const app = createApp({
                 if (res.ok) {
                     catalog.value = await res.json();
                     autoExpandRecentNodes(catalog.value.hierarchy);
+                    await applyInitialSelection(catalog.value.tracks || []);
                     if (!currentTrack.value && catalog.value.tracks && catalog.value.tracks.length > 0) {
                         currentTrack.value = catalog.value.tracks[0];
+                    }
+                    if (currentTrack.value) {
+                        if (audioEl.value && !audioEl.value.src) audioEl.value.src = currentTrack.value.stream_url;
+                        loadStaticWaveform(currentTrack.value);
                     }
                     if (!mdSelectedStations.value.length && catalog.value.stations.length) {
                         mdSelectedStations.value = catalog.value.stations.slice(0, Math.min(4, catalog.value.stations.length));
@@ -1439,6 +1537,7 @@ const app = createApp({
                 if (data.success) {
                     showNotice(`Uploaded ${data.uploaded.length} RedVox file(s). Catalog updated (${data.total_files} files, ${data.total_stations} stations).`);
                     await loadCatalog(true);
+                    if (window.RedVoxWorkspace) window.RedVoxWorkspace.notifyDataUpdated('upload', { forceToast: true });
                 } else {
                     showNotice(data.error || 'Upload failed', 'error');
                 }
@@ -1460,6 +1559,10 @@ const app = createApp({
                 return;
             }
             currentTrack.value = track;
+            loadStaticWaveform(track);
+            if (window.RedVoxWorkspace) {
+                window.RedVoxWorkspace.setSelection({ file_ids: [track.id], label: track.filename }, false);
+            }
             audioEl.value.src = track.stream_url;
             audioEl.value.playbackRate = playbackSpeed.value;
             audioEl.value.load();
@@ -1655,6 +1758,7 @@ const app = createApp({
                     };
                     showNotice(cloudStatus.value.message);
                     await loadCatalog(true);
+                    if (window.RedVoxWorkspace) window.RedVoxWorkspace.notifyDataUpdated('cloud_sync', { forceToast: true });
                 } else {
                     cloudStatus.value = { status: 'error', message: data.error || 'Sync failed' };
                 }
@@ -2084,6 +2188,27 @@ const app = createApp({
                 ctx.fillStyle = '#070a12';
                 ctx.fillRect(0, 0, w, h);
 
+                if (!isPlaying.value && staticWaveformPeaks.value && staticWaveformPeaks.value.length > 0) {
+                    const peaks = staticWaveformPeaks.value;
+                    const maxP = Math.max(0.02, ...peaks.map(Math.abs));
+                    const mid = h * 0.5;
+                    const step = w / peaks.length;
+                    const bw = Math.max(1.2, step - 0.6);
+                    const pct = Math.max(0, Math.min(1, progressPercent.value / 100));
+                    for (let i = 0; i < peaks.length; i++) {
+                        const bh = Math.max(3, (Math.abs(peaks[i]) / maxP) * (h * 0.82));
+                        const x = i * step;
+                        const played = (i / peaks.length) <= pct && pct > 0;
+                        ctx.fillStyle = played ? '#ff3b53' : '#00f2fe';
+                        ctx.globalAlpha = played ? 0.95 : 0.72;
+                        ctx.fillRect(x, mid - bh / 2, bw, bh);
+                    }
+                    ctx.globalAlpha = 1.0;
+                    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+                    ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(w, mid); ctx.stroke();
+                    return;
+                }
+
                 const bufLen = 64;
                 const data = new Uint8Array(bufLen);
                 if (analyser && isPlaying.value) {
@@ -2155,6 +2280,9 @@ const app = createApp({
                 if (p.cloud_host) cloudForm.value.host = p.cloud_host;
                 if (p.station_ids_str && !cloudForm.value.station_ids) cloudForm.value.station_ids = p.station_ids_str;
             });
+            window.addEventListener('redvox-data-updated', () => {
+                loadCatalog(true);
+            });
         });
 
         onUnmounted(() => {
@@ -2180,6 +2308,7 @@ const app = createApp({
             toggleNode, isNodeOpen, resetFilters, toggleTrackSelection,
             toggleSelectAllFiltered, loadCatalog, triggerUploadPicker, handleFileUpload,
             playTrack, playStitchedContinuous, togglePlay, seekFromScrubber,
+            openTrackExplorer, openSelectedExplorer,
             handleScrubberHover, skipAudio, rewindAudio, playNextTrack, playPrevTrack,
             onTrackEnded, onTimeUpdate, onDurationChange, onProgress, setSpeed,
             updateVolume, toggleMute, cycleRepeatMode, formatTime, formatTimePrecise,

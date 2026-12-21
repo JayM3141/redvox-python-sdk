@@ -672,38 +672,71 @@ def _render_professional_collage_png(
 
 
 @csrf_exempt
-@require_POST
+@require_http_methods(["GET", "POST"])
 def api_analysis_interactive(request):
     """
     Analyze one or multiple uploaded `.rdvxm`/`.rdvxz` files, a bundled sample name, or
-    catalog `file_ids` and return interactive Plotly JSON data + playable WAV URLs + `session_id`.
+    server-side selectors (`file_ids`, `packet_ids`, `extracted_ids`, `filename`, `stations`,
+    `date`, `start`, `end`, `latest`) and return interactive Plotly JSON data + playable WAV
+    URLs + `session_id`.
     """
+    from .views_workspace import (
+        _parse_int_list,
+        _split_csv,
+        build_device_lookup,
+        device_info_for_station,
+        parse_request_params,
+        resolve_unified_targets,
+    )
+
     date_fmt = get_active_date_format()
-    uploaded_files = request.FILES.getlist("files") or request.FILES.getlist("file")
-    sample_name = (request.POST.get("sample") or request.GET.get("sample") or "").strip()
-    raw_fids = request.POST.get("file_ids") or ""
-    raw_enf_nom = request.POST.get("enf_nominal_hz") or request.GET.get("enf_nominal_hz") or ""
-    file_ids: List[str] = []
-    if request.content_type and "application/json" in request.content_type and request.body:
-        try:
-            body = json.loads(request.body.decode("utf-8"))
-            sample_name = sample_name or str(body.get("sample") or "").strip()
-            file_ids = list(body.get("file_ids") or [])
-            raw_enf_nom = raw_enf_nom or str(body.get("enf_nominal_hz") or "")
-        except Exception:  # noqa: BLE001
-            pass
-    elif raw_fids:
-        file_ids = [s.strip() for s in raw_fids.split(",") if s.strip()]
+    params = parse_request_params(request)
+    uploaded_files = request.FILES.getlist("files") or request.FILES.getlist("file") if request.method == "POST" else []
+    sample_name = str(params.get("sample") or "").strip()
+    file_ids = _split_csv(params.get("file_ids") or params.get("file_id"))
+    packet_ids = _parse_int_list(params.get("packet_ids") or params.get("packet_id"))
+    extracted_ids = _parse_int_list(params.get("extracted_ids") or params.get("extracted_id"))
+    filename = str(params.get("filename") or "").strip()
+    stations = _split_csv(params.get("stations") or params.get("station_id"))
+    date_str = str(params.get("date") or "").strip()
+    start_val = params.get("start")
+    end_val = params.get("end")
+    try:
+        latest_n = int(params.get("latest") or 0)
+    except (TypeError, ValueError):
+        latest_n = 0
+    # Bound heavy 3D Plotly / spectrogram computation for 512 MB RAM safety
+    try:
+        max_files = min(8, max(1, int(params.get("max_files") or (latest_n if latest_n > 0 else 4))))
+    except (TypeError, ValueError):
+        max_files = 4
+    raw_enf_nom = str(params.get("enf_nominal_hz") or "").strip()
 
     enf_nom_val: Optional[float] = None
-    if str(raw_enf_nom).strip() in ("50", "50.0", "60", "60.0"):
+    if raw_enf_nom in ("50", "50.0", "60", "60.0"):
         enf_nom_val = float(raw_enf_nom)
 
     analyzed: List[Dict[str, Any]] = []
     temp_paths: List[Path] = []
+    total_matched = 0
+    by_station, _ = build_device_lookup()
+
+    def _enrich_device_meta(res: Dict[str, Any], file_id: str = "", packet_id: Optional[int] = None) -> Dict[str, Any]:
+        meta = res.setdefault("metadata", {})
+        sid = str(meta.get("station_id") or "")
+        dev = device_info_for_station(sid, by_station, fallback_label=meta.get("device_label") or "")
+        meta["device_display_name"] = dev["display_name"]
+        meta["device_color"] = dev["color_hex"]
+        if file_id:
+            res["file_id"] = file_id
+            meta["file_id"] = file_id
+        if packet_id is not None:
+            res["packet_id"] = packet_id
+            meta["packet_id"] = packet_id
+        return res
 
     try:
-        for up in uploaded_files:
+        for up in uploaded_files[:max_files]:
             ext = Path(up.name).suffix.lower()
             if ext not in (".rdvxm", ".rdvxz"):
                 continue
@@ -712,23 +745,51 @@ def api_analysis_interactive(request):
                     tmp.write(chunk)
                 tp = Path(tmp.name)
             temp_paths.append(tp)
-            analyzed.append(analyze_single_packet_interactive(tp, Path(up.name).name, date_format=date_fmt, enf_nominal_hz=enf_nom_val))
+            analyzed.append(_enrich_device_meta(
+                analyze_single_packet_interactive(tp, Path(up.name).name, date_format=date_fmt, enf_nominal_hz=enf_nom_val)
+            ))
+            total_matched += 1
 
-        if sample_name:
-            from .views import _resolve_sample_file_path
-            sp = _resolve_sample_file_path(sample_name)
-            if sp is not None:
-                analyzed.append(analyze_single_packet_interactive(sp, sp.name, date_format=date_fmt, enf_nominal_hz=enf_nom_val))
-
-        for fid in file_ids:
-            meta = audio_catalog.get_metadata_by_id(str(fid))
-            if meta is None:
-                audio_catalog.scan_catalog(force=True)
-                meta = audio_catalog.get_metadata_by_id(str(fid))
-            if meta is not None and meta.file_path.exists():
-                analyzed.append(analyze_single_packet_interactive(meta.file_path, meta.filename, date_format=date_fmt, enf_nominal_hz=enf_nom_val))
+        has_server_selector = bool(
+            sample_name or file_ids or packet_ids or extracted_ids or filename
+            or stations or date_str or start_val or end_val or latest_n > 0
+        )
+        if has_server_selector and len(analyzed) < max_files:
+            remaining = max_files - len(analyzed)
+            resolved, matched_cnt = resolve_unified_targets(
+                file_ids=file_ids,
+                packet_ids=packet_ids,
+                extracted_ids=extracted_ids,
+                sample=sample_name,
+                filename=filename,
+                stations=stations,
+                date=date_str,
+                start=start_val,
+                end=end_val,
+                latest=latest_n,
+                max_items=remaining,
+            )
+            total_matched += matched_cnt
+            for entry in resolved:
+                p = entry.get("path")
+                if p is not None and p.exists() and p.suffix.lower() in (".rdvxm", ".rdvxz"):
+                    analyzed.append(_enrich_device_meta(
+                        analyze_single_packet_interactive(p, entry["filename"], date_format=date_fmt, enf_nominal_hz=enf_nom_val),
+                        file_id=entry.get("file_id") or "",
+                        packet_id=entry.get("packet_id"),
+                    ))
 
         if not analyzed:
+            if latest_n > 0 or (request.method == "GET" and has_server_selector):
+                return JsonResponse({
+                    "success": True,
+                    "empty": True,
+                    "file_count": 0,
+                    "total_matched": 0,
+                    "truncated": False,
+                    "files": [],
+                    "message": "No RedVox .rdvxm / .rdvxz recordings are currently available for the requested selection.",
+                })
             return JsonResponse(
                 {"success": False, "error": "Please upload one or more .rdvxm / .rdvxz files or select a sample/catalog file."},
                 status=400,
@@ -741,6 +802,8 @@ def api_analysis_interactive(request):
             "created_utc": datetime.now(timezone.utc).isoformat(),
             "date_format": date_fmt,
             "file_count": len(analyzed),
+            "total_matched": max(total_matched, len(analyzed)),
+            "truncated": total_matched > len(analyzed),
             "files": analyzed,
             "cross_file_enf": cross_file_enf,
         }

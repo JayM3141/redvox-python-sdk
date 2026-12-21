@@ -177,11 +177,28 @@
             </div>
 
             <!-- Event Legend -->
-            <div class="card">
+            <div class="card mb-3">
                 <div class="card-header bg-dark text-white">YAMNet-521 Category Colors</div>
                 <div class="card-body py-2 small">
                     <div class="d-flex flex-wrap gap-1">
                         <span v-for="(col, cat) in categoryColors" :key="cat" class="badge" :style="{backgroundColor: col}">{{ cat }}</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Clickable Geolocated Recordings -->
+            <div class="card">
+                <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center small">
+                    <span><i class="bi bi-geo-alt-fill text-danger me-1"></i>Matched Recordings</span>
+                    <span class="badge bg-info text-dark">{{ points3d.length }}</span>
+                </div>
+                <div class="list-group list-group-flush small" style="max-height:200px;overflow-y:auto;">
+                    <div v-if="!points3d.length" class="list-group-item text-muted text-center py-2">No geolocated points yet.</div>
+                    <div v-for="(pt, pi) in points3d.slice(0, 60)" :key="pi" class="list-group-item py-1 px-2 d-flex justify-content-between align-items-center gap-1" style="font-size:0.72rem;">
+                        <a href="#" class="rv-file-link font-monospace text-truncate" data-rv-open-file :data-rv-file-id="pt.file_id || ''" :data-rv-filename="pt.canonical_stem || ''" :title="pt.canonical_stem || ('Station ' + pt.station_id)">
+                            Stn {{ pt.station_id }} &bull; {{ (pt.canonical_stem || pt.timestamp_utc || '').slice(0, 26) }}
+                        </a>
+                        <span class="badge bg-secondary flex-shrink-0">{{ pt.yamnet_class || 'Audio' }}</span>
                     </div>
                 </div>
             </div>
@@ -287,8 +304,15 @@ createApp({
         };
     },
     mounted() {
+        const sp = new URLSearchParams(window.location.search || '');
+        if (sp.get('stations')) this.filters.stations = sp.get('stations').trim();
+        if (sp.get('tab') && ['map', 'spatial3d', 'corr'].includes(sp.get('tab'))) this.viewTab = sp.get('tab');
         this.initMap();
         this.loadSpatialData();
+        window.addEventListener('redvox-data-updated', () => {
+            this.loadSpatialData();
+            if (this.viewTab === 'corr') this.loadHeatmap();
+        });
     },
     methods: {
         initMap() {
@@ -341,9 +365,13 @@ createApp({
                 });
                 this.map.on('click', 'redvox-points', (e) => {
                     const p = e.features[0].properties;
+                    const fid = encodeURIComponent(p.file_id || '');
+                    const openBtn = (p.file_id || p.canonical_stem)
+                        ? `<div class="mt-1"><a href="#" class="btn btn-danger btn-sm py-0 px-2" style="font-size:0.72rem;" data-rv-open-file data-rv-file-id="${p.file_id || ''}" data-rv-filename="${p.canonical_stem || ''}">Open Charts, Table &amp; Audio</a> <a href="/analysis/?file_ids=${fid}" class="btn btn-outline-dark btn-sm py-0 px-2" style="font-size:0.72rem;">2D/3D</a></div>`
+                        : '';
                     new maplibregl.Popup()
                         .setLngLat(e.lngLat)
-                        .setHTML(`<strong>Station ${p.station_id}</strong> (${p.device})<br>YAMNet-521: <b>${p.yamnet_class}</b><br>RMS: ${p.audio_rms_db} dBFS | Alt: ${p.altitude_m}m<br><small>${p.timestamp_utc}</small>`)
+                        .setHTML(`<strong>Station ${p.station_id}</strong> (${p.device})<br>YAMNet-521: <b>${p.yamnet_class}</b><br>RMS: ${p.audio_rms_db} dBFS | Alt: ${p.altitude_m}m<br><small>${p.timestamp_utc}</small>${openBtn}`)
                         .addTo(this.map);
                 });
             } else {
