@@ -216,7 +216,7 @@ def forecast_redvox_series(
             "error": f"Need at least 12 finite observations for calibrated forecasting (received {n}).",
         }
 
-    if timestamps and len(timestamps) >= n:
+    if timestamps is not None and len(timestamps) >= n:
         t_hist = np.asarray(timestamps[:n], dtype=np.float64)
         dt = float(np.median(np.diff(t_hist))) if n >= 2 else 1.0
         if not math.isfinite(dt) or dt <= 0:

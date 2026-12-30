@@ -2214,6 +2214,10 @@ class RedVoxPlatformUpgradesTests(TestCase):
         self.assertTrue(MLModelArtifact.objects.filter(model_id="cloud_gpu_gpu_test_cb_01").exists())
 
         # 5. Open-Weights Amazon Chronos-Bolt (Apache-2.0) Split-Conformal Forecaster (NO PredictAI) & R dplyr
+        # Also verify GET /api/analysis/forecast/?horizon=10 (NumPy t_grid path!)
+        r_fc_get = self.client.get("/api/analysis/forecast/?horizon=10")
+        self.assertEqual(r_fc_get.status_code, 200)
+        self.assertTrue(r_fc_get.json()["success"])
         series_t = np.linspace(0, 60, 64)
         series_y = (60.0 + 2.5 * np.sin(2.0 * np.pi * series_t / 12.0) + 0.05 * series_t).tolist()
         r_fc = self.client.post(

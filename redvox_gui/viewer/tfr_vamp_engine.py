@@ -191,7 +191,8 @@ def compute_fcht(
     alpha_np = np.asarray(best_alpha_per_s, dtype=np.float64)
     stft_c_np = np.asarray(stft_conc_list, dtype=np.float64)
     fcht_c_np = np.asarray(fcht_conc_list, dtype=np.float64)
-    gain_ratio = float(np.mean(fcht_c_np / np.maximum(stft_c_np, 1e-9)))
+    active_m = stft_c_np > 1e-6
+    gain_ratio = float(np.mean(fcht_c_np[active_m] / stft_c_np[active_m])) if np.any(active_m) else 1.0
     nonzero_chirp_ratio = float(np.mean(np.abs(np.asarray(best_alpha_norm)) >= 0.15))
 
     # Compact 12-d ML feature vector for ONNX router / finetune_engine
