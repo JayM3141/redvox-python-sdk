@@ -74,6 +74,595 @@ _ADB_SERIAL_RE = re.compile(r"^[A-Za-z0-9._:\-]+$")
 _STAT_LINE_RE = re.compile(r"^(\d+)\|(\d+)\|(.+)$")
 _SYNC_LOCK = threading.Lock()
 
+# Canonical hardware OEM normalization map (forensic zero-cross-attribution guarantee)
+_HARDWARE_MAKE_ALIASES: Dict[str, str] = {
+    "motorola": "motorola",
+    "moto": "motorola",
+    "motorola mobility": "motorola",
+    "motorola mobility llc": "motorola",
+    "samsung": "samsung",
+    "samsung electronics": "samsung",
+    "apple": "apple",
+    "apple inc": "apple",
+    "google": "google",
+    "lge": "lg",
+    "lg": "lg",
+    "lg electronics": "lg",
+    "oneplus": "oneplus",
+    "xiaomi": "xiaomi",
+    "redmi": "xiaomi",
+    "poco": "xiaomi",
+    "huawei": "huawei",
+    "honor": "honor",
+    "sony": "sony",
+    "sony mobile": "sony",
+    "oppo": "oppo",
+    "realme": "realme",
+    "vivo": "vivo",
+    "asus": "asus",
+    "nokia": "nokia",
+    "hmd": "nokia",
+    "hmd global": "nokia",
+    "htc": "htc",
+    "zte": "zte",
+    "nothing": "nothing",
+    "fairphone": "fairphone",
+    "tcl": "tcl",
+    "lenovo": "lenovo",
+}
+
+_GENERIC_HW_TOKENS = {
+    "", "unknown", "n/a", "na", "none", "null", "android", "android device",
+    "ios", "ios device", "mobile", "phone", "watchfolder", "device",
+}
+
+# Known USB Vendor IDs -> Manufacturer for read-only host USB diagnostics
+_USB_ANDROID_VID_MAP: Dict[str, str] = {
+    "22B8": "Motorola",
+    "04E8": "Samsung",
+    "18D1": "Google",
+    "2A70": "OnePlus",
+    "22D9": "OPPO / OnePlus",
+    "2717": "Xiaomi",
+    "12D1": "Huawei",
+    "0FCE": "Sony",
+    "1004": "LG",
+    "0B05": "ASUS",
+    "2E04": "Nokia / HMD",
+    "17EF": "Lenovo",
+    "2D95": "vivo",
+    "05AC": "Apple",
+}
+
+
+def normalize_hardware_make(make: str, model: str = "") -> str:
+    """
+    Return canonical lowercase hardware manufacturer name (e.g. 'motorola', 'samsung',
+    'apple', 'google') for forensic hardware identity verification. Returns '' if generic/unknown.
+    """
+    raw = re.sub(r"[^a-z0-9 ]+", " ", (make or "").strip().lower()).strip()
+    raw = re.sub(r"\s+", " ", raw)
+    if raw and raw not in _GENERIC_HW_TOKENS:
+        if raw in _HARDWARE_MAKE_ALIASES:
+            return _HARDWARE_MAKE_ALIASES[raw]
+        first_tok = raw.split(" ", 1)[0]
+        if first_tok in _HARDWARE_MAKE_ALIASES:
+            return _HARDWARE_MAKE_ALIASES[first_tok]
+        for alias, canon in _HARDWARE_MAKE_ALIASES.items():
+            if len(alias) >= 4 and alias in raw:
+                return canon
+        return first_tok
+
+    # Infer make from distinctive model prefixes ONLY when make is empty/generic
+    mdl = (model or "").strip().lower()
+    if mdl and mdl not in _GENERIC_HW_TOKENS:
+        if mdl.startswith(("sm-", "sm_", "gt-", "sc-", "shv-", "sgh-", "galaxy")):
+            return "samsung"
+        if mdl.startswith(("moto", "motorola", "xt", "razr", "edge")):
+            return "motorola"
+        if mdl.startswith(("iphone", "ipad", "ipod")):
+            return "apple"
+        if mdl.startswith("pixel"):
+            return "google"
+        if mdl.startswith(("oneplus", "le2", "cph", "ne2")):
+            return "oneplus"
+    return ""
+
+
+def normalize_hardware_model(model: str) -> str:
+    """Normalize hardware model string for cross-device forensic comparison."""
+    cleaned = re.sub(r"[^a-z0-9]+", "", (model or "").strip().lower())
+    if cleaned in ("", "unknown", "na", "none", "null", "android", "androiddevice", "ios", "iosdevice", "device"):
+        return ""
+    return cleaned
+
+
+def extract_packet_hardware_identity(packet_path: Path) -> Dict[str, str]:
+    """
+    Read the immutable hardware identity embedded inside a RedVox `.rdvxm`/`.rdvxz`
+    protobuf packet header (`station_information.make`, `model`, `id`, `uuid`).
+    """
+    meta = parse_packet_metadata(packet_path)
+    if meta is None:
+        return {
+            "readable": False,
+            "platform": "unknown",
+            "make": "",
+            "make_canonical": "",
+            "model": "",
+            "model_canonical": "",
+            "station_id": "",
+            "station_uuid": "",
+        }
+    mfr = (meta.make or "").strip()
+    mdl = (meta.model or "").strip()
+    make_canon = normalize_hardware_make(mfr, mdl)
+    model_canon = normalize_hardware_model(mdl)
+    low = f"{mfr} {mdl}".lower()
+    if make_canon == "apple" or "iphone" in low or "ipad" in low or "apple" in low:
+        plat = "ios"
+    elif make_canon or model_canon:
+        plat = "android"
+    else:
+        plat = "unknown"
+    return {
+        "readable": True,
+        "platform": plat,
+        "make": mfr,
+        "make_canonical": make_canon,
+        "model": mdl,
+        "model_canonical": model_canon,
+        "station_id": (meta.station_id or "").strip(),
+        "station_uuid": (meta.station_uuid or "").strip(),
+    }
+
+
+def _hardware_identities_conflict(
+    declared_make: str,
+    declared_model: str,
+    packet_make: str,
+    packet_model: str,
+) -> Tuple[bool, str]:
+    """
+    Determine whether a packet's immutable protobuf hardware identity conflicts with a
+    declared transport/device identity. Any cross-OEM mismatch (e.g. motorola vs samsung)
+    or clear distinct-model mismatch returns `(True, reason)`.
+    """
+    dec_mk = normalize_hardware_make(declared_make, declared_model)
+    pkt_mk = normalize_hardware_make(packet_make, packet_model)
+    if dec_mk and pkt_mk and dec_mk != pkt_mk:
+        return True, f"Hardware manufacturer mismatch: packet protobuf='{packet_make}' ({pkt_mk}) != device='{declared_make}' ({dec_mk})"
+
+    dec_md = normalize_hardware_model(declared_model)
+    pkt_md = normalize_hardware_model(packet_model)
+    if dec_md and pkt_md and dec_md != pkt_md:
+        # Allow prefix/substring matches (e.g., 'SM-G991B' vs 'SM-G991B/DS' or 'moto g54' vs 'moto g54 5G')
+        if not (dec_md in pkt_md or pkt_md in dec_md):
+            return True, f"Hardware model mismatch: packet protobuf='{packet_model}' != device='{declared_model}'"
+    return False, ""
+
+
+def resolve_forensic_target_device(
+    transport_device: ConnectedMobileDevice,
+    packet_path: Path,
+    *,
+    transport_tag: str = "",
+) -> Tuple[ConnectedMobileDevice, Dict[str, Any]]:
+    """
+    FORENSIC HARDWARE ATTRIBUTION GATEKEEPER.
+
+    Inspects the actual `.rdvxm`/`.rdvxz` protobuf header BEFORE a file is placed in any
+    device folder or linked in `DeviceExtractedFile`.
+      - If transport device has blank/generic make or model, enriches it from verified protobuf.
+      - If the packet's immutable protobuf Make or Model CONFLICTS with `transport_device`
+        (e.g., a Motorola packet arriving during a Samsung transport session, or vice versa),
+        REFUSES to save under `transport_device` and automatically routes the file into a
+        strictly isolated, packet-verified `ConnectedMobileDevice` and folder.
+    """
+    pkt_hw = extract_packet_hardware_identity(packet_path)
+    info: Dict[str, Any] = {
+        "forensic_verified": bool(pkt_hw["readable"]),
+        "forensic_rerouted": False,
+        "reroute_reason": "",
+        "packet_make": pkt_hw["make"],
+        "packet_make_canonical": pkt_hw["make_canonical"],
+        "packet_model": pkt_hw["model"],
+        "packet_station_id": pkt_hw["station_id"],
+        "transport_device_uid": transport_device.device_uid,
+        "verified_device_uid": transport_device.device_uid,
+    }
+    if not pkt_hw["readable"]:
+        return transport_device, info
+
+    # Watch folders are generic containers; if a watch folder contains packets with real hardware
+    # headers, keep watch_folder behavior only if transport_device has no real OEM, otherwise verify
+    conflict, reason = _hardware_identities_conflict(
+        transport_device.manufacturer,
+        transport_device.model,
+        pkt_hw["make"],
+        pkt_hw["model"],
+    )
+
+    if not conflict:
+        # Enrich generic/empty device metadata from verified protobuf if missing
+        dirty: List[str] = []
+        if pkt_hw["make"] and not normalize_hardware_make(transport_device.manufacturer):
+            transport_device.manufacturer = pkt_hw["make"]
+            dirty.append("manufacturer")
+        if pkt_hw["model"] and not normalize_hardware_model(transport_device.model):
+            transport_device.model = pkt_hw["model"]
+            dirty.append("model")
+        if dirty:
+            # Upgrade generic Android_/Apple_iOS_ folder name if not yet populated on disk
+            if transport_device.folder_name.startswith(("Android_", "Apple_iOS_")):
+                new_folder = build_device_folder_name(
+                    transport_device.manufacturer,
+                    transport_device.model,
+                    transport_device.serial,
+                    platform=transport_device.platform,
+                )
+                old_dir = usb_devices_root() / sanitize_folder_component(transport_device.platform, "device") / sanitize_folder_component(transport_device.folder_name, "device")
+                if new_folder != transport_device.folder_name and (not old_dir.exists() or not any(old_dir.rglob("*"))):
+                    transport_device.folder_name = new_folder
+                    dirty.append("folder_name")
+            dirty.append("updated_at")
+            transport_device.save(update_fields=dirty)
+        return transport_device, info
+
+    # HARD FORENSIC ISOLATION: refuse misattribution & route to packet-verified hardware device!
+    pkt_plat = pkt_hw["platform"] if pkt_hw["platform"] in ("android", "ios") else transport_device.platform
+    pkt_make = pkt_hw["make"] or pkt_hw["make_canonical"] or "Unknown"
+    pkt_model = pkt_hw["model"] or "Device"
+    pkt_id_suffix = sanitize_folder_component(
+        pkt_hw["station_id"] or pkt_hw["station_uuid"] or f"{pkt_hw['make_canonical']}_{pkt_hw['model_canonical']}",
+        fallback="verified",
+        max_len=36,
+    )
+    pkt_serial = f"pkt_{pkt_id_suffix}"
+    verified_dev = _upsert_device(
+        platform=pkt_plat,
+        serial=pkt_serial,
+        transport=transport_tag or transport_device.transport or "forensic_verified",
+        manufacturer=pkt_make,
+        model=pkt_model,
+        os_version="iOS" if pkt_plat == "ios" else "Android",
+        connection_state="connected",
+    )
+    logger.warning(
+        "FORENSIC HARDWARE ISOLATION: Packet %s protobuf header reports '%s %s' (station=%s), "
+        "which conflicts with transport device '%s %s' (%s). Refusing cross-device misattribution; "
+        "isolated into %s (%s). Reason: %s",
+        packet_path.name,
+        pkt_make,
+        pkt_model,
+        pkt_hw["station_id"],
+        transport_device.manufacturer,
+        transport_device.model,
+        transport_device.device_uid,
+        verified_dev.device_uid,
+        verified_dev.folder_name,
+        reason,
+    )
+    info["forensic_rerouted"] = True
+    info["reroute_reason"] = reason
+    info["verified_device_uid"] = verified_dev.device_uid
+    return verified_dev, info
+
+
+def _unique_part_path(dest: Path) -> Path:
+    """Return a PID+thread-unique `.part` path to avoid Windows concurrent file-lock races."""
+    return dest.with_name(f"{dest.name}.{os.getpid()}.{threading.get_ident()}.part")
+
+
+def detect_host_usb_android_diagnostics(active_adb_serials: Optional[Sequence[str]] = None) -> List[Dict[str, Any]]:
+    """
+    Read-only diagnostic probe for physically connected Android USB phones on the host OS
+    that are NOT currently visible to `adb devices` (for example, a Motorola handset plugged
+    in while in USB Tethering / RNDIS mode `PID_2E25` with `motandroidusb`).
+    NEVER modifies OS drivers, registry, or phone state.
+    """
+    if os.name != "nt" or _is_in_docker() or _is_on_railway():
+        return []
+    adb_set = {str(s).strip().upper() for s in (active_adb_serials or []) if str(s).strip()}
+    ps_script = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        "$devs = Get-CimInstance Win32_PnPEntity -Filter \"DeviceID LIKE 'USB\\\\VID_%' AND Status='OK'\" "
+        "| Select-Object @{n='InstanceId';e={$_.DeviceID}}, @{n='FriendlyName';e={$_.Name}}, "
+        "@{n='Class';e={$_.PNPClass}}, @{n='Status';e={$_.Status}}, @{n='Service';e={$_.Service}};"
+        "$devs | ConvertTo-Json -Compress"
+    )
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=12.0,
+            creationflags=flags,
+            check=False,
+        )
+        raw_out = (res.stdout or "").strip()
+        if not raw_out:
+            return []
+        parsed = json.loads(raw_out)
+        rows = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
+    except Exception:  # noqa: BLE001
+        return []
+
+    # Group USB interfaces by (VID, serial/instance suffix)
+    grouped: Dict[str, Dict[str, Any]] = {}
+    vid_pid_re = re.compile(r"VID_([0-9A-F]{4})&PID_([0-9A-F]{4})(?:&MI_([0-9A-F]{2}))?\\([^\\]+)", re.IGNORECASE)
+    for r in rows:
+        iid = str(r.get("InstanceId") or "")
+        fname = str(r.get("FriendlyName") or "")
+        cls = str(r.get("Class") or "")
+        svc = str(r.get("Service") or "")
+        m = vid_pid_re.search(iid)
+        if not m:
+            continue
+        vid = m.group(1).upper()
+        pid = m.group(2).upper()
+        mi = (m.group(3) or "").upper()
+        tail = m.group(4).strip()
+        mfr = _USB_ANDROID_VID_MAP.get(vid, "")
+        if not mfr:
+            continue
+        # Extract parent serial (USB composite children have '&' in tail; parent has clean serial)
+        serial_guess = tail if "&" not in tail else ""
+        key = f"{vid}:{pid}"
+        entry = grouped.setdefault(key, {
+            "vid": vid,
+            "pid": pid,
+            "manufacturer_guess": mfr,
+            "serial_guess": "",
+            "interfaces": [],
+            "services": [],
+            "has_adb_interface": False,
+            "rndis_tethering_active": False,
+            "mtp_active": False,
+        })
+        if serial_guess and not entry["serial_guess"]:
+            entry["serial_guess"] = serial_guess
+        if fname and fname not in entry["interfaces"]:
+            entry["interfaces"].append(fname)
+        if svc and svc not in entry["services"]:
+            entry["services"].append(svc)
+        low_fn = fname.lower()
+        low_svc = svc.lower()
+        if "adb" in low_fn or "adb" in low_svc or "motandroidusb" in low_svc or "ssud" in low_svc:
+            entry["has_adb_interface"] = True
+        if "ndis" in low_fn or "rndis" in low_svc or "internet sharing" in low_fn or (vid == "22B8" and pid == "2E25"):
+            entry["rndis_tethering_active"] = True
+        if "mtp" in low_fn or cls.upper() == "WPD":
+            entry["mtp_active"] = True
+
+    diagnostics: List[Dict[str, Any]] = []
+    for entry in grouped.values():
+        # Avoid flagging generic PC peripherals (e.g. Lenovo/ASUS keyboards/docks) unless phone-specific
+        if entry["vid"] in ("17EF", "0B05", "05AC") and not (
+            entry["has_adb_interface"] or entry["rndis_tethering_active"] or entry["mtp_active"]
+        ):
+            continue
+        ser = entry["serial_guess"]
+        seen_by_adb = bool(ser and ser.upper() in adb_set)
+        dev_ref = ser or f"VID_{entry['vid']}&PID_{entry['pid']}"
+        svc_label = ", ".join(entry["services"][:2]) or "OEM driver"
+        if seen_by_adb:
+            hint = f"{entry['manufacturer_guess']} ({ser}) is connected and visible to ADB."
+        elif entry["rndis_tethering_active"]:
+            hint = (
+                f"{entry['manufacturer_guess']} ({dev_ref}) is physically plugged in via USB "
+                f"in USB Tethering / RNDIS mode (PID_{entry['pid']}). Pull down the phone's USB notification → switch from "
+                f"'USB Tethering' to 'File Transfer (MTP)' (and tap 'Allow USB debugging' if prompted), OR connect via ADB over Wi-Fi."
+            )
+        elif entry["has_adb_interface"]:
+            hint = (
+                f"{entry['manufacturer_guess']} ({dev_ref}) ADB USB interface is present on Windows "
+                f"({svc_label}) but not responding to adb yet. Unlock the phone, toggle "
+                f"'Developer Options → USB debugging', switch USB mode to 'File Transfer (MTP)', and tap 'Allow USB debugging'."
+            )
+        else:
+            hint = (
+                f"{entry['manufacturer_guess']} ({dev_ref}) is physically plugged in via USB, "
+                f"but USB Debugging is not exposed. Enable Developer Options → USB Debugging on the phone or use Folder Sync / ADB over Wi-Fi."
+            )
+        diagnostics.append({
+            **entry,
+            "seen_by_adb": seen_by_adb,
+            "actionable_hint": hint,
+        })
+    return diagnostics
+
+
+def run_forensic_device_integrity_audit(verify_disk_headers: bool = True) -> Dict[str, Any]:
+    """
+    Forensic integrity verification across:
+      1. Every `.rdvxm`/`.rdvxz` file stored under `MEDIA_ROOT/usb_devices/<platform>/<folder>/`
+         (parses immutable protobuf header `make`, `model`, `station_id` and verifies against
+         both folder name and `ConnectedMobileDevice` registry).
+      2. Every `DeviceExtractedFile` ledger record vs its linked `ConnectedMobileDevice` and
+         `ProcessedPacket.(device_make, device_model)`.
+      3. Every `ProcessedPacket` record grouped by `(device_make, device_model, station_id)`.
+      4. Read-only host USB diagnostic check for physically attached phones not yet visible to ADB.
+
+    Returns a deterministic SHA-256 audit digest and guarantees visibility of zero cross-device
+    misattribution (e.g., never assigning Motorola files to Samsung or vice versa).
+    """
+    root = usb_devices_root().resolve()
+    devices_by_folder: Dict[str, ConnectedMobileDevice] = {}
+    for d in ConnectedMobileDevice.objects.all():
+        devices_by_folder[f"{d.platform}/{d.folder_name}"] = d
+
+    mismatches: List[Dict[str, Any]] = []
+    per_device_map: Dict[str, Dict[str, Any]] = {}
+    files_on_disk_audited = 0
+    verified_on_disk = 0
+    unreadable_on_disk = 0
+
+    if verify_disk_headers and root.is_dir():
+        for plat_dir in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith("_")):
+            plat_name = plat_dir.name
+            for dev_dir in sorted(p for p in plat_dir.iterdir() if p.is_dir()):
+                rel_key = f"{plat_name}/{dev_dir.name}"
+                reg_dev = devices_by_folder.get(rel_key)
+                declared_make = (reg_dev.manufacturer if reg_dev else "") or dev_dir.name.split("_")[0]
+                declared_model = (reg_dev.model if reg_dev else "") or ("_".join(dev_dir.name.split("_")[1:-1]) if len(dev_dir.name.split("_")) >= 3 else "")
+                declared_serial = reg_dev.serial if reg_dev else dev_dir.name.split("_")[-1]
+                bucket = per_device_map.setdefault(rel_key, {
+                    "folder": f"usb_devices/{rel_key}",
+                    "platform": plat_name,
+                    "device_uid": reg_dev.device_uid if reg_dev else "",
+                    "declared_make": declared_make,
+                    "declared_make_canonical": normalize_hardware_make(declared_make, declared_model),
+                    "declared_model": declared_model,
+                    "serial": declared_serial,
+                    "files_audited": 0,
+                    "verified_matches": 0,
+                    "mismatches": 0,
+                    "observed_identities": {},
+                })
+                for fpath in sorted(dev_dir.rglob("*")):
+                    if not fpath.is_file() or fpath.suffix.lower() not in (".rdvxm", ".rdvxz"):
+                        continue
+                    files_on_disk_audited += 1
+                    bucket["files_audited"] += 1
+                    hw = extract_packet_hardware_identity(fpath)
+                    if not hw["readable"]:
+                        unreadable_on_disk += 1
+                        continue
+                    ident_key = f"{hw['make']}|{hw['model']}|{hw['station_id']}"
+                    ident_entry = bucket["observed_identities"].setdefault(ident_key, {
+                        "make": hw["make"],
+                        "make_canonical": hw["make_canonical"],
+                        "model": hw["model"],
+                        "station_id": hw["station_id"],
+                        "count": 0,
+                    })
+                    ident_entry["count"] += 1
+
+                    # Check against BOTH registered device make/model AND folder name prefix
+                    folder_make_canon = normalize_hardware_make(dev_dir.name.split("_")[0], dev_dir.name)
+                    conflict, reason = _hardware_identities_conflict(
+                        declared_make or folder_make_canon,
+                        declared_model,
+                        hw["make"],
+                        hw["model"],
+                    )
+                    if not conflict and folder_make_canon and hw["make_canonical"] and folder_make_canon != hw["make_canonical"]:
+                        conflict = True
+                        reason = f"Folder '{dev_dir.name}' implies OEM '{folder_make_canon}' but packet protobuf header is '{hw['make']}' ({hw['make_canonical']})"
+
+                    if conflict:
+                        bucket["mismatches"] += 1
+                        mismatches.append({
+                            "layer": "disk_protobuf_vs_folder",
+                            "file": fpath.relative_to(root).as_posix(),
+                            "folder": f"usb_devices/{rel_key}",
+                            "declared_make": declared_make,
+                            "declared_model": declared_model,
+                            "packet_make": hw["make"],
+                            "packet_model": hw["model"],
+                            "station_id": hw["station_id"],
+                            "reason": reason,
+                        })
+                    else:
+                        verified_on_disk += 1
+                        bucket["verified_matches"] += 1
+
+    # Layer 2: Audit DeviceExtractedFile DB links against ConnectedMobileDevice & ProcessedPacket
+    db_extracted_audited = 0
+    db_extracted_verified = 0
+    for rec in DeviceExtractedFile.objects.select_related("device", "processed_packet").all():
+        db_extracted_audited += 1
+        dev = rec.device
+        pkt = rec.processed_packet
+        if pkt is not None and dev is not None:
+            conflict, reason = _hardware_identities_conflict(
+                dev.manufacturer,
+                dev.model,
+                pkt.device_make,
+                pkt.device_model,
+            )
+            if conflict:
+                mismatches.append({
+                    "layer": "db_extracted_vs_packet",
+                    "extracted_file_id": rec.id,
+                    "filename": rec.filename,
+                    "device_uid": dev.device_uid,
+                    "declared_make": dev.manufacturer,
+                    "declared_model": dev.model,
+                    "packet_make": pkt.device_make,
+                    "packet_model": pkt.device_model,
+                    "station_id": pkt.station_id,
+                    "reason": reason,
+                })
+                continue
+        db_extracted_verified += 1
+
+    # Layer 3: ProcessedPacket hardware breakdown
+    packet_groups: Dict[str, Dict[str, Any]] = {}
+    db_packets_audited = 0
+    for row in ProcessedPacket.objects.values("device_make", "device_model", "station_id", "source"):
+        db_packets_audited += 1
+        gkey = f"{row['device_make']}|{row['device_model']}|{row['station_id']}|{row['source']}"
+        grp = packet_groups.setdefault(gkey, {
+            "make": row["device_make"] or "",
+            "make_canonical": normalize_hardware_make(row["device_make"] or "", row["device_model"] or ""),
+            "model": row["device_model"] or "",
+            "station_id": row["station_id"] or "",
+            "source": row["source"] or "",
+            "packet_count": 0,
+        })
+        grp["packet_count"] += 1
+
+    per_device_summary: List[Dict[str, Any]] = []
+    for rel_key in sorted(per_device_map.keys()):
+        b = per_device_map[rel_key]
+        obs = sorted(b["observed_identities"].values(), key=lambda x: (-x["count"], x["make"], x["model"]))
+        per_device_summary.append({
+            **{k: v for k, v in b.items() if k != "observed_identities"},
+            "observed_protobuf_identities": obs,
+        })
+
+    # Active ADB serials for cross-referencing physical USB diagnostic
+    cfg = get_or_create_device_sync_config()
+    active_adb_serials = [
+        d["serial"] for d in (list_adb_devices(cfg, connect_saved_wifi=False) if find_adb_binary(cfg) and not _is_on_railway() else [])
+        if d.get("state") == "device"
+    ]
+    usb_diagnostics = detect_host_usb_android_diagnostics(active_adb_serials=active_adb_serials)
+
+    integrity_status = "VERIFIED_ZERO_MISMATCHES" if len(mismatches) == 0 else "MISMATCHES_DETECTED"
+    digest_payload = json.dumps({
+        "integrity_status": integrity_status,
+        "files_on_disk_audited": files_on_disk_audited,
+        "verified_on_disk": verified_on_disk,
+        "db_extracted_audited": db_extracted_audited,
+        "db_packets_audited": db_packets_audited,
+        "mismatch_count": len(mismatches),
+        "per_device_summary": per_device_summary,
+    }, sort_keys=True)
+    audit_sha256 = hashlib.sha256(digest_payload.encode("utf-8")).hexdigest()
+
+    return {
+        "success": True,
+        "integrity_status": integrity_status,
+        "audited_at_utc": datetime.now(dt_tz.utc).isoformat(),
+        "audit_sha256": audit_sha256,
+        "files_on_disk_audited": files_on_disk_audited,
+        "verified_on_disk": verified_on_disk,
+        "unreadable_on_disk": unreadable_on_disk,
+        "db_extracted_audited": db_extracted_audited,
+        "db_extracted_verified": db_extracted_verified,
+        "db_packets_audited": db_packets_audited,
+        "mismatch_count": len(mismatches),
+        "mismatches": mismatches[:100],
+        "per_device_summary": per_device_summary,
+        "processed_packet_hardware_groups": sorted(packet_groups.values(), key=lambda x: (-x["packet_count"], x["make"])),
+        "active_adb_serials": active_adb_serials,
+        "usb_diagnostics": usb_diagnostics,
+    }
+
 
 @dataclass
 class RemotePacketEntry:
@@ -669,8 +1258,13 @@ def list_adb_devices(config: DeviceSyncConfig, connect_saved_wifi: bool = True) 
         serial = item["serial"]
         item["transport"] = "adb_wifi" if ":" in serial else "adb_usb"
         if item["state"] == "device":
-            mfr = _adb_getprop(serial, "ro.product.manufacturer", config)
-            mdl = _adb_getprop(serial, "ro.product.model", config) or item.get("model", "")
+            mfr = _adb_getprop(serial, "ro.product.manufacturer", config) or _adb_getprop(serial, "ro.product.brand", config)
+            mdl = (
+                _adb_getprop(serial, "ro.product.model", config)
+                or _adb_getprop(serial, "ro.product.vendor.marketname", config)
+                or _adb_getprop(serial, "ro.product.marketname", config)
+                or item.get("model", "")
+            )
             os_ver = _adb_getprop(serial, "ro.build.version.release", config)
             has_rv, rv_pkgs = check_adb_redvox_installed(serial, config)
             item["manufacturer"] = mfr
@@ -862,10 +1456,15 @@ def sync_adb_device(
     device.save(update_fields=["connection_state", "updated_at"])
 
     try:
-        # Phase 1: Pull ALL unseen, non-active .rdvxm/.rdvxz files from the phone first so the
-        # user sees every file extracted onto disk immediately and can safely unplug even while
-        # Phase 2 (WAV conversion, holistic sensor extraction & transcription) runs.
-        pulled_items: List[Tuple[RemotePacketEntry, Path, int]] = []
+        # Phase 1: Pull ALL unseen, non-active .rdvxm/.rdvxz files into an isolated staging temp file
+        # FIRST, forensically verify each packet's immutable protobuf (Make, Model) BEFORE placing
+        # into its final per-device folder (guaranteeing ZERO cross-device misattribution!), and use
+        # PID+thread-unique `.part` filenames so Windows concurrent runs never collide.
+        pulled_items: List[Tuple[RemotePacketEntry, Path, int, ConnectedMobileDevice]] = []
+        staging_dir = (usb_devices_root() / "_staging").resolve()
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        rerouted_devices: Dict[str, ConnectedMobileDevice] = {}
+        stats["forensic_reroutes"] = 0
         for entry in entries:
             if _already_known_remote(device, entry):
                 stats["skipped_duplicate"] += 1
@@ -874,54 +1473,79 @@ def sync_adb_device(
                 stats["skipped_active"] += 1
                 continue
             try:
-                dest = _safe_device_dest(device, entry.rel_path)
-                if dest.is_file() and entry.size_bytes > 0 and dest.stat().st_size == entry.size_bytes:
+                existing_dest = _safe_device_dest(device, entry.rel_path)
+                if existing_dest.is_file() and entry.size_bytes > 0 and existing_dest.stat().st_size == entry.size_bytes:
+                    target_dev, forensic_info = resolve_forensic_target_device(
+                        device, existing_dest, transport_tag=device.transport
+                    )
+                    if forensic_info["forensic_rerouted"]:
+                        dest = _safe_device_dest(target_dev, entry.rel_path)
+                        shutil.move(str(existing_dest), str(dest))
+                        stats["forensic_reroutes"] += 1
+                        rerouted_devices[target_dev.device_uid] = target_dev
+                    else:
+                        dest = existing_dest
                     pulled_size = dest.stat().st_size
                 else:
-                    tmp_part = dest.with_name(dest.name + ".part")
-                    if tmp_part.exists():
-                        tmp_part.unlink()
+                    # Keep the original .rdvxm/.rdvxz suffix on the staging file so protobuf
+                    # parsers (parse_packet_metadata / WrappedRedvoxPacketM) always recognize it!
+                    stage_part = staging_dir / f"stage_{os.getpid()}_{threading.get_ident()}_{sanitize_folder_component(entry.filename, max_len=100)}"
+                    if stage_part.exists():
+                        stage_part.unlink(missing_ok=True)
                     pull_res = _run_adb(
-                        ["pull", "-a", entry.remote_path, str(tmp_part)],
+                        ["pull", "-a", entry.remote_path, str(stage_part)],
                         config=config,
                         serial=device.serial,
                         timeout=120.0,
                     )
-                    if pull_res.returncode != 0 or not tmp_part.is_file():
-                        if tmp_part.exists():
-                            tmp_part.unlink(missing_ok=True)
+                    if pull_res.returncode != 0 or not stage_part.is_file():
+                        if stage_part.exists():
+                            stage_part.unlink(missing_ok=True)
                         raise RuntimeError((pull_res.stderr or pull_res.stdout or f"adb pull exited {pull_res.returncode}").strip())
-                    pulled_size = tmp_part.stat().st_size
+                    pulled_size = stage_part.stat().st_size
                     if pulled_size <= 0 or (entry.size_bytes > 0 and pulled_size != entry.size_bytes):
-                        tmp_part.unlink(missing_ok=True)
+                        stage_part.unlink(missing_ok=True)
                         raise RuntimeError(f"Size mismatch after pull: got {pulled_size}, expected {entry.size_bytes}")
-                    os.replace(str(tmp_part), str(dest))
+
+                    # Forensic protobuf hardware check BEFORE writing to any brand's folder!
+                    target_dev, forensic_info = resolve_forensic_target_device(
+                        device, stage_part, transport_tag=device.transport
+                    )
+                    if forensic_info["forensic_rerouted"]:
+                        stats["forensic_reroutes"] += 1
+                        rerouted_devices[target_dev.device_uid] = target_dev
+                    dest = _safe_device_dest(target_dev, entry.rel_path)
+                    os.replace(str(stage_part), str(dest))
                 stats["pulled"] += 1
                 stats["bytes"] += pulled_size
-                pulled_items.append((entry, dest, pulled_size))
+                pulled_items.append((entry, dest, pulled_size, target_dev))
             except Exception as exc:  # noqa: BLE001
                 stats["failed"] += 1
                 stats["errors"].append(f"{entry.filename}: {exc}")
 
+        # Attribute pull counters strictly to the forensically verified device(s)
+        for _entry, _dest, _sz, _tdev in pulled_items:
+            _tdev.total_files_pulled += 1
+            _tdev.total_bytes_pulled += _sz
         if stats["pulled"] > 0:
-            device.total_files_pulled += stats["pulled"]
-            device.total_bytes_pulled += stats["bytes"]
             device.save(update_fields=["total_files_pulled", "total_bytes_pulled", "updated_at"])
+            for rdev in rerouted_devices.values():
+                rdev.save(update_fields=["total_files_pulled", "total_bytes_pulled", "updated_at"])
 
         # Phase 2: Ingest each pulled packet into the passive pipeline & persist live progress
-        for entry, dest, pulled_size in pulled_items:
+        for entry, dest, pulled_size, target_dev in pulled_items:
             try:
                 rec, safe_delete = _ingest_local_extracted_file(
-                    device=device,
+                    device=target_dev,
                     entry=entry,
                     dest_path=dest,
                     config=config,
                     ingest_run=ingest_run,
-                    source_tag="android_usb" if device.transport != "adb_wifi" else "android_wifi",
+                    source_tag="android_usb" if target_dev.transport != "adb_wifi" else "android_wifi",
                 )
                 if rec.status == "ingested":
                     stats["ingested"] += 1
-                    device.save(update_fields=["station_ids_json", "updated_at"])
+                    target_dev.save(update_fields=["station_ids_json", "updated_at"])
                 elif rec.status == "duplicate":
                     stats["skipped_duplicate"] += 1
                 elif rec.status == "failed":
@@ -940,12 +1564,16 @@ def sync_adb_device(
                         rec.deleted_from_device_at = dj_tz.now()
                         rec.save(update_fields=["deleted_from_device", "deleted_from_device_at"])
                         stats["deleted_remote"] += 1
-                        device.total_files_deleted_remote += 1
+                        target_dev.total_files_deleted_remote += 1
                     else:
                         stats["errors"].append(f"Delete failed for {entry.filename}: {(rm_res.stderr or rm_res.stdout or '').strip()}")
             except Exception as exc:  # noqa: BLE001
                 stats["failed"] += 1
                 stats["errors"].append(f"{entry.filename}: {exc}")
+
+        for rdev in rerouted_devices.values():
+            rdev.last_synced_at = dj_tz.now()
+            rdev.save(update_fields=["station_ids_json", "total_files_deleted_remote", "last_synced_at", "updated_at"])
 
         device.last_synced_at = dj_tz.now()
         device.last_error = "; ".join(stats["errors"][:3]) if stats["errors"] else ""
@@ -1625,6 +2253,8 @@ def one_click_extract_devices(
         per_device.append({
             **st,
             "display_label": meta.get("display_label") or uid,
+            "manufacturer": meta.get("manufacturer") or "",
+            "model": meta.get("model") or "",
             "serial": meta.get("serial") or "",
             "folder_name": meta.get("folder_name") or "",
             "relative_folder": meta.get("relative_folder") or "",
@@ -1632,6 +2262,9 @@ def one_click_extract_devices(
             "redvox_installed": meta.get("redvox_installed"),
             "station_ids": meta.get("station_ids") or [],
         })
+
+    active_serials = [d["serial"] for d in connected if d.get("platform") == "android"]
+    usb_diagnostics = detect_host_usb_android_diagnostics(active_adb_serials=active_serials) if len(connected) == 0 else []
 
     return {
         "success": run.files_failed == 0,
@@ -1641,6 +2274,7 @@ def one_click_extract_devices(
         "redvox_devices_synced": sum(1 for p in per_device if not p.get("skipped_no_redvox")),
         "non_redvox_skipped": sum(1 for p in per_device if p.get("skipped_no_redvox")),
         "unauthorized_devices": unauthorized,
+        "usb_diagnostics": usb_diagnostics,
         "per_device": per_device,
         "devices": all_devices,
         "run": run.to_dict(),
@@ -1768,18 +2402,19 @@ def ingest_uploaded_device_files(
             eff_serial = (serial or "").strip()
             eff_mfr = (manufacturer or "").strip()
             eff_model = (model or "").strip()
-            if not eff_serial or not eff_platform or not eff_mfr:
-                inf_plat, inf_mfr, inf_mdl, inf_sid, inf_uuid = _infer_platform_and_hw_from_packet(tmp_file)
-                if not eff_platform or eff_platform == "auto":
-                    eff_platform = inf_plat if inf_plat != "unknown" else "ios" if transport == "ios_files_upload" else "android"
-                if not eff_mfr and inf_mfr:
-                    eff_mfr = inf_mfr
-                if not eff_model and inf_mdl:
-                    eff_model = inf_mdl
-                if not eff_serial:
-                    eff_serial = inf_sid or inf_uuid or f"{eff_platform}_import"
 
-            dev = _upsert_device(
+            # ALWAYS inspect immutable protobuf hardware identity BEFORE attributing to any device
+            inf_plat, inf_mfr, inf_mdl, inf_sid, inf_uuid = _infer_platform_and_hw_from_packet(tmp_file)
+            if not eff_platform or eff_platform == "auto":
+                eff_platform = inf_plat if inf_plat != "unknown" else "ios" if transport == "ios_files_upload" else "android"
+            if not eff_mfr and inf_mfr:
+                eff_mfr = inf_mfr
+            if not eff_model and inf_mdl:
+                eff_model = inf_mdl
+            if not eff_serial:
+                eff_serial = inf_sid or inf_uuid or f"{eff_platform}_import"
+
+            transport_dev = _upsert_device(
                 platform=eff_platform,
                 serial=eff_serial,
                 transport=transport or "browser_folder",
@@ -1789,12 +2424,20 @@ def ingest_uploaded_device_files(
                 friendly_name=friendly_name,
                 connection_state="connected",
             )
+            # Forensic Gatekeeper: if uploaded packet's protobuf Make/Model conflicts with declared
+            # transport Make/Model (e.g. Motorola packet under Samsung serial), refuse misattribution
+            # and strictly isolate into the packet's true hardware folder & ConnectedMobileDevice!
+            dev, forensic_info = resolve_forensic_target_device(
+                transport_dev,
+                tmp_file,
+                transport_tag=transport or "browser_folder",
+            )
             touched_devices[dev.device_uid] = dev
 
             rel_posix = normalize_relative_remote_path(rpath, base_root=base_root)
             try:
                 dest = _safe_device_dest(dev, rel_posix)
-                tmp_part = dest.with_name(dest.name + ".part")
+                tmp_part = _unique_part_path(dest)
                 shutil.copy2(str(tmp_file), str(tmp_part))
                 os.replace(str(tmp_part), str(dest))
                 entry = RemotePacketEntry(
@@ -1810,7 +2453,7 @@ def ingest_uploaded_device_files(
                     dest_path=dest,
                     config=config,
                     ingest_run=ingest_run,
-                    source_tag=f"{eff_platform}_{transport}"[:32],
+                    source_tag=f"{dev.platform}_{transport}"[:32],
                 )
                 pulled_n += 1
                 total_bytes += size_written
@@ -1829,10 +2472,17 @@ def ingest_uploaded_device_files(
                     "remote_path": rpath,
                     "device_uid": dev.device_uid,
                     "folder_name": dev.folder_name,
+                    "manufacturer": dev.manufacturer,
+                    "model": dev.model,
                     "local_relpath": rec.local_relpath,
                     "station_id": rec.station_id,
                     "verified_size_bytes": size_written,
                     "verified_sha256": rec.sha256_hash,
+                    "forensic_verified": forensic_info["forensic_verified"],
+                    "forensic_rerouted": forensic_info["forensic_rerouted"],
+                    "reroute_reason": forensic_info["reroute_reason"],
+                    "packet_make": forensic_info["packet_make"],
+                    "packet_model": forensic_info["packet_model"],
                     "status": rec.status,
                     "processed_packet_id": rec.processed_packet_id,
                     "extracted_file_id": rec.id,

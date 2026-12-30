@@ -93,6 +93,7 @@ urlpatterns = [
     path('api/devices/scan/', views_devices.api_devices_scan, name='api_devices_scan'),
     path('api/devices/sync/', views_devices.api_devices_sync, name='api_devices_sync'),
     path('api/devices/one_click_extract/', views_devices.api_devices_one_click_extract, name='api_devices_one_click_extract'),
+    path('api/devices/forensic_audit/', views_devices.api_devices_forensic_audit, name='api_devices_forensic_audit'),
     path('api/devices/adb/release/', views_devices.api_devices_adb_release, name='api_devices_adb_release'),
     path('api/devices/adb/resume/', views_devices.api_devices_adb_resume, name='api_devices_adb_resume'),
     path('api/devices/item/<int:device_id>/', views_devices.api_device_item, name='api_device_item'),

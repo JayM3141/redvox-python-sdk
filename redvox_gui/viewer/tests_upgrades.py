@@ -49,6 +49,8 @@ def _make_test_rdvxm(
     duration_s: float = 2.0,
     f0: float = 220.0,
     include_sensors: bool = True,
+    make: str = "Google",
+    model: str = "Pixel 9 Pro",
 ) -> Path:
     from redvox.api1000.wrapped_redvox_packet.wrapped_packet import WrappedRedvoxPacketM
 
@@ -65,7 +67,7 @@ def _make_test_rdvxm(
     start_us = start_epoch_s * 1e6
     pkt = WrappedRedvoxPacketM.new()
     pkt.set_api(1000.0)
-    pkt.get_station_information().set_id(station_id).set_uuid(f"uuid-{station_id}").set_make("Google").set_model("Pixel 9 Pro")
+    pkt.get_station_information().set_id(station_id).set_uuid(f"uuid-{station_id}").set_make(make).set_model(model)
     pkt.get_timing_information().set_packet_start_mach_timestamp(start_us)
     pkt.get_timing_information().set_packet_end_mach_timestamp((start_epoch_s + duration_s) * 1e6)
 
@@ -1064,9 +1066,9 @@ class RedVoxPlatformUpgradesTests(TestCase):
 
         # 3. Generate real API 1000 packets for 2 Android phones (one fresh/active, one old) + 1 Apple iPhone
         src_dir = self.media_dir / "_src_pkts"
-        p_a1 = _make_test_rdvxm(src_dir / "a1", "1637681001", 1791672400.0, duration_s=1.0)
-        p_a1_active = _make_test_rdvxm(src_dir / "a1", "1637681001", 1791672500.0, duration_s=1.0)
-        p_a2 = _make_test_rdvxm(src_dir / "a2", "1637681002", 1791672400.0, duration_s=1.0)
+        p_a1 = _make_test_rdvxm(src_dir / "a1", "1637681001", 1791672400.0, duration_s=1.0, make="Google", model="Pixel 9")
+        p_a1_active = _make_test_rdvxm(src_dir / "a1", "1637681001", 1791672500.0, duration_s=1.0, make="Google", model="Pixel 9")
+        p_a2 = _make_test_rdvxm(src_dir / "a2", "1637681002", 1791672400.0, duration_s=1.0, make="Samsung", model="Galaxy S24")
 
         # Apple iPhone packet (auto-platform inference on zero-install upload!)
         iphone_dir = src_dir / "ios"
@@ -1678,10 +1680,10 @@ class RedVoxPlatformUpgradesTests(TestCase):
         #    Phone C has NO RedVox installed and must be silently skipped.
         src_a = self.media_dir / "_sim_phone_a"
         src_b = self.media_dir / "_sim_phone_b"
-        fa1 = _make_test_rdvxm(src_a, "1110001001", 1791900000.0, sr=8000.0, duration_s=1.5)
-        fa2 = _make_test_rdvxm(src_a, "1110001001", 1791900010.0, sr=8000.0, duration_s=1.5)
-        fb1 = _make_test_rdvxm(src_b, "2220002002", 1791900000.0, sr=8000.0, duration_s=1.5)
-        fb2 = _make_test_rdvxm(src_b, "2220002002", 1791900010.0, sr=8000.0, duration_s=1.5)
+        fa1 = _make_test_rdvxm(src_a, "1110001001", 1791900000.0, sr=8000.0, duration_s=1.5, make="Samsung", model="SM-G991B")
+        fa2 = _make_test_rdvxm(src_a, "1110001001", 1791900010.0, sr=8000.0, duration_s=1.5, make="Samsung", model="SM-G991B")
+        fb1 = _make_test_rdvxm(src_b, "2220002002", 1791900000.0, sr=8000.0, duration_s=1.5, make="Samsung", model="SM-G991B")
+        fb2 = _make_test_rdvxm(src_b, "2220002002", 1791900010.0, sr=8000.0, duration_s=1.5, make="Samsung", model="SM-G991B")
         old_mt = int(1791900000 - 3600)
         for fp in (fa1, fa2, fb1, fb2):
             _os.utime(fp, (old_mt, old_mt))
@@ -1931,6 +1933,7 @@ class RedVoxPlatformUpgradesTests(TestCase):
         sw = self.client.get("/swagger.json").json()
         for ep in (
             "/api/devices/one_click_extract/",
+            "/api/devices/forensic_audit/",
             "/api/devices/adb/release/",
             "/api/devices/adb/resume/",
             "/api/enhancer/ai_enhance/",
@@ -1940,3 +1943,134 @@ class RedVoxPlatformUpgradesTests(TestCase):
             "/api/analysis/statistical_suite/",
         ):
             self.assertIn(ep, sw["paths"])
+
+    def test_forensic_device_make_model_integrity_audit_and_cross_brand_reroute(self):
+        """
+        Forensic Hardware Attribution Guarantee:
+        Prove that a Motorola `.rdvxm` packet can NEVER be assigned to a Samsung device folder
+        or DB row (across both upload and ADB pull pathways), and that `/api/devices/forensic_audit/`
+        verifies 100% protobuf Make/Model alignment AND detects any out-of-band tampering.
+        """
+        import shutil
+        from redvox.api1000.wrapped_redvox_packet.wrapped_packet import WrappedRedvoxPacketM
+        from .device_sync_engine import (
+            RemotePacketEntry,
+            _upsert_device,
+            get_or_create_device_sync_config,
+            sync_adb_device,
+            usb_devices_root,
+        )
+        from .models import ConnectedMobileDevice, DeviceExtractedFile
+
+        def _make_branded_rdvxm(out_dir: Path, station_id: str, start_s: float, make: str, model: str) -> Path:
+            p = _make_test_rdvxm(out_dir, station_id, start_s, sr=8000.0, duration_s=1.0, f0=210.0, include_sensors=False)
+            pkt = WrappedRedvoxPacketM.from_compressed_path(str(p))
+            pkt.get_station_information().set_make(make).set_model(model)
+            return Path(pkt.write_compressed_to_file(str(out_dir), filename=p.name))
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            moto_pkt = _make_branded_rdvxm(tdir, "8800112233", 1791950000.0, "motorola", "moto g54 5G")
+            moto_pkt_2 = _make_branded_rdvxm(tdir, "8800112233", 1791950060.0, "motorola", "moto g54 5G")
+            sam_pkt = _make_branded_rdvxm(tdir, "9900445566", 1791950000.0, "samsung", "SM-G991B")
+
+            # 1. Upload a MOTOROLA packet while mislabeling transport as SAMSUNG SM-G991B
+            up_moto = SimpleUploadedFile(moto_pkt.name, moto_pkt.read_bytes(), content_type="application/octet-stream")
+            r_up = self.client.post(
+                "/api/devices/upload/",
+                {
+                    "platform": "android",
+                    "serial": "R3CR40ZLG8A",
+                    "transport": "webusb",
+                    "manufacturer": "samsung",
+                    "model": "SM-G991B",
+                    "files": up_moto,
+                },
+            )
+            self.assertEqual(r_up.status_code, 200)
+            up_data = r_up.json()
+            self.assertTrue(up_data["success"])
+            f0 = up_data["files"][0]
+            self.assertTrue(f0["forensic_verified"])
+            self.assertTrue(f0["forensic_rerouted"])
+            self.assertIn("motorola", f0["folder_name"].lower())
+            self.assertNotIn("samsung", f0["folder_name"].lower())
+            self.assertIn("motorola", f0["local_relpath"].lower())
+            self.assertNotIn("samsung", f0["local_relpath"].lower())
+
+            # Samsung device must have ZERO extracted files attributed to it for the Motorola packet
+            sam_dev = ConnectedMobileDevice.objects.get(device_uid="android:R3CR40ZLG8A")
+            self.assertEqual(DeviceExtractedFile.objects.filter(device=sam_dev).count(), 0)
+
+            # 2. Simulate ADB pull on the Samsung SM-G991B transport yielding BOTH a real Samsung packet
+            #    AND a stray Motorola packet -> Samsung stays in Samsung folder, Motorola isolated!
+            cfg = get_or_create_device_sync_config()
+            cfg.min_file_age_seconds = 0
+            cfg.save(update_fields=["min_file_age_seconds"])
+
+            entries = [
+                RemotePacketEntry(
+                    remote_path=f"/sdcard/RedVox/{sam_pkt.name}",
+                    rel_path=sam_pkt.name,
+                    filename=sam_pkt.name,
+                    size_bytes=sam_pkt.stat().st_size,
+                    mtime_epoch=1700000000,
+                ),
+                RemotePacketEntry(
+                    remote_path=f"/sdcard/RedVox/{moto_pkt_2.name}",
+                    rel_path=moto_pkt_2.name,
+                    filename=moto_pkt_2.name,
+                    size_bytes=moto_pkt_2.stat().st_size,
+                    mtime_epoch=1700000000,
+                ),
+            ]
+            src_lookup = {
+                f"/sdcard/RedVox/{sam_pkt.name}": sam_pkt,
+                f"/sdcard/RedVox/{moto_pkt_2.name}": moto_pkt_2,
+            }
+
+            def _fake_run_adb(args, config=None, serial=None, timeout=20.0):
+                if args and args[0] == "pull":
+                    src = src_lookup[args[2]]
+                    shutil.copy2(str(src), args[3])
+                    return SimpleNamespace(returncode=0, stdout="1 file pulled", stderr="")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with patch("viewer.device_sync_engine.scan_adb_device_files", return_value=entries), \
+                 patch("viewer.device_sync_engine._run_adb", side_effect=_fake_run_adb):
+                adb_stats = sync_adb_device(sam_dev, cfg)
+
+            self.assertEqual(adb_stats["pulled"], 2)
+            self.assertEqual(adb_stats["forensic_reroutes"], 1)
+            self.assertEqual(DeviceExtractedFile.objects.filter(device=sam_dev).count(), 1)
+            self.assertEqual(DeviceExtractedFile.objects.filter(device=sam_dev).first().filename, sam_pkt.name)
+
+            # 3. Run live Forensic Audit API -> 100% VERIFIED_ZERO_MISMATCHES
+            r_aud = self.client.get("/api/devices/forensic_audit/")
+            self.assertEqual(r_aud.status_code, 200)
+            aud = r_aud.json()
+            self.assertEqual(aud["integrity_status"], "VERIFIED_ZERO_MISMATCHES")
+            self.assertEqual(aud["mismatch_count"], 0)
+            self.assertEqual(aud["files_on_disk_audited"], 3)
+            self.assertEqual(aud["verified_on_disk"], 3)
+            self.assertEqual(len(aud["audit_sha256"]), 64)
+
+            # 4. Plant a deliberate out-of-band cross-brand contamination in Samsung's folder ->
+            #    prove Forensic Audit catches it immediately!
+            tamper_dest = usb_devices_root() / "android" / sam_dev.folder_name / "tamper_moto.rdvxm"
+            shutil.copy2(str(moto_pkt), str(tamper_dest))
+            r_tamper = self.client.get("/api/devices/forensic_audit/")
+            self.assertEqual(r_tamper.status_code, 200)
+            t_aud = r_tamper.json()
+            self.assertEqual(t_aud["integrity_status"], "MISMATCHES_DETECTED")
+            self.assertGreaterEqual(t_aud["mismatch_count"], 1)
+            self.assertIn("motorola", t_aud["mismatches"][0]["packet_make"].lower())
+            self.assertIn("samsung", t_aud["mismatches"][0]["declared_make"].lower())
+            tamper_dest.unlink(missing_ok=True)
+
+        # 5. Verify compiled WebUSB bundle has strict serial matching & ro.product.brand fallback
+        bundle = Path(__file__).resolve().parent / "static" / "nextgen" / "assets" / "webusb-adb.js"
+        js_txt = bundle.read_text(encoding="utf-8")
+        self.assertIn("ro.product.brand", js_txt)
+        self.assertIn("_rawDevices", js_txt)
+        self.assertNotIn("USB interface is busy", js_txt)

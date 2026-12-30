@@ -155,6 +155,56 @@
         </div>
     </div>
 
+    <!-- Forensic Hardware Attribution Integrity & Physical USB Diagnostics Banner -->
+    <div v-if="forensicAudit" class="card mb-3" :class="forensicAudit.mismatch_count === 0 ? 'border-success' : 'border-danger'">
+        <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="badge" :class="forensicAudit.mismatch_count === 0 ? 'bg-success' : 'bg-danger'">
+                    <i class="bi me-1" :class="forensicAudit.mismatch_count === 0 ? 'bi-shield-check' : 'bi-shield-exclamation'"></i>
+                    {{ forensicAudit.mismatch_count === 0 ? 'FORENSIC DEVICE IDENTITY VERIFIED' : ('FORENSIC MISMATCHES: ' + forensicAudit.mismatch_count) }}
+                </span>
+                <span>
+                    <strong>{{ forensicAudit.verified_on_disk }}/{{ forensicAudit.files_on_disk_audited }}</strong> on-disk packets &amp;
+                    <strong>{{ forensicAudit.db_extracted_verified }}/{{ forensicAudit.db_extracted_audited }}</strong> DB links match immutable protobuf Make &amp; Model
+                    (<strong>{{ forensicAudit.mismatch_count }}</strong> cross-device misattributions).
+                </span>
+                <span v-for="dsum in (forensicAudit.per_device_summary || [])" :key="dsum.folder"
+                      class="badge bg-light text-dark border" :title="'Folder: ' + dsum.folder">
+                    <i class="bi bi-check-circle-fill text-success me-1" v-if="dsum.mismatches === 0"></i>
+                    <i class="bi bi-exclamation-triangle-fill text-danger me-1" v-else></i>
+                    {{ dsum.declared_make }} {{ dsum.declared_model }} ({{ dsum.serial }}): {{ dsum.verified_matches }}/{{ dsum.files_audited }}
+                </span>
+                <span v-if="forensicAudit.audit_sha256" class="mono-pill" title="Deterministic forensic audit SHA-256">
+                    SHA-256: {{ forensicAudit.audit_sha256.slice(0, 12) }}…
+                </span>
+            </div>
+            <button @click="loadForensicAudit()" :disabled="auditBusy" class="btn btn-outline-success btn-sm py-0 px-2 fw-semibold">
+                <span v-if="auditBusy"><span class="spinner-border spinner-border-sm me-1"></span>Auditing…</span>
+                <span v-else><i class="bi bi-shield-check me-1"></i>Re-Verify Protobuf Headers</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Physical USB Handset Diagnostic (shown when Windows sees a phone e.g. Motorola in RNDIS/tethering mode not yet responding to ADB) -->
+    <div v-for="diag in unseenUsbDiagnostics" :key="diag.vid + ':' + diag.pid" class="alert alert-warning d-flex flex-wrap align-items-start justify-content-between gap-2 py-2 px-3 mb-3 small">
+        <div>
+            <div class="fw-bold">
+                <i class="bi bi-usb-symbol me-1"></i>
+                Physical USB Device Detected (Not Yet Responding to ADB): {{ diag.manufacturer_guess }}
+                <span v-if="diag.serial_guess" class="badge bg-dark ms-1">{{ diag.serial_guess }}</span>
+                <span class="badge bg-warning-subtle text-dark border ms-1">VID_{{ diag.vid }}&amp;PID_{{ diag.pid }}</span>
+                <span v-if="diag.rndis_tethering_active" class="badge bg-danger ms-1">USB Tethering / RNDIS Mode</span>
+            </div>
+            <div class="mt-1">{{ diag.actionable_hint }}</div>
+            <div class="text-muted mt-1" style="font-size:0.75rem;">
+                Forensic safeguard active: this {{ diag.manufacturer_guess }} handset has <strong>NOT</strong> been assigned to any other device folder (existing files listed below remain strictly verified against their own hardware protobuf headers).
+            </div>
+        </div>
+        <button @click="oneClickConnectAndExtract()" :disabled="busy" class="btn btn-warning btn-sm fw-semibold">
+            <i class="bi bi-arrow-clockwise me-1"></i> Re-Check USB
+        </button>
+    </div>
+
     <!-- Tabs -->
     <ul class="nav nav-pills mb-3 gap-2">
         <li class="nav-item">
@@ -619,12 +669,20 @@
                     <i class="bi bi-files me-1 text-info"></i>Recent Extracted Packets (Per-Device Ledger)
                     <span class="small text-muted ms-1">&mdash; click any filename to plot, play, inspect table &amp; export</span>
                 </span>
-                <div class="d-flex flex-wrap gap-1" v-if="recentFiles.length">
-                    <button @click="openLatestExtracted()" class="btn btn-danger btn-sm py-0 px-2 fw-semibold">
-                        <i class="bi bi-bar-chart-line me-1"></i>Explore Latest 5
-                    </button>
-                    <a href="/analysis/" class="btn btn-outline-primary btn-sm py-0 px-2">2D/3D Analysis</a>
-                    <a href="/calendar/" class="btn btn-outline-dark btn-sm py-0 px-2">Calendar</a>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <select v-model="fileDeviceFilter" class="form-select form-select-sm" style="width:auto; min-width:210px;">
+                        <option value="all">All Verified Devices ({{ recentFiles.length }})</option>
+                        <option v-for="dev in devices" :key="dev.device_uid" :value="dev.device_uid">
+                            {{ dev.display_label }} [{{ dev.manufacturer || dev.platform }}]
+                        </option>
+                    </select>
+                    <div class="d-flex flex-wrap gap-1" v-if="filteredRecentFiles.length">
+                        <button @click="openLatestExtracted()" class="btn btn-danger btn-sm py-0 px-2 fw-semibold">
+                            <i class="bi bi-bar-chart-line me-1"></i>Explore Latest 5
+                        </button>
+                        <a href="/analysis/" class="btn btn-outline-primary btn-sm py-0 px-2">2D/3D Analysis</a>
+                        <a href="/calendar/" class="btn btn-outline-dark btn-sm py-0 px-2">Calendar</a>
+                    </div>
                 </div>
             </div>
             <div class="table-responsive">
@@ -633,7 +691,7 @@
                         <tr>
                             <th style="width:28px;"><input type="checkbox" class="form-check-input" :checked="allFilesSelected" @change="toggleAllExtracted($event.target.checked)"></th>
                             <th>Filename (click to open)</th>
-                            <th>Device</th>
+                            <th>Verified Device (Make / Model / Serial)</th>
                             <th>Platform</th>
                             <th>Station</th>
                             <th>Size</th>
@@ -644,10 +702,10 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <tr v-if="recentFiles.length === 0">
-                            <td colspan="10" class="text-muted py-4">No files extracted yet.</td>
+                        <tr v-if="filteredRecentFiles.length === 0">
+                            <td colspan="10" class="text-muted py-4">No files extracted for the selected device filter yet.</td>
                         </tr>
-                        <tr v-for="f in recentFiles" :key="f.id">
+                        <tr v-for="f in filteredRecentFiles" :key="f.id">
                             <td><input type="checkbox" class="form-check-input" :value="f.id" v-model="selectedFileIds" @change="syncBatchSelection()"></td>
                             <td class="font-monospace text-start-force">
                                 <a href="#" class="rv-file-link" @click.prevent="openExtractedFile(f)" title="Open waveform, charts, tabular sensor data, audio, transcript &amp; exports">
@@ -822,7 +880,7 @@ window.__RV_DEVICE_SERVER_URL__ = "{{ server_url|escapejs }}";
 window.__RV_DEVICE_CAPS__ = {{ capabilities_json|safe }};
 </script>
 {% if webusb_bundle_available %}
-<script type="module" src="{% static 'nextgen/assets/webusb-adb.js' %}?v=20261230_2"></script>
+<script type="module" src="{% static 'nextgen/assets/webusb-adb.js' %}?v=20261230_3"></script>
 {% endif %}
 <script>
 {% verbatim %}
@@ -848,6 +906,10 @@ createApp({
             },
             totals: { devices_total: 0, devices_connected: 0, android_devices: 0, ios_devices: 0, files_pulled: 0, files_ingested: 0, files_duplicate: 0, files_deleted_remote: 0, total_bytes_pulled: 0 },
             devices: [],
+            usbDiagnostics: [],
+            forensicAudit: null,
+            auditBusy: false,
+            fileDeviceFilter: 'all',
             recentRuns: [],
             recentFiles: [],
             selectedFileIds: [],
@@ -882,8 +944,18 @@ createApp({
         };
     },
     computed: {
+        filteredRecentFiles() {
+            if (!this.fileDeviceFilter || this.fileDeviceFilter === 'all') return this.recentFiles;
+            return (this.recentFiles || []).filter((f) => f.device_uid === this.fileDeviceFilter);
+        },
+        unseenUsbDiagnostics() {
+            const list = (this.usbDiagnostics && this.usbDiagnostics.length)
+                ? this.usbDiagnostics
+                : ((this.forensicAudit && this.forensicAudit.usb_diagnostics) || []);
+            return list.filter((d) => !d.seen_by_adb);
+        },
         allFilesSelected() {
-            return this.recentFiles.length > 0 && this.selectedFileIds.length === this.recentFiles.length;
+            return this.filteredRecentFiles.length > 0 && this.selectedFileIds.length === this.filteredRecentFiles.length;
         },
         liveAndroidDevices() {
             const bySerial = new Map();
@@ -926,6 +998,7 @@ createApp({
     },
     mounted() {
         this.loadStatus();
+        this.loadForensicAudit();
         this.loadAutolaunch();
         this._pollTimer = setInterval(() => this.loadStatus(true), 12000);
         const initWebUsb = async () => {
@@ -1007,8 +1080,22 @@ createApp({
             });
         },
         toggleAllExtracted(checked) {
-            this.selectedFileIds = checked ? this.recentFiles.map(f => f.id) : [];
+            this.selectedFileIds = checked ? this.filteredRecentFiles.map(f => f.id) : [];
             this.syncBatchSelection();
+        },
+        async loadForensicAudit() {
+            this.auditBusy = true;
+            try {
+                const r = await fetch('/api/devices/forensic_audit/');
+                if (r.ok) {
+                    const d = await r.json();
+                    this.forensicAudit = d;
+                    if (Array.isArray(d.usb_diagnostics) && d.usb_diagnostics.length) {
+                        this.usbDiagnostics = d.usb_diagnostics;
+                    }
+                }
+            } catch {}
+            finally { this.auditBusy = false; }
         },
         syncBatchSelection() {
             if (!window.RedVoxWorkspace) return;
@@ -1031,6 +1118,7 @@ createApp({
                 const curIng = Number(this.totals.files_ingested || 0) + Number(this.totals.files_pulled || 0);
                 this._lastKnownIngested = curIng;
                 this.devices = d.devices || [];
+                if (Array.isArray(d.usb_diagnostics)) this.usbDiagnostics = d.usb_diagnostics;
                 this.recentRuns = d.recent_runs || [];
                 this.recentFiles = d.recent_files || [];
                 if (prevIng >= 0 && curIng > prevIng && window.RedVoxWorkspace) {
@@ -1181,6 +1269,16 @@ createApp({
                         this.notify(`Phone detected (${labels}) — tap "Allow USB debugging" on your phone screen, then click One-Click Connect & Extract again.`, false);
                         await this.loadStatus(true);
                         return;
+                    }
+                    if (Array.isArray(d.usb_diagnostics) && d.usb_diagnostics.length > 0) {
+                        this.usbDiagnostics = d.usb_diagnostics;
+                        const unseen = d.usb_diagnostics.filter((x) => !x.seen_by_adb);
+                        if (unseen.length > 0) {
+                            this.pushWebUsbLog(unseen[0].actionable_hint);
+                            this.notify(unseen[0].actionable_hint, false);
+                            await this.loadStatus(true);
+                            return;
+                        }
                     }
                 }
 

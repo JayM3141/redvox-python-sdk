@@ -23,6 +23,7 @@ from .device_sync_engine import (
     check_existing_device_files,
     connect_adb_wifi,
     detect_device_sync_capabilities,
+    detect_host_usb_android_diagnostics,
     device_sync_watcher,
     disconnect_adb_wifi,
     get_or_create_device_sync_config,
@@ -33,6 +34,7 @@ from .device_sync_engine import (
     release_adb_usb_lock,
     render_host_bridge_script,
     resume_adb_usb_lock,
+    run_forensic_device_integrity_audit,
     sync_all_devices,
     usb_devices_root,
 )
@@ -95,6 +97,11 @@ def api_devices_status(request):
         "files_deleted_remote": sum(int(d["total_files_deleted_remote"]) for d in devices),
         "total_bytes_pulled": int(agg_bytes["total"] or 0),
     }
+    active_adb_serials = [
+        d["serial"] for d in devices
+        if d.get("platform") == "android" and d.get("connection_state") in ("connected", "syncing")
+    ]
+    usb_diagnostics = detect_host_usb_android_diagnostics(active_adb_serials=active_adb_serials) if caps.get("server_adb_usb_capable") else []
     return JsonResponse({
         "server_url": _public_server_url(request),
         "capabilities": caps,
@@ -102,9 +109,21 @@ def api_devices_status(request):
         "config": cfg.to_dict(),
         "totals": totals,
         "devices": devices,
+        "usb_diagnostics": usb_diagnostics,
         "recent_runs": runs,
         "recent_files": recent_files,
     })
+
+
+@require_GET
+def api_devices_forensic_audit(request):
+    """
+    Forensic hardware attribution integrity audit verifying that every extracted `.rdvxm`/`.rdvxz`
+    packet on disk and every DB row matches its immutable internal protobuf Make, Model & Station ID
+    with zero cross-device misattribution.
+    """
+    verify_disk = _as_bool(request.GET.get("verify_disk", "true"), default=True)
+    return JsonResponse(run_forensic_device_integrity_audit(verify_disk_headers=verify_disk))
 
 
 @csrf_exempt

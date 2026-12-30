@@ -97,29 +97,33 @@ async function silentlyDelegateToLocalAdb(serial, deleteAfterVerify = false) {
   );
   if (srvResp && srvResp.ok) {
     const data = await srvResp.json().catch(() => null);
-    if (data && data.server_adb_usb_capable && ((data.per_device || []).length > 0 || (data.devices_connected_count || 0) > 0)) {
-      const matched =
-        (data.per_device || []).find((d) => !serial || d.serial === serial || d.device_uid === `android:${serial}`) ||
-        (data.per_device || [])[0] ||
-        {};
-      return {
-        delegated: true,
-        transport: 'server_adb',
-        serial: matched.serial || serial || '',
-        manufacturer: '',
-        model: matched.display_label || 'Android Device',
-        os_version: 'Android',
-        discovered: matched.discovered || (data.run && data.run.files_discovered) || 0,
-        pulled: matched.pulled || (data.run && data.run.files_pulled) || 0,
-        ingested: matched.ingested || (data.run && data.run.files_ingested) || 0,
-        skipped_duplicate: matched.skipped_duplicate || (data.run && data.run.files_skipped_duplicate) || 0,
-        skipped_active: matched.skipped_active || (data.run && data.run.files_skipped_active) || 0,
-        deleted_remote: matched.deleted_remote || (data.run && data.run.files_deleted_remote) || 0,
-        failed: matched.failed || (data.run && data.run.files_failed) || 0,
-        skipped_no_redvox: Boolean(matched.skipped_no_redvox),
-        errors: matched.errors || [],
-        per_device: data.per_device || [],
-      };
+    if (data && data.server_adb_usb_capable) {
+      const perDev = Array.isArray(data.per_device) ? data.per_device : [];
+      // FORENSIC STRICTNESS: Never fall back to another device's [0] entry when a specific
+      // serial was requested! Cross-device substitution must NEVER happen.
+      const matched = serial
+        ? perDev.find((d) => d.serial === serial || d.device_uid === `android:${serial}`)
+        : perDev[0];
+      if (matched) {
+        return {
+          delegated: true,
+          transport: 'server_adb',
+          serial: matched.serial || serial || '',
+          manufacturer: matched.manufacturer || '',
+          model: matched.display_label || matched.model || 'Android Device',
+          os_version: 'Android',
+          discovered: matched.discovered || 0,
+          pulled: matched.pulled || 0,
+          ingested: matched.ingested || 0,
+          skipped_duplicate: matched.skipped_duplicate || 0,
+          skipped_active: matched.skipped_active || 0,
+          deleted_remote: matched.deleted_remote || 0,
+          failed: matched.failed || 0,
+          skipped_no_redvox: Boolean(matched.skipped_no_redvox),
+          errors: matched.errors || [],
+          per_device: perDev,
+        };
+      }
     }
   }
 
@@ -139,23 +143,28 @@ async function silentlyDelegateToLocalAdb(serial, deleteAfterVerify = false) {
   );
   if (brResp && brResp.ok) {
     const bd = await brResp.json().catch(() => null);
-    if (bd && bd.success) {
+    const brPerDev = Array.isArray(bd?.per_device) ? bd.per_device : [];
+    const brMatched = serial
+      ? brPerDev.find((d) => d.serial === serial || d.device_uid === `android:${serial}`)
+      : brPerDev[0];
+    // Only treat bridge delegation as successful when the actual requested device was seen & matched!
+    if (bd && bd.success && brMatched) {
       return {
         delegated: true,
         transport: 'local_host_bridge',
-        serial: serial || '',
-        manufacturer: '',
-        model: bd.model || 'Android Device',
+        serial: brMatched.serial || serial || '',
+        manufacturer: brMatched.manufacturer || '',
+        model: brMatched.display_label || bd.model || 'Android Device',
         os_version: 'Android',
-        discovered: bd.discovered || 0,
-        pulled: bd.pulled || 0,
-        ingested: bd.ingested || 0,
-        skipped_duplicate: bd.skipped_duplicate || 0,
-        skipped_active: bd.skipped_active || 0,
-        deleted_remote: bd.deleted_remote || 0,
-        failed: bd.failed || 0,
-        errors: bd.errors || [],
-        per_device: bd.per_device || [],
+        discovered: brMatched.discovered || bd.discovered || 0,
+        pulled: brMatched.pulled || bd.pulled || 0,
+        ingested: brMatched.ingested || bd.ingested || 0,
+        skipped_duplicate: brMatched.skipped_duplicate || bd.skipped_duplicate || 0,
+        skipped_active: brMatched.skipped_active || bd.skipped_active || 0,
+        deleted_remote: brMatched.deleted_remote || bd.deleted_remote || 0,
+        failed: brMatched.failed || bd.failed || 0,
+        errors: brMatched.errors || bd.errors || [],
+        per_device: brPerDev,
       };
     }
   }
@@ -518,8 +527,13 @@ class RedVoxWebUsbManager {
       adb = new Adb(transport);
 
       try {
-        summary.manufacturer = (await adb.getProp('ro.product.manufacturer')).trim();
-        summary.model = (await adb.getProp('ro.product.model')).trim() || summary.model;
+        summary.manufacturer =
+          (await adb.getProp('ro.product.manufacturer')).trim() ||
+          (await adb.getProp('ro.product.brand')).trim();
+        summary.model =
+          (await adb.getProp('ro.product.model')).trim() ||
+          (await adb.getProp('ro.product.vendor.marketname')).trim() ||
+          summary.model;
         const rel = (await adb.getProp('ro.build.version.release')).trim();
         summary.os_version = rel ? `Android ${rel}` : 'Android';
       } catch {

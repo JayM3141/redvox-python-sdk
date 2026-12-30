@@ -1371,6 +1371,9 @@ def build_openapi_spec(request=None) -> Dict[str, Any]:
         "/api/devices/one_click_extract/": {
             "post": _op("Mobile Device USB & Wireless Sync", "Conflict-free one-click extraction across one or multiple connected RedVox Android/iOS devices with strict per-device folder isolation", request_body=_json_body({"device_uid": {"type": "string"}, "serial": {"type": "string"}, "delete_after_verified_pull": {"type": "boolean", "default": False}}), operation_id="oneClickExtractDevices"),
         },
+        "/api/devices/forensic_audit/": {
+            "get": _op("Mobile Device USB & Wireless Sync", "Run forensic device identity integrity audit comparing every extracted .rdvxm/.rdvxz protobuf header (Make, Model, Station ID) against folder isolation and DB records, plus physical USB diagnostics", parameters=[_param("verify_disk", "query", "boolean", "Parse every on-disk packet protobuf header", default=True)], operation_id="runForensicDeviceAudit"),
+        },
         "/api/devices/adb/release/": {
             "post": _op("Mobile Device USB & Wireless Sync", "Silently pause background ADB tracking and release USB interfaces for Browser WebUSB", request_body=_json_body({"pause_seconds": {"type": "integer", "default": 120}}), operation_id="releaseAdbUsbLock"),
         },

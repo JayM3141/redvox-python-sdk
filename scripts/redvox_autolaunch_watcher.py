@@ -342,26 +342,34 @@ def _start_local_cors_helper(default_server: str, patterns: Sequence[str]) -> No
                 target_srv = str(body.get("server_url") or default_server).rstrip("/")
                 serial = str(body.get("serial") or "").strip()
                 if is_server_healthy(target_srv, timeout=4.0):
-                    ok = trigger_device_sync(target_srv, serial) if serial else False
-                    if not serial:
-                        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-                        req = urllib.request.Request(
-                            f"{target_srv}/api/devices/one_click_extract/",
-                            data=json.dumps({"delete_after_verified_pull": bool(body.get("delete_after_verify"))}).encode("utf-8"),
-                            headers={"Content-Type": "application/json"},
-                            method="POST",
-                        )
-                        try:
-                            with opener.open(req, timeout=180) as resp:
-                                data = json.loads(resp.read().decode("utf-8"))
-                                self._send_json(data)
-                                return
-                        except Exception as exc:
-                            self._send_json({"success": False, "error": str(exc)}, 502)
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    payload = {
+                        "delete_after_verified_pull": bool(body.get("delete_after_verify")),
+                    }
+                    if serial:
+                        payload["serial"] = serial
+                    req = urllib.request.Request(
+                        f"{target_srv}/api/devices/one_click_extract/",
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    try:
+                        with opener.open(req, timeout=180) as resp:
+                            data = json.loads(resp.read().decode("utf-8"))
+                            per_dev = data.get("per_device") or []
+                            matched = any(
+                                (not serial) or p.get("serial") == serial or p.get("device_uid") == f"android:{serial}"
+                                for p in per_dev
+                            )
+                            data["matched_device"] = matched
+                            data["success"] = bool(data.get("success") and matched)
+                            self._send_json(data)
                             return
-                    self._send_json({"success": ok, "serial": serial})
-                    return
-                self._send_json({"success": False, "error": "Target server unreachable"}, 502)
+                    except Exception as exc:
+                        self._send_json({"success": False, "matched_device": False, "error": str(exc)}, 502)
+                        return
+                self._send_json({"success": False, "matched_device": False, "error": "Target server unreachable"}, 502)
                 return
             self._send_json({"error": "not found"}, 404)
 
