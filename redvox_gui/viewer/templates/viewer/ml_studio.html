@@ -824,15 +824,15 @@
             </p>
             <div v-if="tfrVampResult">
               <div class="alert alert-success py-2 mb-2">
-                <strong>Autonomous Primary Selection:</strong> <code>{% verbatim %}{{ tfrVampResult.autonomous_selection?.primary_transform }}{% endverbatim %}</code>
-                <div class="mt-1" v-for="(r, ri) in (tfrVampResult.autonomous_selection?.rationale || [])" :key="ri">&bull; {% verbatim %}{{ r }}{% endverbatim %}</div>
+                <strong>Autonomous Primary Selection:</strong> <code>{{ tfrVampResult.autonomous_selection?.primary_transform }}</code>
+                <div class="mt-1" v-for="(r, ri) in (tfrVampResult.autonomous_selection?.rationale || [])" :key="ri">&bull; {{ r }}</div>
               </div>
               <div class="row g-2 text-center mb-2 font-monospace" style="font-size:0.75rem;">
-                <div class="col-4"><div class="p-2 border rounded bg-light"><div class="text-muted">FChT Gain</div><div class="fw-bold text-primary">{% verbatim %}{{ tfrVampResult.fcht?.summary?.sparsity_gain_over_stft }}&times;{% endverbatim %}</div></div></div>
-                <div class="col-4"><div class="p-2 border rounded bg-light"><div class="text-muted">pYIN Mean F0</div><div class="fw-bold text-success">{% verbatim %}{{ tfrVampResult.vamp?.summary?.mean_voiced_f0_hz }} Hz{% endverbatim %}</div></div></div>
-                <div class="col-4"><div class="p-2 border rounded bg-light"><div class="text-muted">Koopman VAMP-2</div><div class="fw-bold text-danger">{% verbatim %}{{ tfrVampResult.koopman_vamp?.vamp2_score ?? 'N/A' }}{% endverbatim %}</div></div></div>
+                <div class="col-4"><div class="p-2 border rounded bg-light"><div class="text-muted">FChT Gain</div><div class="fw-bold text-primary">{{ tfrVampResult.fcht?.summary?.sparsity_gain_over_stft }}&times;</div></div></div>
+                <div class="col-4"><div class="p-2 border rounded bg-light"><div class="text-muted">pYIN Mean F0</div><div class="fw-bold text-success">{{ tfrVampResult.vamp?.summary?.mean_voiced_f0_hz }} Hz</div></div></div>
+                <div class="col-4"><div class="p-2 border rounded bg-light"><div class="text-muted">Koopman VAMP-2</div><div class="fw-bold text-danger">{{ tfrVampResult.koopman_vamp?.vamp2_score ?? 'N/A' }}</div></div></div>
               </div>
-              <pre class="small mb-0" style="max-height:240px;">{% verbatim %}{{ JSON.stringify({ autonomous: tfrVampResult.autonomous_selection, fcht: tfrVampResult.fcht?.summary, vamp: tfrVampResult.vamp?.summary, koopman_vamp: { vamp2: tfrVampResult.koopman_vamp?.vamp2_score, transitions: tfrVampResult.koopman_vamp?.regime_transitions } }, null, 2) }}{% endverbatim %}</pre>
+              <pre class="small mb-0" style="max-height:240px;">{{ JSON.stringify({ autonomous: tfrVampResult.autonomous_selection, fcht: tfrVampResult.fcht?.summary, vamp: tfrVampResult.vamp?.summary, koopman_vamp: { vamp2: tfrVampResult.koopman_vamp?.vamp2_score, transitions: tfrVampResult.koopman_vamp?.regime_transitions } }, null, 2) }}</pre>
             </div>
             <div v-else class="text-muted text-center py-4">Click <strong>Run Autonomous TFR + VAMP</strong> to analyze the active RedVox recording (or synthetic Doppler chirp probe).</div>
           </div>
@@ -849,7 +849,7 @@
             </a>
           </div>
           <div class="card-body small">
-            <div v-if="cloudGpuBanner" class="alert alert-info py-1 px-2 mb-2">{% verbatim %}{{ cloudGpuBanner }}{% endverbatim %}</div>
+            <div v-if="cloudGpuBanner" class="alert alert-info py-1 px-2 mb-2">{{ cloudGpuBanner }}</div>
             <div class="row g-2 mb-2">
               <div class="col-md-6">
                 <label class="form-label fw-semibold mb-0">Cloud GPU Backend</label>
@@ -861,7 +861,7 @@
               <div class="col-md-6">
                 <label class="form-label fw-semibold mb-0">Training Recipe</label>
                 <select class="form-select form-select-sm" v-model="cloudGpuForm.recipe">
-                  <option v-for="rc in (cloudGpuCfg.recipes || [])" :key="rc.id" :value="rc.id">{% verbatim %}{{ rc.name }}{% endverbatim %}</option>
+                  <option v-for="rc in (cloudGpuCfg.recipes || [])" :key="rc.id" :value="rc.id">{{ rc.name }}</option>
                 </select>
               </div>
               <div class="col-md-6">
@@ -871,8 +871,8 @@
               <div class="col-md-3">
                 <label class="form-label fw-semibold mb-0">GPU Tier</label>
                 <select class="form-select form-select-sm" v-model="cloudGpuForm.gpu">
-                  <option v-if="cloudGpuForm.provider==='modal_serverless_gpu'" v-for="g in (cloudGpuCfg.modal_gpus || [])" :key="g.id" :value="g.id">{% verbatim %}{{ g.id }} ({{ g.vram_gb }}GB){% endverbatim %}</option>
-                  <option v-if="cloudGpuForm.provider==='digitalocean_gpu_droplet'" v-for="g in (cloudGpuCfg.digitalocean_gpus || [])" :key="g.slug" :value="g.slug">{% verbatim %}{{ g.slug }}{% endverbatim %}</option>
+                  <option v-if="cloudGpuForm.provider==='modal_serverless_gpu'" v-for="g in (cloudGpuCfg.modal_gpus || [])" :key="g.id" :value="g.id">{{ g.id }} ({{ g.vram_gb }}GB)</option>
+                  <option v-if="cloudGpuForm.provider==='digitalocean_gpu_droplet'" v-for="g in (cloudGpuCfg.digitalocean_gpus || [])" :key="g.slug" :value="g.slug">{{ g.slug }}</option>
                 </select>
               </div>
               <div class="col-md-3">
@@ -893,9 +893,9 @@
             </div>
             <div v-if="cloudGpuLaunchResult" class="mt-2">
               <div class="alert alert-dark py-1 px-2 mb-1">
-                <strong>Job {% verbatim %}{{ cloudGpuLaunchResult.job?.job_id }}{% endverbatim %}:</strong> {% verbatim %}{{ cloudGpuLaunchResult.job?.status }}{% endverbatim %} &mdash; {% verbatim %}{{ cloudGpuLaunchResult.job?.message }}{% endverbatim %}
+                <strong>Job {{ cloudGpuLaunchResult.job?.job_id }}:</strong> {{ cloudGpuLaunchResult.job?.status }} &mdash; {{ cloudGpuLaunchResult.job?.message }}
               </div>
-              <pre class="small mb-0" style="max-height:160px;">{% verbatim %}{{ cloudGpuLaunchResult.job?.blueprint_script_preview }}{% endverbatim %}</pre>
+              <pre class="small mb-0" style="max-height:160px;">{{ cloudGpuLaunchResult.job?.blueprint_script_preview }}</pre>
             </div>
           </div>
         </div>
