@@ -54,7 +54,8 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
     netcat-openbsd \
     curl \
     adb \
-    && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends r-base-core || true) \
+    && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends r-base-core r-cran-dplyr r-cran-tidyr || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends r-base-core || true) \
+    && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends vamp-plugin-sdk sonic-annotator || true) \
     && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libimobiledevice-utils ifuse usbmuxd || true) \
     && rm -rf /var/lib/apt/lists/*
 

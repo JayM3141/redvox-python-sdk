@@ -33,6 +33,7 @@
     <li class="nav-item"><button class="nav-link" :class="{active: tab==='quantum'}" @click="tab='quantum'"><i class="bi bi-stars"></i> 6. Quantum (Qiskit) Lab</button></li>
     <li class="nav-item"><button class="nav-link" :class="{active: tab==='hf_router'}" @click="tab='hf_router'; loadRoutingIndex()"><i class="bi bi-signpost-split-fill"></i> 7. Specialised Router &amp; HF (RL)</button></li>
     <li class="nav-item"><button class="nav-link" :class="{active: tab==='hybrid_mem'}" @click="tab='hybrid_mem'; loadMemoryStatus()"><i class="bi bi-database-fill-gear"></i> 8. Hybrid Memory &amp; Cloud Sync</button></li>
+    <li class="nav-item"><button class="nav-link" :class="{active: tab==='tfr_gpu'}" @click="tab='tfr_gpu'; loadCloudGpuConfig()"><i class="bi bi-gpu-card"></i> 9. FChT, VAMP &amp; Cloud GPU (Modal / DO)</button></li>
   </ul>
 
   <!-- TAB 1: ONNX Runtime, Intelligent Router, Late-Fusion & Activity Graph CNNs -->
@@ -804,6 +805,103 @@
       </div>
     </div>
   </div>
+
+  <!-- TAB 9: Autonomous FChT + Dual VAMP & Cloud GPU Fine-Tuning (Modal Serverless GPU + DigitalOcean) -->
+  <div v-show="tab==='tfr_gpu'">
+    <div class="row g-3 mb-3">
+      <!-- Autonomous FChT + Dual VAMP Card -->
+      <div class="col-lg-6">
+        <div class="card h-100">
+          <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-soundwave me-2 text-info"></i>Autonomous FChT + Dual VAMP (QMUL Vamp &amp; Koopman)</span>
+            <button class="btn btn-info btn-sm py-0 text-dark fw-bold" @click="runTfrVamp()" :disabled="busy">
+              <i class="bi bi-play-fill me-1"></i>Run Autonomous TFR + VAMP
+            </button>
+          </div>
+          <div class="card-body small">
+            <p class="text-muted mb-2">
+              Evaluates the <strong>Fan-Chirp Transform (FChT)</strong> for Doppler/sweeping harmonics, <strong>QMUL Vamp-parity extractors</strong> (pYIN F0 pitch, voicing, spectral-flux onsets, 12-bin chroma), and <strong>Koopman VAMP</strong> slow dynamical regime decomposition, autonomously weighting the optimal representation per signal.
+            </p>
+            <div v-if="tfrVampResult">
+              <div class="alert alert-success py-2 mb-2">
+                <strong>Autonomous Primary Selection:</strong> <code>{% verbatim %}{{ tfrVampResult.autonomous_selection?.primary_transform }}{% endverbatim %}</code>
+                <div class="mt-1" v-for="(r, ri) in (tfrVampResult.autonomous_selection?.rationale || [])" :key="ri">&bull; {% verbatim %}{{ r }}{% endverbatim %}</div>
+              </div>
+              <div class="row g-2 text-center mb-2 font-monospace" style="font-size:0.75rem;">
+                <div class="col-4"><div class="p-2 border rounded bg-light"><div class="text-muted">FChT Gain</div><div class="fw-bold text-primary">{% verbatim %}{{ tfrVampResult.fcht?.summary?.sparsity_gain_over_stft }}&times;{% endverbatim %}</div></div></div>
+                <div class="col-4"><div class="p-2 border rounded bg-light"><div class="text-muted">pYIN Mean F0</div><div class="fw-bold text-success">{% verbatim %}{{ tfrVampResult.vamp?.summary?.mean_voiced_f0_hz }} Hz{% endverbatim %}</div></div></div>
+                <div class="col-4"><div class="p-2 border rounded bg-light"><div class="text-muted">Koopman VAMP-2</div><div class="fw-bold text-danger">{% verbatim %}{{ tfrVampResult.koopman_vamp?.vamp2_score ?? 'N/A' }}{% endverbatim %}</div></div></div>
+              </div>
+              <pre class="small mb-0" style="max-height:240px;">{% verbatim %}{{ JSON.stringify({ autonomous: tfrVampResult.autonomous_selection, fcht: tfrVampResult.fcht?.summary, vamp: tfrVampResult.vamp?.summary, koopman_vamp: { vamp2: tfrVampResult.koopman_vamp?.vamp2_score, transitions: tfrVampResult.koopman_vamp?.regime_transitions } }, null, 2) }}{% endverbatim %}</pre>
+            </div>
+            <div v-else class="text-muted text-center py-4">Click <strong>Run Autonomous TFR + VAMP</strong> to analyze the active RedVox recording (or synthetic Doppler chirp probe).</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cloud-Side GPU Fine-Tuning (Modal Serverless GPU + DigitalOcean GPU Droplets) -->
+      <div class="col-lg-6">
+        <div class="card h-100">
+          <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-gpu-card me-2 text-warning"></i>Cloud GPU Fine-Tuning (Modal &amp; DigitalOcean &rarr; INT8 ONNX)</span>
+            <a href="/api/ml-studio/cloud_gpu/blueprint/" class="btn btn-outline-warning btn-sm py-0 fw-semibold">
+              <i class="bi bi-download me-1"></i>Download Blueprint ZIP
+            </a>
+          </div>
+          <div class="card-body small">
+            <div v-if="cloudGpuBanner" class="alert alert-info py-1 px-2 mb-2">{% verbatim %}{{ cloudGpuBanner }}{% endverbatim %}</div>
+            <div class="row g-2 mb-2">
+              <div class="col-md-6">
+                <label class="form-label fw-semibold mb-0">Cloud GPU Backend</label>
+                <select class="form-select form-select-sm" v-model="cloudGpuForm.provider">
+                  <option value="modal_serverless_gpu">Modal Serverless GPU ($0 idle — Recommended)</option>
+                  <option value="digitalocean_gpu_droplet">DigitalOcean GPU Droplet (Auto-Destroy TTL)</option>
+                </select>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label fw-semibold mb-0">Training Recipe</label>
+                <select class="form-select form-select-sm" v-model="cloudGpuForm.recipe">
+                  <option v-for="rc in (cloudGpuCfg.recipes || [])" :key="rc.id" :value="rc.id">{% verbatim %}{{ rc.name }}{% endverbatim %}</option>
+                </select>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label fw-semibold mb-0">Model Name</label>
+                <input class="form-control form-control-sm" v-model="cloudGpuForm.model_name">
+              </div>
+              <div class="col-md-3">
+                <label class="form-label fw-semibold mb-0">GPU Tier</label>
+                <select class="form-select form-select-sm" v-model="cloudGpuForm.gpu">
+                  <option v-if="cloudGpuForm.provider==='modal_serverless_gpu'" v-for="g in (cloudGpuCfg.modal_gpus || [])" :key="g.id" :value="g.id">{% verbatim %}{{ g.id }} ({{ g.vram_gb }}GB){% endverbatim %}</option>
+                  <option v-if="cloudGpuForm.provider==='digitalocean_gpu_droplet'" v-for="g in (cloudGpuCfg.digitalocean_gpus || [])" :key="g.slug" :value="g.slug">{% verbatim %}{{ g.slug }}{% endverbatim %}</option>
+                </select>
+              </div>
+              <div class="col-md-3">
+                <label class="form-label fw-semibold mb-0">Epochs</label>
+                <input type="number" min="5" max="200" class="form-control form-control-sm" v-model.number="cloudGpuForm.epochs">
+              </div>
+              <div class="col-md-7" v-if="cloudGpuForm.provider==='modal_serverless_gpu'">
+                <input class="form-control form-control-sm font-monospace" v-model="cloudGpuCreds.modal_endpoint_url" placeholder="Modal HTTPS Endpoint (https://...modal.run)">
+              </div>
+              <div class="col-md-7" v-else>
+                <input type="password" class="form-control form-control-sm font-monospace" v-model="cloudGpuCreds.do_api_token" placeholder="DigitalOcean API Token (dop_v1_...)">
+              </div>
+              <div class="col-md-5 d-flex gap-1">
+                <button class="btn btn-outline-primary btn-sm flex-fill" @click="saveCloudGpuCreds()" :disabled="busy">Save Config</button>
+                <button class="btn btn-warning text-dark btn-sm fw-bold flex-fill" @click="launchCloudGpu(true)" :disabled="busy">Dry-Run</button>
+                <button class="btn btn-success btn-sm fw-bold flex-fill" @click="launchCloudGpu(false)" :disabled="busy">Launch</button>
+              </div>
+            </div>
+            <div v-if="cloudGpuLaunchResult" class="mt-2">
+              <div class="alert alert-dark py-1 px-2 mb-1">
+                <strong>Job {% verbatim %}{{ cloudGpuLaunchResult.job?.job_id }}{% endverbatim %}:</strong> {% verbatim %}{{ cloudGpuLaunchResult.job?.status }}{% endverbatim %} &mdash; {% verbatim %}{{ cloudGpuLaunchResult.job?.message }}{% endverbatim %}
+              </div>
+              <pre class="small mb-0" style="max-height:160px;">{% verbatim %}{{ cloudGpuLaunchResult.job?.blueprint_script_preview }}{% endverbatim %}</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
   {% endverbatim %}
 </div>
 
@@ -873,6 +971,13 @@ Vue.createApp({
       syncLogs: [],
       expMode: 'vectors_only',
       tgtForm: { name: '', provider: 'redvox_peer_direct', ecosystem_mode: 'same_ecosystem', endpoint_url: '', api_key: '', namespace_or_index: 'redvox-memory', sync_mode: 'vectors_only', sync_direction: 'bidirectional', vector_encoding: 'float32' },
+      // Tab 9: FChT + Dual VAMP & Cloud GPU (Modal / DigitalOcean)
+      tfrVampResult: null,
+      cloudGpuBanner: '',
+      cloudGpuCfg: { modal_gpus: [], digitalocean_gpus: [], recipes: [], recent_jobs: [] },
+      cloudGpuCreds: { modal_endpoint_url: '', do_api_token: '' },
+      cloudGpuForm: { provider: 'modal_serverless_gpu', recipe: 'audio_classifier_onnx', model_name: 'RedVox FChT+VAMP GPU Classifier', gpu: 'L4', epochs: 30 },
+      cloudGpuLaunchResult: null,
     };
   },
   mounted() {
@@ -1054,6 +1159,33 @@ Vue.createApp({
     async deleteSyncTarget(id) {
       await fetch('/api/ml-studio/memory/sync/targets/?id=' + id, { method: 'DELETE' });
       await this.loadMemoryStatus();
+    },
+    // Tab 9 Methods: FChT + Dual VAMP & Cloud GPU (Modal / DigitalOcean)
+    async runTfrVamp() {
+      this.tfrVampResult = await this.postJson('/api/ml-studio/tfr_vamp/', { file_id: this.routerForm.file_id });
+    },
+    async loadCloudGpuConfig() {
+      const d = await fetch('/api/ml-studio/cloud_gpu/config/').then(r => r.json());
+      if (d.success) {
+        this.cloudGpuCfg = d;
+        if (d.modal && d.modal.endpoint_url) this.cloudGpuCreds.modal_endpoint_url = d.modal.endpoint_url;
+      }
+    },
+    async saveCloudGpuCreds() {
+      const payload = { default_provider: this.cloudGpuForm.provider };
+      if (this.cloudGpuCreds.modal_endpoint_url) payload.modal_endpoint_url = this.cloudGpuCreds.modal_endpoint_url;
+      if (this.cloudGpuCreds.do_api_token) payload.do_api_token = this.cloudGpuCreds.do_api_token;
+      const d = await this.postJson('/api/ml-studio/cloud_gpu/config/', payload);
+      this.cloudGpuBanner = d.success ? 'Cloud GPU configuration saved (secrets masked).' : 'Save failed.';
+      this.cloudGpuCreds.do_api_token = '';
+      await this.loadCloudGpuConfig();
+    },
+    async launchCloudGpu(dryRun) {
+      this.cloudGpuLaunchResult = await this.postJson('/api/ml-studio/cloud_gpu/launch/', {
+        ...this.cloudGpuForm,
+        dry_run: Boolean(dryRun),
+      });
+      await this.loadCloudGpuConfig();
     },
   }
 }).mount('#mlStudioApp');

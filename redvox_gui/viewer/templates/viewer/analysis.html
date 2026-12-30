@@ -474,10 +474,27 @@
                                                     {{ primaryEnf.summary.discontinuity_count }} Discontinuity Flag(s)
                                                 </span>
                                             </div>
-                                            <div class="d-flex flex-wrap gap-1">
+                                            <div class="d-flex flex-wrap gap-1 align-items-center">
                                                 <span v-for="h in (primaryEnf.harmonics || [])" :key="'h_'+h.harmonic" class="badge bg-black border border-secondary font-monospace" style="font-size:0.68rem;">
                                                     {{ h.harmonic }}&times; ({{ h.center_hz }}Hz): {{ h.mean_snr_db }}dB
                                                 </span>
+                                                <button type="button" @click="runEnfForensicValidation()" :disabled="enfCertBusy" class="btn btn-outline-info btn-sm py-0 px-2 fw-semibold" style="font-size:0.70rem;">
+                                                    <i class="bi bi-shield-check me-1"></i>{{ enfCertBusy ? 'Validating…' : 'UK Met Police / ENFSI Validate' }}
+                                                </button>
+                                                <a :href="enfCertPdfUrl" class="btn btn-danger btn-sm py-0 px-2 fw-semibold" style="font-size:0.70rem;">
+                                                    <i class="bi bi-file-earmark-pdf-fill me-1"></i>UK ENF Cert (PDF)
+                                                </a>
+                                            </div>
+                                        </div>
+                                        <div v-if="enfCert" class="alert alert-dark border-info py-2 px-3 mb-2 small" style="font-size:0.73rem;">
+                                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                <span>
+                                                    <span class="badge bg-success me-1">{{ enfCert.verification_status }}</span>
+                                                    <strong>{{ enfCert.benchmark_suite?.passed_count }}/{{ enfCert.benchmark_suite?.total_benchmarks }}</strong> Ground-Truth UK 50 Hz &amp; Splice Benchmarks Passed
+                                                    <span v-if="enfCert.inter_method_agreement_mhz !== null"> &bull; STFT vs. MUSIC Agreement: <strong class="text-info">{{ enfCert.inter_method_agreement_mhz }} mHz</strong></span>
+                                                    <span v-if="enfCert.phase_continuity_audit?.available"> &bull; Hilbert Phase: <strong class="text-warning">{{ enfCert.phase_continuity_audit.continuity_status }}</strong></span>
+                                                </span>
+                                                <span class="font-monospace text-secondary">SHA-256: {{ (enfCert.sha256_digest || '').slice(0, 14) }}&hellip;</span>
                                             </div>
                                         </div>
                                         <div id="plot_enf_fluctuations" class="plotly-box" style="min-height: 360px;"></div>
@@ -758,6 +775,8 @@
                             <!-- Runtime Availability & Cross-Engine Parity Strip -->
                             <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
                                 <span class="badge bg-success">Python SciPy: LIVE</span>
+                                <span v-if="statSuite.runtimes?.r_stats?.dplyr_available" class="badge bg-primary">R dplyr {{ statSuite.runtimes.r_stats.dplyr_version }}: LIVE</span>
+                                <span v-if="statSuite.koopman_vamp?.available" class="badge bg-info text-dark">Koopman VAMP-2: {{ statSuite.koopman_vamp.vamp2_score }} ({{ statSuite.koopman_vamp.regime_transitions }} regime shifts)</span>
                                 <span class="badge" :class="statSuite.runtimes?.r_stats?.available ? 'bg-success' : 'bg-secondary'">
                                     R (Rscript): {{ statSuite.runtimes?.r_stats?.available ? 'NATIVE LIVE' : 'Script Export Ready' }}
                                 </span>
@@ -909,6 +928,44 @@
                                     </table>
                                 </div>
                             </details>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 7. Open-Weights Multi-Horizon Time-Series Forecaster (Amazon Chronos-Bolt Apache-2.0 + Split-Conformal Intervals) -->
+                <div class="card mb-3 border-success">
+                    <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <span>
+                            <i class="bi bi-graph-up-arrow me-2 text-success"></i>
+                            Open-Weights Time-Series Forecasting (Amazon Chronos-Bolt [Apache-2.0] &amp; Split-Conformal 80%/95% Intervals)
+                        </span>
+                        <div class="d-flex align-items-center gap-2">
+                            <input type="number" min="5" max="120" v-model.number="forecastHorizon" class="form-control form-control-sm bg-black text-white border-secondary font-monospace" style="width:76px;" title="Forecast horizon steps">
+                            <button type="button" class="btn btn-success btn-sm py-0 fw-semibold" :disabled="forecastBusy" @click="runForecast()">
+                                <span v-if="forecastBusy"><span class="spinner-border spinner-border-sm me-1"></span>Forecasting&hellip;</span>
+                                <span v-else><i class="bi bi-play-fill me-1"></i>Run Calibrated Forecast</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="card-body small">
+                        <div v-if="!forecastData" class="text-muted text-center py-2">
+                            Click <strong>Run Calibrated Forecast</strong> to project the active acoustic dB SPL / pressure / ENF stream with distribution-free Split-Conformal 80% &amp; 95% coverage bands, rolling-origin MASE/sMAPE backtesting, and UK/International legal disclosure (100% open-weights; PredictAI excluded).
+                        </div>
+                        <div v-else>
+                            <div class="d-flex flex-wrap gap-2 mb-2 align-items-center">
+                                <span class="badge bg-success">Engine: {{ forecastData.engine_used }}</span>
+                                <span class="badge bg-primary">Stream: {{ forecastData.stream_name }} ({{ forecastData.unit || 'units' }})</span>
+                                <span class="badge bg-dark font-monospace">MASE: {{ forecastData.backtest_validation?.mase }}</span>
+                                <span class="badge bg-dark font-monospace">sMAPE: {{ forecastData.backtest_validation?.smape_pct }}%</span>
+                                <span class="badge bg-info text-dark font-monospace">Emp. 80%/95% Cov: {{ (100*(forecastData.backtest_validation?.empirical_coverage_80 || 0)).toFixed(0) }}% / {{ (100*(forecastData.backtest_validation?.empirical_coverage_95 || 0)).toFixed(0) }}%</span>
+                                <span class="badge bg-warning text-dark">Trend: {{ forecastData.forecast?.trend_direction }}</span>
+                            </div>
+                            <div id="plot_chronos_forecast" style="height:260px; background:#0b1120; border-radius:8px;" class="mb-2"></div>
+                            <div class="alert alert-light border py-2 px-3 mb-0" style="font-size:0.73rem;">
+                                <strong>Legal &amp; Scientific Notice ({{ forecastData.legal_and_scientific_profile?.license }}):</strong>
+                                {{ forecastData.legal_and_scientific_profile?.legal_analysis?.mandatory_forensic_guardrail }}
+                                <span class="text-muted d-block mt-1">Status: <code>{{ forecastData.legal_and_scientific_profile?.legal_recognition_status }}</code> &bull; Peer Review: Ansari et al., TMLR 2024; Lei et al., JASA 2018.</span>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1073,6 +1130,11 @@ Vue.createApp({
             statCorrMethod: 'pearson',
             statPairIdx: 0,
             statCodeTab: 'r',
+            enfCert: null,
+            enfCertBusy: false,
+            forecastData: null,
+            forecastBusy: false,
+            forecastHorizon: 20,
             activeDateFormat: (window.RedVoxProfile && window.RedVoxProfile.get().date_format) || 'DD-MM-YYYY-HHmmss'
         };
     },
@@ -1125,6 +1187,13 @@ Vue.createApp({
                 p.set('session_id', this.session.session_id);
             }
             return '/api/analysis/spl_validate/?' + p.toString();
+        },
+        enfCertPdfUrl() {
+            const p = new URLSearchParams({ format: 'pdf', nominal_hz: String((this.primaryEnf && this.primaryEnf.nominal_hz) || 50) });
+            const f0 = this.session && this.session.files && this.session.files[0];
+            if (f0 && f0.packet_id) p.set('packet_ids', String(f0.packet_id));
+            else if (f0 && f0.file_id) p.set('file_ids', String(f0.file_id));
+            return '/api/analysis/enf_validate/?' + p.toString();
         },
         orientationRangeBounds() {
             const ori = this.activeOrientation;
@@ -2225,6 +2294,55 @@ Vue.createApp({
                     xaxis: { title: 'Time (s)' }, yaxis: { title: 'D_M' }, legend: { orientation: 'h', y: 1.15 }
                 }, cfg);
             }
+        },
+        async runEnfForensicValidation() {
+            this.enfCertBusy = true;
+            try {
+                const p = new URLSearchParams({ nominal_hz: String((this.primaryEnf && this.primaryEnf.nominal_hz) || 50) });
+                const f0 = this.session && this.session.files && this.session.files[0];
+                if (f0 && f0.packet_id) p.set('packet_ids', String(f0.packet_id));
+                else if (f0 && f0.file_id) p.set('file_ids', String(f0.file_id));
+                const d = await fetch('/api/analysis/enf_validate/?' + p.toString()).then(r => r.json());
+                if (d.success) this.enfCert = d.certificate;
+            } finally {
+                this.enfCertBusy = false;
+            }
+        },
+        async runForecast() {
+            this.forecastBusy = true;
+            try {
+                const p = new URLSearchParams({ horizon: String(this.forecastHorizon || 20) });
+                const f0 = this.session && this.session.files && this.session.files[0];
+                if (f0 && f0.packet_id) p.set('packet_ids', String(f0.packet_id));
+                else if (f0 && f0.file_id) p.set('file_ids', String(f0.file_id));
+                else p.set('latest', '2');
+                const d = await fetch('/api/analysis/forecast/?' + p.toString()).then(r => r.json());
+                if (d.success) {
+                    this.forecastData = d;
+                    this.$nextTick(() => this.renderForecastChart());
+                }
+            } finally {
+                this.forecastBusy = false;
+            }
+        },
+        renderForecastChart() {
+            const el = document.getElementById('plot_chronos_forecast');
+            if (!el || !this.forecastData || typeof Plotly === 'undefined') return;
+            const h = this.forecastData.history || {};
+            const f = this.forecastData.forecast || {};
+            Plotly.newPlot(el, [
+                { x: h.t, y: h.y, type: 'scatter', mode: 'lines', name: 'Observed', line: { color: '#38bdf8', width: 1.8 } },
+                { x: f.t, y: f.upper_95, type: 'scatter', mode: 'lines', line: { width: 0 }, showlegend: false, hoverinfo: 'skip' },
+                { x: f.t, y: f.lower_95, type: 'scatter', mode: 'lines', fill: 'tonexty', fillcolor: 'rgba(34,197,94,0.14)', line: { width: 0 }, name: '95% Conformal Band' },
+                { x: f.t, y: f.upper_80, type: 'scatter', mode: 'lines', line: { width: 0 }, showlegend: false, hoverinfo: 'skip' },
+                { x: f.t, y: f.lower_80, type: 'scatter', mode: 'lines', fill: 'tonexty', fillcolor: 'rgba(34,197,94,0.28)', line: { width: 0 }, name: '80% Conformal Band' },
+                { x: f.t, y: f.median, type: 'scatter', mode: 'lines', name: 'Median Forecast', line: { color: '#4ade80', width: 2.2, dash: 'dash' } }
+            ], {
+                paper_bgcolor: '#0b1120', plot_bgcolor: '#0f172a', font: { color: '#e2e8f0', size: 10 },
+                margin: { l: 50, r: 15, t: 15, b: 32 },
+                xaxis: { title: 'Time (s)' }, yaxis: { title: this.forecastData.unit || this.forecastData.stream_name },
+                legend: { orientation: 'h', y: 1.15 }
+            }, { responsive: true, displaylogo: false });
         }
     }
 }).mount('#analysisStudioApp');

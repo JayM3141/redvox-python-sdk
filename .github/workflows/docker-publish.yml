@@ -91,7 +91,7 @@ jobs:
           [ "$(docker inspect --format='{{.State.Health.Status}}' redvox_smoke)" = "healthy" ]
 
           echo "Verifying core UI & API endpoints..."
-          for path in "/" "/nextgen/" "/nextgen/spa/" "/audio-enhancer/" "/analysis/" "/passive-ingest/" "/devices/" "/calendar/" "/selective-studio/" "/ml-studio/" "/map/" "/cloud/" "/inspect/" "/samples/" "/settings/" "/accounts/login/" "/api/info/" "/api/workspace/state/" "/api/workspace/inspect_bundle/?latest=1" "/api/analysis/interactive/?latest=1" "/api/analysis/spl_validate/?value=0.001&unit=kPa" "/api/analysis/statistical_runtimes/" "/api/enhancer/rl_status/" "/api/profile/settings/" "/api/profile/available_years/" "/api/settings/account/" "/api/settings/2fa/" "/api/enhancer/plugins/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/api/devices/status/" "/api/devices/forensic_audit/" "/api/devices/config/" "/api/devices/files/" "/api/devices/registry/" "/api/devices/autolaunch/" "/api/calendar/data/" "/api/selective/discover/" "/api/redpandas/master/" "/api/gis/spatial_data/" "/api/ml-studio/status/" "/api/ml-studio/finetune/catalog/" "/api/ml-studio/plugins/" "/api/ml-studio/quantum/status/" "/api/ml-studio/routing/index/" "/api/ml-studio/memory/status/" "/static/nextgen/assets/webusb-adb.js" "/static/viewer/workspace_hub.js" "/swagger/" "/swagger.json" "/redoc/"; do
+          for path in "/" "/nextgen/" "/nextgen/spa/" "/audio-enhancer/" "/analysis/" "/passive-ingest/" "/devices/" "/calendar/" "/selective-studio/" "/ml-studio/" "/map/" "/cloud/" "/inspect/" "/samples/" "/settings/" "/accounts/login/" "/api/info/" "/api/workspace/state/" "/api/workspace/inspect_bundle/?latest=1" "/api/analysis/interactive/?latest=1" "/api/analysis/spl_validate/?value=0.001&unit=kPa" "/api/analysis/enf_validate/?nominal_hz=50" "/api/analysis/forecast/?horizon=10" "/api/analysis/statistical_runtimes/" "/api/enhancer/rl_status/" "/api/profile/settings/" "/api/profile/available_years/" "/api/settings/account/" "/api/settings/2fa/" "/api/enhancer/plugins/" "/api/audio/catalog/" "/api/audio/multidevice/overlaps/" "/api/passive/status/" "/api/passive/stations/" "/api/passive/packets/" "/api/devices/status/" "/api/devices/forensic_audit/" "/api/devices/config/" "/api/devices/files/" "/api/devices/registry/" "/api/devices/autolaunch/" "/api/calendar/data/" "/api/selective/discover/" "/api/redpandas/master/" "/api/gis/spatial_data/" "/api/ml-studio/status/" "/api/ml-studio/tfr_vamp/" "/api/ml-studio/cloud_gpu/config/" "/api/ml-studio/finetune/catalog/" "/api/ml-studio/plugins/" "/api/ml-studio/quantum/status/" "/api/ml-studio/routing/index/" "/api/ml-studio/memory/status/" "/static/nextgen/assets/webusb-adb.js" "/static/viewer/workspace_hub.js" "/swagger/" "/swagger.json" "/redoc/"; do
             code=$(curl -sS --max-time 30 -o /tmp/ci_get_body.txt -w "%{http_code}" "http://127.0.0.1:8000${path}")
             echo "GET ${path} -> HTTP ${code}"
             if [ "$code" != "200" ]; then
@@ -120,10 +120,15 @@ jobs:
           curl -fsS --max-time 20 http://127.0.0.1:8000/api/devices/forensic_audit/ | grep -q '"integrity_status": "VERIFIED_ZERO_MISMATCHES"'
           ! curl -fsS --max-time 20 http://127.0.0.1:8000/static/nextgen/assets/webusb-adb.js | grep -q "USB interface is busy"
 
-          # Verify Forensic kPa -> dB SPL Metrology Validation (8/8 ISO/IEC benchmarks + Legal Certificate PDF)
+          # Verify Forensic kPa -> dB SPL (ISO 1683 + IEC 61672-1 Class 1), UK Met Police ENF, FChT/VAMP, Chronos-Bolt Forecast & Modal/DO GPU Blueprint
           curl -fsS --max-time 30 "http://127.0.0.1:8000/api/analysis/spl_validate/?value=0.001&unit=kPa" | grep -q '"all_passed": true'
           curl -fsS --max-time 30 "http://127.0.0.1:8000/api/analysis/spl_validate/?value=0.001&unit=kPa" | grep -q '"inverse_verified": true'
           curl -fsS --max-time 45 "http://127.0.0.1:8000/api/analysis/spl_validate/?value=0.001&unit=kPa&format=pdf" -o /tmp/ci_spl_cert.pdf && head -c 5 /tmp/ci_spl_cert.pdf | grep -q "%PDF-"
+          curl -fsS --max-time 45 "http://127.0.0.1:8000/api/analysis/enf_validate/?nominal_hz=50" | grep -q '"verification_status": "FORENSICALLY_VALIDATED"'
+          curl -fsS --max-time 45 "http://127.0.0.1:8000/api/analysis/enf_validate/?nominal_hz=50&format=pdf" -o /tmp/ci_enf_cert.pdf && head -c 5 /tmp/ci_enf_cert.pdf | grep -q "%PDF-"
+          curl -fsS --max-time 30 "http://127.0.0.1:8000/api/analysis/forecast/?horizon=10" | grep -q '"predictai_excluded": true'
+          curl -fsS --max-time 30 "http://127.0.0.1:8000/api/ml-studio/tfr_vamp/" | grep -q '"primary_transform"'
+          curl -fsS --max-time 30 "http://127.0.0.1:8000/api/ml-studio/cloud_gpu/blueprint/" -o /tmp/ci_gpu_bp.zip && test -s /tmp/ci_gpu_bp.zip
 
           # Verify bundled ADB & WebUSB ADB static engine + downloadable host bridge ZIP
           docker exec redvox_smoke adb version

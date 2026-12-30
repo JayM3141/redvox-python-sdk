@@ -800,3 +800,110 @@ def api_quantum_array_optimize(request):
         return JsonResponse(res)
     except Exception as e:  # noqa: BLE001
         return JsonResponse({"error": str(e)}, status=400)
+
+
+# ---------------------------------------------------------------------------------------------
+# FChT + Dual VAMP (QMUL Vamp + Koopman VAMP) Autonomous TFR API
+# ---------------------------------------------------------------------------------------------
+
+
+@csrf_exempt
+def api_ml_tfr_vamp(request):
+    """
+    Execute Autonomous Fan-Chirp Transform (FChT), QMUL Vamp-parity Audio Extractors
+    (`pYIN` F0/voicing, spectral-flux onsets, 12-bin chroma), and Koopman VAMP dynamical
+    regime decomposition on a RedVox recording or inline audio signal.
+    """
+    from .tfr_vamp_engine import run_autonomous_tfr_analysis
+
+    body = _parse_json_body(request) if request.method == "POST" else dict(request.GET.items())
+    samples, sr, meta = _load_audio_from_file_id_or_body(body)
+    if samples.size < 64 or sr <= 0:
+        # Provide deterministic chirped + voiced test waveform when catalog is empty
+        sr = 8000.0
+        t = np.arange(int(sr * 2.0), dtype=np.float64) / sr
+        f_inst = 240.0 + 180.0 * t
+        phi = 2.0 * np.pi * np.cumsum(f_inst) / sr
+        samples = (0.4 * np.sin(phi) + 0.2 * np.sin(2.0 * phi)).astype(np.float32)
+        meta = {"file_id": "demo_chirp", "filename": "demo_doppler_chirp.rdvxm", "station_id": "demo", "demo_signal": True}
+
+    res = run_autonomous_tfr_analysis(samples, sr)
+    res["source"] = {k: v for k, v in meta.items() if k != "sensor_data"}
+    return JsonResponse(res)
+
+
+# ---------------------------------------------------------------------------------------------
+# Cloud-Side GPU ML Training & Fine-Tuning APIs (Modal Serverless GPU + DigitalOcean)
+# ---------------------------------------------------------------------------------------------
+
+
+@csrf_exempt
+def api_cloud_gpu_config(request):
+    """Get or save Modal Serverless GPU & DigitalOcean GPU Droplet settings (tokens masked on GET)."""
+    from .cloud_gpu_training_engine import get_cloud_gpu_config_public, save_cloud_gpu_config
+
+    if request.method == "GET":
+        return JsonResponse({"success": True, **get_cloud_gpu_config_public()})
+    if request.method == "POST":
+        body = _parse_json_body(request)
+        updated = save_cloud_gpu_config(body)
+        return JsonResponse({"success": True, **updated})
+    return JsonResponse({"error": "Method not allowed"}, status=405)
+
+
+@csrf_exempt
+def api_cloud_gpu_launch(request):
+    """Launch (or dry-run validate) a cloud GPU fine-tuning job on Modal or DigitalOcean."""
+    from .cloud_gpu_training_engine import launch_cloud_gpu_training_job
+
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+    body = _parse_json_body(request)
+    try:
+        server_url = request.build_absolute_uri("/").rstrip("/")
+    except Exception:  # noqa: BLE001
+        server_url = "http://127.0.0.1:8000"
+    res = launch_cloud_gpu_training_job(
+        provider=str(body.get("provider") or "modal_serverless_gpu"),
+        model_name=str(body.get("model_name") or "RedVox Cloud GPU Audio Model"),
+        recipe=str(body.get("recipe") or "audio_classifier_onnx"),
+        gpu=str(body.get("gpu") or ""),
+        classes=body.get("classes") if isinstance(body.get("classes"), list) else None,
+        epochs=int(body.get("epochs") or 30),
+        callback_url=f"{server_url}/api/ml-studio/cloud_gpu/callback/",
+        dry_run=bool(body.get("dry_run", False)),
+        feature_blocks=body.get("feature_blocks") if isinstance(body.get("feature_blocks"), list) else None,
+    )
+    return JsonResponse(res, status=200 if res.get("success") else 400)
+
+
+def api_cloud_gpu_blueprint(request):
+    """Download ready-to-deploy Modal Serverless GPU `.py` + DigitalOcean self-destructing `cloud-init.yaml` ZIP."""
+    from django.http import HttpResponse
+    from .cloud_gpu_training_engine import build_cloud_gpu_blueprint_zip
+
+    try:
+        server_url = request.build_absolute_uri("/").rstrip("/")
+    except Exception:  # noqa: BLE001
+        server_url = "http://127.0.0.1:8000"
+    gpu = str(request.GET.get("gpu") or "L4").strip()
+    recipe = str(request.GET.get("recipe") or "audio_classifier_onnx").strip()
+    zbytes = build_cloud_gpu_blueprint_zip(server_url=server_url, gpu=gpu, recipe=recipe)
+    resp = HttpResponse(zbytes, content_type="application/zip")
+    resp["Content-Disposition"] = 'attachment; filename="redvox-cloud-gpu-trainer-blueprint.zip"'
+    resp["Content-Length"] = str(len(zbytes))
+    return resp
+
+
+@csrf_exempt
+def api_cloud_gpu_callback(request):
+    """Receive trained INT8 `.onnx` artifact posted back from Modal / DigitalOcean and hot-register into ModelRouter."""
+    from .cloud_gpu_training_engine import ingest_cloud_gpu_onnx_callback
+
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+    raw_body = request.body or b""
+    body = _parse_json_body(request)
+    sig = request.META.get("HTTP_X_REDVOX_SIGNATURE", "")
+    res = ingest_cloud_gpu_onnx_callback(body, signature_header=sig, raw_body=raw_body)
+    return JsonResponse(res, status=200 if res.get("success") else 400)

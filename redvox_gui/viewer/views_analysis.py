@@ -1242,3 +1242,166 @@ def api_analysis_statistical_suite(request):
                 tp.unlink()
             except OSError:
                 pass
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def api_analysis_enf_validate(request):
+    """
+    UK Metropolitan Police (Cooper 2008/2009) / Grigoras / ENFSI FSAAWG / CrimPR Part 19
+    ENF Forensic Validation & Reference Grid Matcher endpoint (JSON or court-ready PDF via format=pdf).
+    """
+    from .audio_engine import load_normalized_samples, parse_packet_metadata
+    from .enf_engine import build_enf_uk_forensic_certificate, generate_enf_forensic_certificate_pdf
+    from .views_workspace import _parse_int_list, _split_csv, parse_request_params, resolve_unified_targets
+
+    params = parse_request_params(request)
+    fmt = str(params.get("format") or "json").strip().lower()
+    raw_nom = params.get("nominal_hz")
+    try:
+        nom_hz = float(raw_nom) if raw_nom not in (None, "", "auto") else 50.0
+    except (TypeError, ValueError):
+        nom_hz = 50.0
+
+    ref_series = params.get("reference_enf_hz")
+    if isinstance(ref_series, str) and ref_series.strip():
+        try:
+            ref_series = [float(x.strip()) for x in ref_series.replace("\n", ",").split(",") if x.strip()]
+        except ValueError:
+            ref_series = None
+    elif not isinstance(ref_series, list):
+        ref_series = None
+
+    samples = None
+    sr = 0.0
+    src_ctx: Dict[str, Any] = {}
+    temp_path: Optional[Path] = None
+    try:
+        up = request.FILES.get("file") or (request.FILES.getlist("files")[0] if request.FILES.getlist("files") else None)
+        if up is not None:
+            ext = Path(up.name).suffix.lower()
+            if ext in (".rdvxm", ".rdvxz"):
+                with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+                    for ch in up.chunks():
+                        tmp.write(ch)
+                    temp_path = Path(tmp.name)
+                meta = parse_packet_metadata(temp_path)
+                if meta is not None:
+                    samples = load_normalized_samples(meta)
+                    sr = float(meta.sample_rate_hz or 0.0)
+                    src_ctx = {"filename": up.name, "station_id": meta.station_id, "sample_rate_hz": sr}
+        if samples is None:
+            fids = _split_csv(params.get("file_ids") or params.get("file_id"))
+            pids = _parse_int_list(params.get("packet_ids") or params.get("packet_id"))
+            eids = _parse_int_list(params.get("extracted_ids") or params.get("extracted_id"))
+            latest_n = int(params.get("latest") or 0) if str(params.get("latest") or "").isdigit() else 0
+            if fids or pids or eids or latest_n > 0:
+                resolved, _ = resolve_unified_targets(file_ids=fids, packet_ids=pids, extracted_ids=eids, latest=latest_n, max_items=1)
+                if resolved and resolved[0].get("path") and resolved[0]["path"].exists():
+                    meta = parse_packet_metadata(resolved[0]["path"])
+                    if meta is not None:
+                        samples = load_normalized_samples(meta)
+                        sr = float(meta.sample_rate_hz or 0.0)
+                        src_ctx = {"filename": resolved[0]["filename"], "station_id": meta.station_id, "sample_rate_hz": sr}
+
+        cert = build_enf_uk_forensic_certificate(
+            samples=samples,
+            sample_rate_hz=sr,
+            nominal_hz=nom_hz,
+            reference_enf_hz=ref_series,
+            source_context=src_ctx,
+        )
+        if fmt == "pdf":
+            cf = get_saved_custom_report_fields()
+            pdf_bytes = generate_enf_forensic_certificate_pdf(cert, custom_fields=cf)
+            resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+            resp["Content-Disposition"] = f'attachment; filename="redvox_uk_enf_forensic_certificate_{datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")}.pdf"'
+            resp["Content-Length"] = str(len(pdf_bytes))
+            return resp
+        return JsonResponse({"success": True, "certificate": cert})
+    finally:
+        if temp_path is not None:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def api_analysis_forecast(request):
+    """
+    Open-Weights Multi-Horizon Time-Series Forecasting (Amazon Chronos-Bolt [Apache-2.0] +
+    Distribution-Free Split-Conformal Prediction Intervals) over RedVox barometer, dB SPL,
+    audio RMS, or ENF streams — with UK & international legal admissibility disclosure.
+    (Excludes proprietary SaaS predictors such as PredictAI.)
+    """
+    from .advanced_analytics_engine import extract_synchronized_streams
+    from .timeseries_forecast_engine import forecast_redvox_series
+    from .views_workspace import _parse_int_list, _split_csv, parse_request_params, resolve_unified_targets
+
+    params = parse_request_params(request)
+    try:
+        horizon = max(3, min(120, int(params.get("horizon") or 20)))
+    except (TypeError, ValueError):
+        horizon = 20
+    stream_pref = str(params.get("stream") or "").strip()
+    prefer_cb = str(params.get("prefer_chronos_bolt", "true")).strip().lower() not in ("0", "false", "no")
+
+    # Allow direct numeric series forecasting OR automatic extraction from RedVox packets
+    raw_vals = params.get("values")
+    if isinstance(raw_vals, list) and len(raw_vals) >= 12:
+        res = forecast_redvox_series(
+            raw_vals,
+            timestamps=params.get("timestamps") if isinstance(params.get("timestamps"), list) else None,
+            stream_name=stream_pref or "custom_sensor_series",
+            unit=str(params.get("unit") or ""),
+            horizon=horizon,
+            prefer_chronos_bolt=prefer_cb,
+        )
+        return JsonResponse(res, status=200 if res.get("success") else 400)
+
+    fids = _split_csv(params.get("file_ids") or params.get("file_id"))
+    pids = _parse_int_list(params.get("packet_ids") or params.get("packet_id"))
+    eids = _parse_int_list(params.get("extracted_ids") or params.get("extracted_id"))
+    try:
+        latest_n = int(params.get("latest") or 0)
+    except (TypeError, ValueError):
+        latest_n = 0
+    if not (fids or pids or eids or latest_n > 0):
+        latest_n = 2
+
+    resolved, _ = resolve_unified_targets(file_ids=fids, packet_ids=pids, extracted_ids=eids, latest=latest_n, max_items=4)
+    pkt_items = [{"path": r["path"], "filename": r["filename"]} for r in resolved if r.get("path") and r["path"].exists()]
+    if not pkt_items:
+        # Provide deterministic synthetic barometer/dB SPL demonstration series if catalog is empty
+        t_demo = np.linspace(0, 60, 64)
+        y_demo = 62.5 + 1.8 * np.sin(2 * np.pi * t_demo / 15.0) + 0.03 * t_demo + 0.25 * np.cos(2 * np.pi * t_demo / 6.0)
+        res = forecast_redvox_series(
+            y_demo, timestamps=t_demo, stream_name="demo_acoustic_db_spl", unit="dB SPL",
+            horizon=horizon, prefer_chronos_bolt=prefer_cb,
+        )
+        res["demo_series"] = True
+        return JsonResponse(res)
+
+    sync = extract_synchronized_streams(pkt_items, target_points=96)
+    names = sync.get("stream_names") or []
+    streams = sync.get("streams") or {}
+    if not names:
+        return JsonResponse({"success": False, "available": False, "error": "No non-constant sensor or audio streams found in selected packets."}, status=400)
+
+    chosen = stream_pref if stream_pref in streams else next(
+        (nm for nm in names if "spl" in nm.lower() or "pressure" in nm.lower() or "rms" in nm.lower() or "enf" in nm.lower()),
+        names[0],
+    )
+    unit = (sync.get("stream_meta") or {}).get(chosen, {}).get("unit", "")
+    res = forecast_redvox_series(
+        streams[chosen],
+        timestamps=sync.get("t_grid"),
+        stream_name=chosen,
+        unit=unit,
+        horizon=horizon,
+        prefer_chronos_bolt=prefer_cb,
+    )
+    res["available_streams"] = names
+    return JsonResponse(res)

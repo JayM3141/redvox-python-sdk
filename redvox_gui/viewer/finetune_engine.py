@@ -124,6 +124,24 @@ AVAILABLE_FEATURE_BLOCKS: Dict[str, Dict[str, Any]] = {
         "dim": 15,
         "description": "Accelerometer, gyroscope, magnetometer, barometer mean/std/trend, light, ambient temp & humidity.",
     },
+    "fcht_chirp_harmonics": {
+        "label": "Fan-Chirp Transform (FChT) Doppler & Non-Stationary Chirp Features",
+        "category": "Scientific Time-Frequency",
+        "dim": 12,
+        "description": "Time-warped chirp slope alpha*(t), Doppler sweep rate, sparsity gain over STFT, and de-chirped peak statistics.",
+    },
+    "vamp_pyin_onsets": {
+        "label": "VAMP Audio Analysis (pYIN F0 Pitch, Voicing, Spectral-Flux Onsets & 12-Bin Chroma)",
+        "category": "VAMP Audio Analysis",
+        "dim": 16,
+        "description": "QMUL Vamp-compatible probabilistic YIN fundamental frequency, voicing ratio, onset rate, and 12-bin harmonic chroma.",
+    },
+    "koopman_vamp_modes": {
+        "label": "Koopman VAMP Slow Dynamical Regime Eigenmodes (VAMP-2 Score)",
+        "category": "Multi-Sensor Fusion",
+        "dim": 8,
+        "description": "Variational Approach for Markov Processes time-lagged covariance singular values, VAMP-2 score, and regime transitions.",
+    },
 }
 
 FINETUNE_PRESET_TEMPLATES: Dict[str, Dict[str, Any]] = {
@@ -301,6 +319,30 @@ def extract_granular_feature_vector(
         ][:15]
         vals.extend(float(nf.get(k, 0.0)) for k in sensor_keys)
         names.extend([f"sensor_{i:02d}_{k}" for i, k in enumerate(sensor_keys)])
+
+    if any(b in blocks for b in ("fcht_chirp_harmonics", "vamp_pyin_onsets", "koopman_vamp_modes")):
+        from .tfr_vamp_engine import run_autonomous_tfr_analysis
+        tfr = run_autonomous_tfr_analysis(
+            x, sr,
+            include_fcht="fcht_chirp_harmonics" in blocks,
+            include_vamp="vamp_pyin_onsets" in blocks,
+            include_koopman="koopman_vamp_modes" in blocks,
+        )
+        if "fcht_chirp_harmonics" in blocks:
+            fv = ((tfr.get("fcht") or {}).get("feature_vector") or [0.0] * 12)[:12]
+            fv = list(fv) + [0.0] * (12 - len(fv))
+            vals.extend(float(v) for v in fv)
+            names.extend([f"fcht_{i:02d}" for i in range(12)])
+        if "vamp_pyin_onsets" in blocks:
+            vv = ((tfr.get("vamp") or {}).get("feature_vector") or [0.0] * 16)[:16]
+            vv = list(vv) + [0.0] * (16 - len(vv))
+            vals.extend(float(v) for v in vv)
+            names.extend([f"vamp_{i:02d}" for i in range(16)])
+        if "koopman_vamp_modes" in blocks:
+            kv = ((tfr.get("koopman_vamp") or {}).get("feature_vector") or [0.0] * 8)[:8]
+            kv = list(kv) + [0.0] * (8 - len(kv))
+            vals.extend(float(v) for v in kv)
+            names.extend([f"koopman_vamp_{i:02d}" for i in range(8)])
 
     if custom_plugin_ids:
         from .plugin_engine import get_plugin_registry

@@ -70,9 +70,14 @@ def _probe_cli_version(cmd: Sequence[str], timeout: float = 5.0) -> Tuple[bool, 
 
 
 def detect_statistical_runtimes() -> Dict[str, Any]:
-    """Detect live availability of Python SciPy, R (`Rscript`), and Julia (`julia`)."""
+    """Detect live availability of Python SciPy, R (`Rscript` + `dplyr`), and Julia (`julia`)."""
     import scipy
     r_ok, r_ver = _probe_cli_version(["Rscript", "--version"])
+    dplyr_ok, dplyr_ver = (False, "")
+    if r_ok:
+        dplyr_ok, dplyr_ver = _probe_cli_version(
+            ["Rscript", "--vanilla", "-e", "if (requireNamespace('dplyr', quietly=TRUE)) cat(as.character(packageVersion('dplyr'))) else quit(status=1)"]
+        )
     jl_ok, jl_ver = _probe_cli_version(["julia", "--version"])
     return {
         "python_scipy": {
@@ -84,7 +89,9 @@ def detect_statistical_runtimes() -> Dict[str, Any]:
             "available": r_ok,
             "binary": shutil.which("Rscript") or "",
             "version": r_ver or "Not installed locally (reproducible .R script export always available)",
-            "role": "Native R statistical execution (cor.test, BH FDR, ccf, lm Granger, prcomp, shapiro.test, mahalanobis)",
+            "dplyr_available": dplyr_ok,
+            "dplyr_version": dplyr_ver if dplyr_ok else "",
+            "role": "Native R statistical execution (dplyr tidyverse pipelines, cor.test, BH FDR, ccf, lm Granger, prcomp, shapiro.test, mahalanobis)",
         },
         "julia_stats": {
             "available": jl_ok,
@@ -545,6 +552,18 @@ if (k >= 2) {{
   pairs_df$fdr_q <- p.adjust(pairs_df$pearson_p, method = "BH")
 }}
 
+# 1b. Tidyverse dplyr Aggregation & Ranked Summary (uses dplyr when installed, graceful base-R fallback)
+has_dplyr <- requireNamespace("dplyr", quietly = TRUE)
+dplyr_ver <- if (has_dplyr) as.character(packageVersion("dplyr")) else ""
+if (has_dplyr && nrow(pairs_df) > 0) {{
+  pairs_df <- dplyr::mutate(
+    pairs_df,
+    abs_r = abs(pearson_r),
+    fdr_sig = fdr_q < 0.05
+  ) |>
+    dplyr::arrange(dplyr::desc(abs_r))
+}}
+
 # 2. Principal Component Analysis (Standardized)
 pca_var_pct <- numeric()
 if (k >= 2 && n >= 4) {{
@@ -580,8 +599,11 @@ pair_json <- if (nrow(pairs_df) > 0) {{
 }} else character()
 
 cat(sprintf(
-  '{{"engine":"R","r_version":"%s","n_points":%d,"n_streams":%d,"pca_variance_pct":[%s],"mahalanobis_anomalies_99":%d,"shapiro_p":[%s],"pairs":[%s]}}\\n',
-  j_esc(R.version.string), n, k,
+  '{{"engine":"R","r_version":"%s","dplyr_used":%s,"dplyr_version":"%s","n_points":%d,"n_streams":%d,"pca_variance_pct":[%s],"mahalanobis_anomalies_99":%d,"shapiro_p":[%s],"pairs":[%s]}}\\n',
+  j_esc(R.version.string),
+  ifelse(has_dplyr, "true", "false"),
+  j_esc(dplyr_ver),
+  n, k,
   paste(fmt_num(pca_var_pct), collapse = ","),
   anom_count,
   paste(fmt_num(shapiro_p), collapse = ","),
@@ -864,9 +886,14 @@ def run_advanced_statistical_analytics(
             "top_loadings": loadings[:5],
         })
 
-    # 5. Change-Point Detection & Multivariate Mahalanobis Anomalies
+    # 5. Change-Point Detection, Multivariate Mahalanobis Anomalies & Koopman VAMP Slow Modes
     change_points = _detect_change_points_cusum(t_grid, streams)
     anomalies = _multivariate_anomalies_mahalanobis(t_grid, names, X_std)
+    try:
+        from .tfr_vamp_engine import compute_koopman_vamp
+        koopman_vamp = compute_koopman_vamp(streams, lag_steps=2, n_modes=3)
+    except Exception:  # noqa: BLE001
+        koopman_vamp = {"available": False}
 
     # 6. Native R / Julia Execution & Numerical Parity Check (whenever installed!)
     pref = (preferred_engine or "auto").strip().lower()
@@ -1006,6 +1033,7 @@ def run_advanced_statistical_analytics(
         },
         "change_points": change_points,
         "anomalies": anomalies,
+        "koopman_vamp": koopman_vamp,
         "structured_insights": {
             "executive_verdict": executive_verdict,
             "ranked_findings": ranked_findings,

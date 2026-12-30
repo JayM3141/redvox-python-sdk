@@ -2074,3 +2074,179 @@ class RedVoxPlatformUpgradesTests(TestCase):
         self.assertIn("ro.product.brand", js_txt)
         self.assertIn("_rawDevices", js_txt)
         self.assertNotIn("USB interface is busy", js_txt)
+
+    def test_uk_met_police_enf_iec61672_spl_fcht_vamp_cloud_gpu_chronos(self):
+        """
+        End-to-end validation of:
+          1. UK Met Police (Cooper 2008/2009) / ENFSI / CrimPR Part 19 ENF accuracy & splice certificate (JSON + PDF)
+          2. UK BS 4142 & IEC 61672-1 Table 3 Class 1 digital A/C/Z weighting + SPL certificate
+          3. Autonomous Fan-Chirp Transform (FChT), QMUL Vamp-parity (pYIN/onsets/chroma) & Koopman VAMP
+          4. Cloud GPU training backends (Modal Serverless GPU + DigitalOcean auto-destroy Droplet + ONNX callback)
+          5. R dplyr tidyverse script generation + Amazon Chronos-Bolt (Apache-2.0) Split-Conformal Forecaster (PredictAI excluded)
+        """
+        import base64
+        import hashlib
+        from .enf_engine import match_enf_against_reference
+        from .models import MLModelArtifact
+        from .spl_metrology_engine import compute_weighted_acoustic_metrics, run_iec61672_weighting_validation
+
+        # 1. UK Met Police / ENFSI ENF Validation API (JSON + PDF) & Reference Grid Matcher
+        r_enf = self.client.get("/api/analysis/enf_validate/?nominal_hz=50")
+        self.assertEqual(r_enf.status_code, 200)
+        ecert = r_enf.json()["certificate"]
+        self.assertEqual(ecert["verification_status"], "FORENSICALLY_VALIDATED")
+        self.assertTrue(ecert["benchmark_suite"]["all_passed"])
+        self.assertEqual(ecert["benchmark_suite"]["passed_count"], 6)
+        self.assertEqual(len(ecert["sha256_digest"]), 64)
+        self.assertTrue(any("Dlugosz" in x["rule"] for x in ecert["uk_legal_checklist"]))
+
+        r_enf_pdf = self.client.get("/api/analysis/enf_validate/?nominal_hz=50&format=pdf")
+        self.assertEqual(r_enf_pdf.status_code, 200)
+        self.assertTrue(r_enf_pdf.content.startswith(b"%PDF-"))
+
+        rng = np.random.default_rng(12345)
+        ref_grid = 50.0 + np.cumsum(rng.normal(0.0, 0.008, size=180))
+        q_trace = ref_grid[75:95] + rng.normal(0.0, 0.0005, size=20)
+        mres = match_enf_against_reference(q_trace, ref_grid, step_seconds=1.0)
+        self.assertTrue(mres["available"])
+        self.assertEqual(mres["best_lag_index"], 75)
+        self.assertGreater(mres["best_pearson_r"], 0.98)
+        self.assertLess(mres["best_rmse_mhz"], 2.0)
+
+        # 2. IEC 61672-1 Class 1 Digital A/C/Z Weighting & UK BS 4142 SPL Validation
+        iec = run_iec61672_weighting_validation(48000.0)
+        self.assertTrue(iec["all_passed"])
+        self.assertLess(iec["max_deviation_db"], 1.1)
+        t_sig = np.arange(48000) / 48000.0
+        tone_1k = 0.25 * np.sin(2.0 * np.pi * 1000.0 * t_sig)
+        wmet = compute_weighted_acoustic_metrics(tone_1k, 48000.0, mic_calibration_offset_db=94.0)
+        self.assertTrue(wmet["available"])
+        # At 1 kHz, A-, C-, and Z-weighting must agree within 0.2 dB per IEC 61672-1!
+        self.assertAlmostEqual(wmet["L_Aeq"], wmet["L_Zeq"], delta=0.25)
+        self.assertAlmostEqual(wmet["L_Ceq"], wmet["L_Zeq"], delta=0.25)
+        self.assertIn("bs4142", wmet)
+
+        r_spl = self.client.get("/api/analysis/spl_validate/?value=0.001&unit=kPa")
+        self.assertEqual(r_spl.status_code, 200)
+        scert = r_spl.json()["certificate"]
+        self.assertEqual(scert["certificate_version"], "RVX-SPL-METROLOGY-2.0-UK")
+        self.assertTrue(scert["iec61672_weighting_validation"]["all_passed"])
+        self.assertGreaterEqual(len(scert["admissibility"]["uk_crimpr19_fsr_checklist"]), 3)
+
+        # 3. Autonomous FChT + Dual VAMP (QMUL Vamp + Koopman VAMP) + Fine-Tuning Feature Blocks
+        sr = 8000.0
+        tc = np.arange(int(sr * 1.5)) / sr
+        f_inst = 220.0 + 260.0 * tc
+        phi = 2.0 * np.pi * np.cumsum(f_inst) / sr
+        chirp = (0.45 * np.sin(phi) + 0.22 * np.sin(2.0 * phi)).tolist()
+        r_tfr = self.client.post(
+            "/api/ml-studio/tfr_vamp/",
+            data=json.dumps({"audio": chirp, "sample_rate": sr}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_tfr.status_code, 200)
+        td = r_tfr.json()
+        self.assertTrue(td["success"])
+        self.assertTrue(td["fcht"]["available"])
+        self.assertTrue(td["vamp"]["available"])
+        self.assertTrue(td["koopman_vamp"]["available"])
+        self.assertGreaterEqual(td["fcht"]["summary"]["sparsity_gain_over_stft"], 1.0)
+        self.assertIn("primary_transform", td["autonomous_selection"])
+
+        ft_cat = self.client.get("/api/ml-studio/finetune/catalog/").json()
+        for blk in ("fcht_chirp_harmonics", "vamp_pyin_onsets", "koopman_vamp_modes"):
+            self.assertIn(blk, ft_cat["feature_blocks"])
+
+        # 4. Cloud GPU Training (Modal Serverless GPU + DigitalOcean Auto-Destroy + ONNX Callback)
+        r_cfg = self.client.post(
+            "/api/ml-studio/cloud_gpu/config/",
+            data=json.dumps({
+                "default_provider": "modal_serverless_gpu",
+                "modal_endpoint_url": "https://example--redvox.modal.run",
+                "do_api_token": "dop_v1_secret_test_token",
+                "do_max_ttl_minutes": 60,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(r_cfg.status_code, 200)
+        cfg_pub = r_cfg.json()
+        self.assertTrue(cfg_pub["digitalocean"]["has_api_token"])
+        self.assertNotIn("dop_v1_secret_test_token", json.dumps(cfg_pub))
+
+        r_m = self.client.post(
+            "/api/ml-studio/cloud_gpu/launch/",
+            data=json.dumps({"provider": "modal_serverless_gpu", "model_name": "Modal FChT Test", "gpu": "L4", "dry_run": True}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_m.status_code, 200)
+        self.assertEqual(r_m.json()["job"]["status"], "dry_run_validated")
+        self.assertIn("modal.App", r_m.json()["job"]["blueprint_script_preview"])
+
+        r_do = self.client.post(
+            "/api/ml-studio/cloud_gpu/launch/",
+            data=json.dumps({"provider": "digitalocean_gpu_droplet", "model_name": "DO Watchdog Test", "dry_run": True}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_do.status_code, 200)
+        self.assertIn("api.digitalocean.com/v2/droplets", r_do.json()["job"]["blueprint_script_preview"])
+
+        r_bp = self.client.get("/api/ml-studio/cloud_gpu/blueprint/")
+        self.assertEqual(r_bp.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(r_bp.content)) as zf:
+            self.assertIn("redvox_modal_trainer.py", zf.namelist())
+            self.assertIn("redvox_digitalocean_gpu_cloud_init.yaml", zf.namelist())
+
+        dummy_onnx = b"ONNX_TEST_BINARY_PAYLOAD_V1"
+        r_cb = self.client.post(
+            "/api/ml-studio/cloud_gpu/callback/",
+            data=json.dumps({
+                "job_id": "gpu_test_cb_01",
+                "provider": "modal_serverless_gpu",
+                "model_name": "Modal Callback Classifier",
+                "classes": ["Ambient", "Drone"],
+                "onnx_b64": base64.b64encode(dummy_onnx).decode("ascii"),
+                "onnx_sha256": hashlib.sha256(dummy_onnx).hexdigest(),
+                "metrics": {"train_accuracy": 0.96},
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(r_cb.status_code, 200)
+        self.assertTrue(MLModelArtifact.objects.filter(model_id="cloud_gpu_gpu_test_cb_01").exists())
+
+        # 5. Open-Weights Amazon Chronos-Bolt (Apache-2.0) Split-Conformal Forecaster (NO PredictAI) & R dplyr
+        series_t = np.linspace(0, 60, 64)
+        series_y = (60.0 + 2.5 * np.sin(2.0 * np.pi * series_t / 12.0) + 0.05 * series_t).tolist()
+        r_fc = self.client.post(
+            "/api/analysis/forecast/",
+            data=json.dumps({"values": series_y, "timestamps": series_t.tolist(), "stream": "barometer_db_spl", "unit": "dB SPL", "horizon": 12}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_fc.status_code, 200)
+        fd = r_fc.json()
+        self.assertTrue(fd["success"])
+        self.assertTrue(fd["backends"]["predictai_excluded"])
+        self.assertIn("Apache-2.0", fd["legal_and_scientific_profile"]["license"])
+        self.assertEqual(fd["legal_and_scientific_profile"]["legal_recognition_status"], "NO_JUDICIAL_PRECEDENT_YET — CORROBORATIVE_ANALYTICAL_TOOL_ONLY")
+        fc = fd["forecast"]
+        self.assertEqual(len(fc["median"]), 12)
+        for i in range(12):
+            self.assertLessEqual(fc["lower_95"][i], fc["lower_80"][i])
+            self.assertLessEqual(fc["lower_80"][i], fc["median"][i])
+            self.assertLessEqual(fc["median"][i], fc["upper_80"][i])
+            self.assertLessEqual(fc["upper_80"][i], fc["upper_95"][i])
+
+        # Verify dplyr check in statistical_runtimes & Swagger coverage for all 7 new endpoints
+        rt = self.client.get("/api/analysis/statistical_runtimes/").json()
+        self.assertIn("dplyr_available", rt["runtimes"]["r_stats"])
+
+        sw = self.client.get("/swagger.json").json()
+        for ep in (
+            "/api/analysis/enf_validate/",
+            "/api/analysis/forecast/",
+            "/api/ml-studio/tfr_vamp/",
+            "/api/ml-studio/cloud_gpu/config/",
+            "/api/ml-studio/cloud_gpu/launch/",
+            "/api/ml-studio/cloud_gpu/blueprint/",
+            "/api/ml-studio/cloud_gpu/callback/",
+        ):
+            self.assertIn(ep, sw["paths"])
