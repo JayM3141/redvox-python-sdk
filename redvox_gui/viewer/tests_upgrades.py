@@ -1759,12 +1759,16 @@ class RedVoxPlatformUpgradesTests(TestCase):
             self.assertEqual(len(r_one.json()["per_device"]), 1)
             self.assertEqual(r_one.json()["per_device"][0]["serial"], "R3CR_PHONE_A")
 
-        # 3. Verify compiled WebUSB JS bundle has silent conflict recovery & NO blocking busy error text
+        # 3. Verify compiled WebUSB JS bundle has silent conflict recovery, raw-device Map
+        #    (preventing Vue 3 Proxy "Cannot read from private field" crash), & NO blocking busy error text
         bundle_p = Path(__file__).resolve().parent / "static" / "nextgen" / "assets" / "webusb-adb.js"
         self.assertTrue(bundle_p.is_file())
         b_txt = bundle_p.read_text(encoding="utf-8", errors="ignore")
         self.assertIn("/api/devices/adb/release/", b_txt)
         self.assertIn("/api/devices/one_click_extract/", b_txt)
+        self.assertIn("_rawDevices", b_txt)
+        self.assertIn("_toPlainDescriptor", b_txt)
+        self.assertIn("_resolveRawDevice", b_txt)
         self.assertNotIn("USB interface is busy", b_txt)
 
         # 4. Verify updated auto-launch watcher script syntax & local CORS helper presence

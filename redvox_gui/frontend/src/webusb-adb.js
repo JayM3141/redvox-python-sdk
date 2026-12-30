@@ -296,6 +296,49 @@ class RedVoxWebUsbManager {
   constructor() {
     this.activeSyncs = new Set();
     this.observer = null;
+    // Keep raw AdbDaemonWebUsbDevice instances strictly inside this non-reactive Map!
+    // Vue 3 reactive() wraps objects stored in component state inside JS Proxies, which
+    // breaks ES2022 private class fields (#raw / #serial) inside @yume-chan/adb with:
+    //   "TypeError: Cannot read from private field"
+    // By only returning plain JSON descriptors to callers and resolving raw handles from
+    // this private Map by serial, Vue / React / any Proxy wrapper can NEVER break WebUSB.
+    this._rawDevices = new Map();
+  }
+
+  _toPlainDescriptor(d) {
+    if (!d) return null;
+    const serial = String(d.serial || '');
+    if (serial) {
+      this._rawDevices.set(serial, d);
+    }
+    return {
+      serial,
+      name: String(d.name || d.raw?.productName || 'Android Device'),
+      vendorId: d.raw?.vendorId ?? null,
+      productId: d.raw?.productId ?? null,
+    };
+  }
+
+  async _resolveRawDevice(pairedItemOrSerial) {
+    const serial =
+      typeof pairedItemOrSerial === 'string'
+        ? pairedItemOrSerial.trim()
+        : String(pairedItemOrSerial?.serial || '').trim();
+    if (serial && this._rawDevices.has(serial)) {
+      return this._rawDevices.get(serial);
+    }
+    // Refresh from WebUSB browser manager in case the page/device list re-enumerated
+    const mgr = AdbDaemonWebUsbDeviceManager.BROWSER;
+    if (mgr) {
+      const devs = await mgr.getDevices();
+      for (const d of devs) {
+        if (d?.serial) this._rawDevices.set(String(d.serial), d);
+      }
+      if (serial && this._rawDevices.has(serial)) {
+        return this._rawDevices.get(serial);
+      }
+    }
+    return null;
   }
 
   isSupported() {
@@ -306,13 +349,7 @@ class RedVoxWebUsbManager {
     const mgr = AdbDaemonWebUsbDeviceManager.BROWSER;
     if (!mgr) return [];
     const devs = await mgr.getDevices();
-    return devs.map((d) => ({
-      serial: d.serial,
-      name: d.name || d.raw?.productName || 'Android Device',
-      vendorId: d.raw?.vendorId,
-      productId: d.raw?.productId,
-      _device: d,
-    }));
+    return devs.map((d) => this._toPlainDescriptor(d)).filter(Boolean);
   }
 
   async requestAndPairDevice() {
@@ -324,13 +361,7 @@ class RedVoxWebUsbManager {
     }
     const dev = await mgr.requestDevice();
     if (!dev) return null;
-    return {
-      serial: dev.serial,
-      name: dev.name || dev.raw?.productName || 'Android Device',
-      vendorId: dev.raw?.vendorId,
-      productId: dev.raw?.productId,
-      _device: dev,
-    };
+    return this._toPlainDescriptor(dev);
   }
 
   async startObserving({ onChange, onAdded, onRemoved } = {}) {
@@ -338,31 +369,20 @@ class RedVoxWebUsbManager {
     if (!mgr || this.observer) return null;
     const observer = await mgr.trackDevices();
     observer.onListChange((list) => {
-      if (onChange) {
-        onChange(
-          list.map((d) => ({
-            serial: d.serial,
-            name: d.name || d.raw?.productName || 'Android Device',
-            _device: d,
-          }))
-        );
-      }
+      const plain = list.map((d) => this._toPlainDescriptor(d)).filter(Boolean);
+      if (onChange) onChange(plain);
     });
     observer.onDeviceAdd((added) => {
-      if (onAdded) {
-        onAdded(
-          added.map((d) => ({
-            serial: d.serial,
-            name: d.name || d.raw?.productName || 'Android Device',
-            _device: d,
-          }))
-        );
-      }
+      const plain = added.map((d) => this._toPlainDescriptor(d)).filter(Boolean);
+      if (onAdded) onAdded(plain);
     });
     observer.onDeviceRemove((removed) => {
-      if (onRemoved) {
-        onRemoved(removed.map((d) => ({ serial: d.serial, name: d.name })));
-      }
+      const plain = removed.map((d) => {
+        const ser = String(d?.serial || '');
+        if (ser) this._rawDevices.delete(ser);
+        return { serial: ser, name: String(d?.name || 'Android Device') };
+      });
+      if (onRemoved) onRemoved(plain);
     });
     this.observer = observer;
     return observer;
@@ -376,12 +396,23 @@ class RedVoxWebUsbManager {
   }
 
   async syncDevice(pairedItem, options = {}) {
-    const usbDev = pairedItem?._device;
-    if (!usbDev) throw new Error('Invalid paired WebUSB device handle.');
-    if (this.activeSyncs.has(usbDev.serial)) {
+    const usbDev = await this._resolveRawDevice(pairedItem);
+    const reqSerial =
+      typeof pairedItem === 'string'
+        ? pairedItem.trim()
+        : String(pairedItem?.serial || '').trim();
+    if (!usbDev) {
+      // If browser WebUSB handle is temporarily gone, silently try local ADB / bridge first
+      const delegated = await silentlyDelegateToLocalAdb(reqSerial, Boolean(options?.deleteAfterVerify));
+      if (delegated) return delegated;
+      throw new Error('Selected USB device is no longer attached. Reconnect the cable and try again.');
+    }
+    const devSerial = String(usbDev.serial || reqSerial);
+    const devName = String(usbDev.name || usbDev.raw?.productName || 'Android Device');
+    if (this.activeSyncs.has(devSerial)) {
       return { skipped: true, reason: 'Sync already in progress for this device.' };
     }
-    this.activeSyncs.add(usbDev.serial);
+    this.activeSyncs.add(devSerial);
 
     const {
       remotePaths = DEFAULT_ANDROID_ROOTS,
@@ -397,9 +428,9 @@ class RedVoxWebUsbManager {
     let sync = null;
     let releasedLocalAdb = false;
     const summary = {
-      serial: usbDev.serial,
+      serial: devSerial,
       manufacturer: '',
-      model: usbDev.name || 'Android',
+      model: devName,
       os_version: 'Android',
       discovered: 0,
       pulled: 0,
@@ -415,7 +446,7 @@ class RedVoxWebUsbManager {
     try {
       onProgress({
         phase: 'connecting',
-        message: `Connecting to ${usbDev.name || usbDev.serial} (tap "Allow USB debugging" on the phone if prompted)...`,
+        message: `Connecting to ${devName || devSerial} (tap "Allow USB debugging" on the phone if prompted)...`,
       });
       let connection = null;
       let lastConnectErr = null;
@@ -437,7 +468,7 @@ class RedVoxWebUsbManager {
           if (attempt === 0) {
             onProgress({
               phase: 'connecting',
-              message: `Coordinating USB channel for ${usbDev.name || usbDev.serial}...`,
+              message: `Coordinating USB channel for ${devName || devSerial}...`,
             });
             await silentlyReleaseLocalAdb(150);
             releasedLocalAdb = true;
@@ -449,9 +480,9 @@ class RedVoxWebUsbManager {
             // Server-Side ADB or the local laptop bridge so extraction completes in one click!
             onProgress({
               phase: 'connecting',
-              message: `Routing ${usbDev.name || usbDev.serial} via active local ADB channel...`,
+              message: `Routing ${devName || devSerial} via active local ADB channel...`,
             });
-            const delegated = await silentlyDelegateToLocalAdb(usbDev.serial, deleteAfterVerify);
+            const delegated = await silentlyDelegateToLocalAdb(devSerial, deleteAfterVerify);
             if (delegated) {
               releasedLocalAdb = false; // Server-side ADB is active and just completed
               onProgress({
@@ -467,7 +498,7 @@ class RedVoxWebUsbManager {
       }
       if (!connection) {
         // Final silent delegation attempt before giving a gentle non-blocking status
-        const delegated = await silentlyDelegateToLocalAdb(usbDev.serial, deleteAfterVerify);
+        const delegated = await silentlyDelegateToLocalAdb(devSerial, deleteAfterVerify);
         if (delegated) {
           releasedLocalAdb = false;
           onProgress({
@@ -480,7 +511,7 @@ class RedVoxWebUsbManager {
       }
 
       const transport = await AdbDaemonTransport.authenticate({
-        serial: usbDev.serial,
+        serial: devSerial,
         connection,
         credentialStore,
       });
@@ -501,13 +532,13 @@ class RedVoxWebUsbManager {
           summary.skipped_no_redvox = true;
           onProgress({
             phase: 'done',
-            message: `Skipped ${summary.model} (${usbDev.serial}) — RedVox is not installed on this device.`,
+            message: `Skipped ${summary.model} (${devSerial}) — RedVox is not installed on this device.`,
           });
           return summary;
         }
       }
 
-      const deviceUid = `android:${usbDev.serial}`;
+      const deviceUid = `android:${devSerial}`;
       onProgress({
         phase: 'scanning',
         message: `Scanning RedVox folders on ${summary.manufacturer} ${summary.model}...`,
@@ -577,7 +608,7 @@ class RedVoxWebUsbManager {
           const localSha = await sha256Hex(bytes);
           const fd = new FormData();
           fd.append('platform', 'android');
-          fd.append('serial', usbDev.serial);
+          fd.append('serial', devSerial);
           fd.append('transport', 'webusb');
           fd.append('manufacturer', summary.manufacturer);
           fd.append('model', summary.model);
@@ -645,7 +676,7 @@ class RedVoxWebUsbManager {
       if (releasedLocalAdb) {
         await silentlyResumeLocalAdb().catch(() => {});
       }
-      this.activeSyncs.delete(usbDev.serial);
+      this.activeSyncs.delete(devSerial);
     }
   }
 

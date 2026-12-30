@@ -822,7 +822,7 @@ window.__RV_DEVICE_SERVER_URL__ = "{{ server_url|escapejs }}";
 window.__RV_DEVICE_CAPS__ = {{ capabilities_json|safe }};
 </script>
 {% if webusb_bundle_available %}
-<script type="module" src="{% static 'nextgen/assets/webusb-adb.js' %}"></script>
+<script type="module" src="{% static 'nextgen/assets/webusb-adb.js' %}?v=20261230_2"></script>
 {% endif %}
 <script>
 {% verbatim %}
@@ -1156,6 +1156,7 @@ createApp({
                     const d = await r.json();
                     const run = d.run || {};
                     const perDev = d.per_device || [];
+                    const unauth = d.unauthorized_devices || [];
                     if (perDev.length > 0 || (d.devices_connected_count || 0) > 0) {
                         const summaryLines = perDev.map((p) =>
                             p.skipped_no_redvox
@@ -1172,6 +1173,13 @@ createApp({
                         if (((run.files_pulled || 0) + (run.files_ingested || 0)) > 0 && window.RedVoxWorkspace) {
                             window.RedVoxWorkspace.notifyDataUpdated('usb_sync', { forceToast: true });
                         }
+                        return;
+                    }
+                    if (unauth.length > 0) {
+                        const labels = unauth.map((u) => u.display_label || u.serial).join(', ');
+                        this.pushWebUsbLog(`Waiting for USB debugging permission on: ${labels}`);
+                        this.notify(`Phone detected (${labels}) — tap "Allow USB debugging" on your phone screen, then click One-Click Connect & Extract again.`, false);
+                        await this.loadStatus(true);
                         return;
                     }
                 }
@@ -1242,7 +1250,9 @@ createApp({
             this.webusbBusy = true;
             this.webusbProgress = { current: 0, total: 0 };
             try {
-                const res = await window.RedVoxWebUsbAdb.syncDevice(paired, {
+                // Pass plain serial string (never a Vue 3 reactive Proxy) into WebUSB engine
+                const targetSerial = typeof paired === 'string' ? paired : (paired && paired.serial ? String(paired.serial) : '');
+                const res = await window.RedVoxWebUsbAdb.syncDevice(targetSerial, {
                     remotePaths: this.config.android_remote_paths,
                     includeRdvxz: this.config.include_rdvxz !== false,
                     minFileAgeSeconds: this.config.min_file_age_seconds ?? 25,
