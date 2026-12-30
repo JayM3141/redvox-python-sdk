@@ -98,6 +98,41 @@
             border-bottom-color: #fb7185;
         }
         body.rv-dark-theme .modal-content { background-color: var(--rv-card, #111827); color: var(--rv-text, #f1f5f9); border: 1px solid var(--rv-border, #334155); }
+        .rv-ws-strip {
+            display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem;
+            background: var(--rv-card, #ffffff);
+            border: 1px solid var(--rv-border, #e2e8f0);
+            border-radius: 10px;
+            padding: 0.45rem 0.7rem;
+            margin-bottom: 1rem;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+        }
+        .rv-ws-strip .rv-ws-title {
+            font-size: 0.70rem; font-weight: 800; text-transform: uppercase;
+            letter-spacing: 0.06em; color: #64748b; margin-right: 0.4rem;
+        }
+        .rv-ws-strip a.rv-ws-tab {
+            text-decoration: none; font-size: 0.78rem; font-weight: 600;
+            padding: 0.30rem 0.72rem; border-radius: 7px;
+            color: var(--rv-text, #1e293b);
+            border: 1px solid transparent;
+            transition: all 0.14s;
+        }
+        .rv-ws-strip a.rv-ws-tab:hover {
+            background: rgba(37, 99, 235, 0.09); border-color: rgba(37, 99, 235, 0.22);
+        }
+        .rv-ws-strip a.rv-ws-tab.active {
+            background: var(--rv-primary, #1a2744); color: #ffffff !important;
+            border-color: var(--rv-primary, #1a2744);
+        }
+        .sidebar details.rv-side-tools summary {
+            list-style: none; cursor: pointer;
+            color: rgba(255,255,255,0.7); padding: 0.5rem 1rem;
+            border-radius: 6px; margin: 1px 8px;
+            display: flex; align-items: center; gap: 9px; font-size: 0.86rem;
+        }
+        .sidebar details.rv-side-tools summary:hover { background: rgba(255,255,255,0.1); color: #fff; }
+        .sidebar details.rv-side-tools .nav-link { padding: 0.35rem 1.4rem; font-size: 0.80rem; }
     </style>
 </head>
 <body class="{% if rv_appearance.dark_mode %}rv-dark-theme{% endif %}">
@@ -131,97 +166,80 @@
 
 <div class="layout">
     <aside class="sidebar d-flex flex-column" aria-label="Sidebar Navigation">
-        <div class="section-label">Navigation</div>
+        <div class="section-label">Workspaces</div>
         <nav class="nav flex-column mt-1">
             <a href="{% url 'dashboard' %}" class="nav-link {% block nav_home %}{% endblock %}">
-                <i class="bi bi-house-door"></i> {{ rv_i18n.nav_dashboard|default:"Dashboard" }}
+                <i class="bi bi-house-door-fill"></i> {{ rv_i18n.nav_dashboard|default:"Command Center" }}
+            </a>
+            <a href="{% url 'device_sync' %}" class="nav-link {% block nav_devices %}{% endblock %}{% block nav_passive %}{% endblock %}{% block nav_cloud %}{% endblock %}{% block nav_calendar %}{% endblock %}">
+                <i class="bi bi-usb-plug-fill" style="color: #34d399;"></i> Ingest, Devices &amp; Cloud
+                <span class="badge rounded-pill bg-success ms-auto" style="font-size: 0.58rem;">HUB</span>
+            </a>
+            <a href="{% url 'nextgen_player' %}" class="nav-link {% block nav_nextgen %}{% endblock %}{% block nav_enhancer %}{% endblock %}">
+                <i class="bi bi-soundwave" style="color: #38bdf8;"></i> Audio &amp; AI Studio
+                <span class="badge rounded-pill bg-primary ms-auto" style="font-size: 0.58rem;">RL</span>
+            </a>
+            <a href="{% url 'analysis' %}" class="nav-link {% block nav_analysis %}{% endblock %}{% block nav_selective %}{% endblock %}{% block nav_inspect %}{% endblock %}{% block nav_data_window %}{% endblock %}{% block nav_converter %}{% endblock %}{% block nav_validator %}{% endblock %}">
+                <i class="bi bi-graph-up-arrow" style="color: #fbbf24;"></i> Signal, SPL &amp; Stats
+                <span class="badge rounded-pill bg-warning text-dark ms-auto" style="font-size: 0.58rem;">R/JL</span>
             </a>
             <a href="{% url 'map_dashboard' %}" class="nav-link {% block nav_map %}{% endblock %}">
-                <i class="bi bi-geo-alt"></i> {{ rv_i18n.nav_map|default:"Interactive Map" }}
+                <i class="bi bi-geo-alt-fill" style="color: #f472b6;"></i> {{ rv_i18n.nav_map|default:"3D Spatial Map" }}
             </a>
+            <a href="{% url 'ml_studio' %}" class="nav-link {% block nav_ml_studio %}{% endblock %}">
+                <i class="bi bi-diagram-3-fill" style="color: #c084fc;"></i> ML Router &amp; Quantum
+                <span class="badge rounded-pill bg-info text-dark ms-auto" style="font-size: 0.58rem;">ONNX</span>
+            </a>
+        </nav>
+
+        <div class="section-label mt-3">System &amp; Tools</div>
+        <nav class="nav flex-column mt-1">
             <a href="{% url 'settings_page' %}" class="nav-link {% block nav_settings %}{% endblock %}">
                 <i class="bi bi-gear-wide-connected" style="color: #fbbf24;"></i> {{ rv_i18n.nav_settings|default:"Settings & Profile" }}
                 {% if rv_2fa_enabled %}<span class="badge rounded-pill bg-success ms-auto" style="font-size: 0.58rem;">2FA</span>{% endif %}
             </a>
-        </nav>
-
-        <div class="section-label mt-2">Data Tools</div>
-        <nav class="nav flex-column mt-1">
-            <a href="{% url 'nextgen_player' %}" class="nav-link {% block nav_nextgen %}{% endblock %}" style="position: relative;">
-                <i class="bi bi-play-circle-fill" style="color: #00f2fe;"></i> Audio &amp; Multi-Device
-                <span class="badge rounded-pill bg-danger ms-auto" style="font-size: 0.62rem;">SYNC</span>
-            </a>
-            <a href="{% url 'audio_enhancer' %}" class="nav-link {% block nav_enhancer %}{% endblock %}">
-                <i class="bi bi-sliders2" style="color: #38bdf8;"></i> Audio Enhancer
-                <span class="badge rounded-pill bg-primary ms-auto" style="font-size: 0.60rem;">DSP</span>
-            </a>
-            <a href="{% url 'passive_ingest' %}" class="nav-link {% block nav_passive %}{% endblock %}">
-                <i class="bi bi-cpu-fill" style="color: #4ade80;"></i> Passive Auto-Ingest
-                <span class="badge rounded-pill bg-success ms-auto" style="font-size: 0.62rem;">AUTO</span>
-            </a>
-            <a href="{% url 'device_sync' %}" class="nav-link {% block nav_devices %}{% endblock %}">
-                <i class="bi bi-usb-plug-fill" style="color: #34d399;"></i> USB / Phone Sync
-                <span class="badge rounded-pill bg-info text-dark ms-auto" style="font-size: 0.58rem;">USB</span>
-            </a>
-            <a href="{% url 'device_calendar' %}" class="nav-link {% block nav_calendar %}{% endblock %}">
-                <i class="bi bi-calendar3" style="color: #f472b6;"></i> Data Calendar
-                <span class="badge rounded-pill bg-warning text-dark ms-auto" style="font-size: 0.58rem;">CAL</span>
-            </a>
-            <a href="{% url 'selective_studio' %}" class="nav-link {% block nav_selective %}{% endblock %}">
-                <i class="bi bi-funnel-fill" style="color: #fbbf24;"></i> Selective &amp; RedPandas
-                <span class="badge rounded-pill bg-warning text-dark ms-auto" style="font-size: 0.60rem;">521 ML</span>
-            </a>
-            <a href="{% url 'ml_studio' %}" class="nav-link {% block nav_ml_studio %}{% endblock %}">
-                <i class="bi bi-diagram-3-fill" style="color: #c084fc;"></i> ML, Voice &amp; Quantum
-                <span class="badge rounded-pill bg-info text-dark ms-auto" style="font-size: 0.60rem;">ONNX</span>
-            </a>
-            <a href="{% url 'inspect' %}" class="nav-link {% block nav_inspect %}{% endblock %}">
-                <i class="bi bi-search"></i> File Inspector
-            </a>
-            <a href="{% url 'data_window' %}" class="nav-link {% block nav_data_window %}{% endblock %}">
-                <i class="bi bi-collection"></i> DataWindow
-            </a>
-            <a href="{% url 'analysis' %}" class="nav-link {% block nav_analysis %}{% endblock %}">
-                <i class="bi bi-graph-up"></i> Signal Analysis
-            </a>
-            <a href="{% url 'converter' %}" class="nav-link {% block nav_converter %}{% endblock %}">
-                <i class="bi bi-arrow-left-right"></i> File Converter
-            </a>
-            <a href="{% url 'validator' %}" class="nav-link {% block nav_validator %}{% endblock %}">
-                <i class="bi bi-shield-check"></i> Validator
-            </a>
-        </nav>
-
-        <div class="section-label mt-2">Cloud &amp; CLI</div>
-        <nav class="nav flex-column mt-1">
-            <a href="{% url 'cloud' %}" class="nav-link {% block nav_cloud %}{% endblock %}">
-                <i class="bi bi-cloud"></i> Cloud Connect
-            </a>
-            <a href="{% url 'cli_runner' %}" class="nav-link {% block nav_cli %}{% endblock %}">
-                <i class="bi bi-terminal"></i> CLI Runner
-            </a>
-        </nav>
-
-        <div class="section-label mt-2">Resources</div>
-        <nav class="nav flex-column mt-1">
-            <a href="{% url 'samples' %}" class="nav-link {% block nav_samples %}{% endblock %}">
-                <i class="bi bi-folder2-open"></i> Sample Files
-            </a>
-            <a href="/swagger/" target="_blank" class="nav-link">
-                <i class="bi bi-braces-asterisk"></i> Swagger API UI
-            </a>
-            <a href="{% url 'api_info' %}" target="_blank" class="nav-link">
-                <i class="bi bi-braces"></i> API Info
-            </a>
-            <a href="https://github.com/JayM3141/redvox-python-sdk" target="_blank" class="nav-link">
-                <i class="bi bi-github"></i> GitHub Repo
-            </a>
+            <details class="rv-side-tools">
+                <summary><i class="bi bi-wrench-adjustable"></i> Utilities &amp; API Docs <i class="bi bi-chevron-down ms-auto" style="font-size:0.7rem;"></i></summary>
+                <a href="/swagger/" target="_blank" class="nav-link"><i class="bi bi-braces-asterisk"></i> Swagger API UI</a>
+                <a href="{% url 'cli_runner' %}" class="nav-link {% block nav_cli %}{% endblock %}"><i class="bi bi-terminal"></i> CLI Runner</a>
+                <a href="{% url 'samples' %}" class="nav-link {% block nav_samples %}{% endblock %}"><i class="bi bi-folder2-open"></i> Sample Files</a>
+                <a href="{% url 'api_info' %}" target="_blank" class="nav-link"><i class="bi bi-braces"></i> API Info JSON</a>
+                <a href="https://github.com/JayM3141/redvox-python-sdk" target="_blank" class="nav-link"><i class="bi bi-github"></i> GitHub Repo</a>
+            </details>
         </nav>
 
         <div class="sidebar-version" aria-hidden="true">SDK {% block sdk_version %}{% endblock %}</div>
     </aside>
 
     <main class="content-area" role="main">
+        {% with p=request.path %}
+        {% if p == '/devices/' or p == '/passive-ingest/' or p == '/cloud/' or p == '/calendar/' %}
+        <div class="rv-ws-strip" role="navigation" aria-label="Ingest, Devices & Cloud Workspace">
+            <span class="rv-ws-title"><i class="bi bi-usb-plug-fill text-success me-1"></i>Ingest Hub</span>
+            <a href="{% url 'device_sync' %}" class="rv-ws-tab {% if p == '/devices/' %}active{% endif %}"><i class="bi bi-phone me-1"></i>USB / Phone Sync &amp; Folder Move</a>
+            <a href="{% url 'passive_ingest' %}" class="rv-ws-tab {% if p == '/passive-ingest/' %}active{% endif %}"><i class="bi bi-database-check me-1"></i>Passive Auto-Ingest &amp; Master Log</a>
+            <a href="{% url 'cloud' %}" class="rv-ws-tab {% if p == '/cloud/' %}active{% endif %}"><i class="bi bi-cloud-arrow-down me-1"></i>Cloud API &amp; SDK</a>
+            <a href="{% url 'device_calendar' %}" class="rv-ws-tab {% if p == '/calendar/' %}active{% endif %}"><i class="bi bi-calendar3 me-1"></i>Device Availability Calendar</a>
+        </div>
+        {% elif p == '/nextgen/' or p == '/aggregate-player/' or p == '/audio-enhancer/' %}
+        <div class="rv-ws-strip" role="navigation" aria-label="Audio & AI Enhancer Studio Workspace">
+            <span class="rv-ws-title"><i class="bi bi-soundwave text-info me-1"></i>Audio &amp; AI Studio</span>
+            <a href="{% url 'nextgen_player' %}" class="rv-ws-tab {% if p == '/nextgen/' or p == '/aggregate-player/' %}active{% endif %}"><i class="bi bi-play-circle me-1"></i>Multi-Device Continuous Player &amp; Mixer</a>
+            <a href="{% url 'audio_enhancer' %}" class="rv-ws-tab {% if p == '/audio-enhancer/' %}active{% endif %}"><i class="bi bi-stars me-1"></i>AI/ML Specialised Audio Enhancer (RL)</a>
+            <a href="{% url 'device_calendar' %}" class="rv-ws-tab"><i class="bi bi-columns-gap me-1"></i>Overlap Calendar Compare</a>
+        </div>
+        {% elif p == '/analysis/' or p == '/selective-studio/' or p == '/inspect/' or p == '/data_window/' or p == '/converter/' or p == '/validator/' %}
+        <div class="rv-ws-strip" role="navigation" aria-label="Signal, SPL & Statistical Analytics Workspace">
+            <span class="rv-ws-title"><i class="bi bi-graph-up-arrow text-warning me-1"></i>Analytics Hub</span>
+            <a href="{% url 'analysis' %}" class="rv-ws-tab {% if p == '/analysis/' %}active{% endif %}"><i class="bi bi-activity me-1"></i>2D/3D Signal, SPL Proof &amp; R/Julia Stats</a>
+            <a href="{% url 'selective_studio' %}" class="rv-ws-tab {% if p == '/selective-studio/' %}active{% endif %}"><i class="bi bi-funnel me-1"></i>Selective Range, RedPandas &amp; Holistic PDF</a>
+            <a href="{% url 'inspect' %}" class="rv-ws-tab {% if p == '/inspect/' %}active{% endif %}"><i class="bi bi-search me-1"></i>Packet Inspector</a>
+            <a href="{% url 'data_window' %}" class="rv-ws-tab {% if p == '/data_window/' %}active{% endif %}"><i class="bi bi-collection me-1"></i>DataWindow</a>
+            <a href="{% url 'converter' %}" class="rv-ws-tab {% if p == '/converter/' %}active{% endif %}"><i class="bi bi-arrow-left-right me-1"></i>Converter</a>
+            <a href="{% url 'validator' %}" class="rv-ws-tab {% if p == '/validator/' %}active{% endif %}"><i class="bi bi-shield-check me-1"></i>Validator</a>
+        </div>
+        {% endif %}
+        {% endwith %}
         {% block content %}{% endblock %}
     </main>
 </div>

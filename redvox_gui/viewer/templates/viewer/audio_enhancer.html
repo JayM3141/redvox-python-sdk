@@ -1,5 +1,5 @@
 {% extends "viewer/base.html" %}
-{% block title %}Standalone Audio Enhancer &amp; DSP Plugin Control Panel — RedVox SDK GUI{% endblock %}
+{% block title %}AI/ML Specialised Audio Enhancer &amp; Reinforcement Learning Studio — RedVox SDK GUI{% endblock %}
 {% block nav_enhancer %}active{% endblock %}
 {% block nav_version %}{{ sdk_version }}{% endblock %}
 {% block sdk_version %}{{ sdk_version }}{% endblock %}
@@ -7,23 +7,35 @@
 {% block content %}
 <style>
     .enh-hero {
-        background: linear-gradient(135deg, #0b132b 0%, #172554 55%, #1e1b4b 100%);
+        background: linear-gradient(135deg, #0b132b 0%, #172554 52%, #312e81 100%);
         color: #f8fafc;
         border-radius: 14px;
         padding: 1.35rem 1.65rem;
         box-shadow: 0 10px 26px rgba(11, 19, 43, 0.22);
     }
-    .plugin-toggle-card {
-        border: 1px solid #e2e8f0;
+    .model-pick-card {
+        border: 1px solid var(--rv-border, #e2e8f0);
         border-radius: 10px;
         padding: 0.65rem 0.85rem;
-        background: #fff;
+        background: var(--rv-card, #fff);
+        cursor: pointer;
         transition: all 0.15s;
+    }
+    .model-pick-card:hover { border-color: #6366f1; }
+    .model-pick-card.selected {
+        border-color: #2563eb;
+        background: rgba(37, 99, 235, 0.08);
+        box-shadow: 0 2px 10px rgba(37, 99, 235, 0.14);
+    }
+    .plugin-toggle-card {
+        border: 1px solid var(--rv-border, #e2e8f0);
+        border-radius: 10px;
+        padding: 0.65rem 0.85rem;
+        background: var(--rv-card, #fff);
     }
     .plugin-toggle-card.enabled {
         border-color: #2563eb;
-        background: #eff6ff;
-        box-shadow: 0 2px 10px rgba(37, 99, 235, 0.12);
+        background: rgba(37, 99, 235, 0.08);
     }
 </style>
 
@@ -32,20 +44,22 @@
     <div class="enh-hero mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
         <div>
             <div class="d-flex flex-wrap gap-2 mb-1">
-                <span class="badge bg-info text-dark fw-bold">STANDALONE DSP CONTROL PANEL</span>
-                <span class="badge bg-primary">EV AUDIO + REPET + ORDER-16 LPC + FASTICA / EASI</span>
-                <span class="badge bg-success">A/B BROWSER PLAYBACK &amp; SEQUENTIAL MERGE WAV</span>
-                <span class="badge bg-warning text-dark">ISOLATED TRANSCRIPTION (NO MASTER LOG DUPLICATES)</span>
+                <span class="badge bg-info text-dark fw-bold">AI / ML SPECIALISED AUDIO MODELS</span>
+                <span class="badge bg-primary">DEEPFILTERNET3 &bull; METRICGAN+ &bull; SEPFORMER &bull; HTDEMUCS &bull; VOICEFIXER &bull; INFRASOUND-UNET &bull; WAVLM</span>
+                <span class="badge bg-success">CONTEXTUAL LINUCB RL + HYBRID MEMORY + RLHF</span>
             </div>
-            <h3 class="fw-bold mb-1">RedVox Audio Enhancer &amp; Modular Plugin Rack</h3>
+            <h3 class="fw-bold mb-1">AI/ML Specialised Audio Enhancer &amp; Reinforcement Learning Studio</h3>
             <p class="text-white-50 small mb-0">
-                Load one or multiple <code>.rdvxm</code> / <code>.rdvxz</code> files, toggle RedVox-Extensibility enhancement plugins on or off independently of ML Studio,
-                audition Original vs. Enhanced audio live in the browser, export enhanced individual or merged continuous <code>.wav</code> files, and run isolated enhanced transcriptions.
+                Autonomous neural audio enhancement powered by domain-specialised ONNX &amp; HuggingFace audio models (never generic models or manual DSP guesswork).
+                Describe your goal in plain English or pick a mission profile: the AI diagnoses the recording's acoustics, routes via Contextual LinUCB Reinforcement Learning + Hybrid Vector Memory, evaluates perceptual metrics (SI-SDR, PESQ, STOI, DNSMOS), and adapts to your RLHF feedback.
             </p>
         </div>
         <div class="d-flex flex-wrap gap-2">
-            <a href="/ml-studio/" class="btn btn-outline-light btn-sm"><i class="bi bi-diagram-3 me-1"></i>ML Studio Plugins</a>
-            <a href="/passive-ingest/" class="btn btn-outline-success btn-sm"><i class="bi bi-database me-1"></i>Master Log (Single Source of Truth)</a>
+            <span class="badge bg-dark border border-info text-info px-2 py-2" style="font-size:0.75rem;">
+                RL Episodes: {{ rlSummary.total_rl_episodes || 0 }} &bull; Mean Reward: {{ Number(rlSummary.mean_policy_reward || 0).toFixed(3) }}
+            </span>
+            <a href="/ml-studio/" class="btn btn-outline-light btn-sm"><i class="bi bi-diagram-3 me-1"></i>ML Router &amp; Memory</a>
+            <a href="/passive-ingest/" class="btn btn-outline-success btn-sm"><i class="bi bi-database me-1"></i>Master Log</a>
         </div>
     </div>
 
@@ -54,12 +68,12 @@
     </div>
 
     <div class="row g-3">
-        <!-- LEFT COLUMN: File Selection + Plugin Toggle Rack -->
+        <!-- LEFT COLUMN: File Selection + AI/ML RL Orchestrator (Primary) & Optional Manual DSP Fallback -->
         <div class="col-lg-5">
             <!-- 1. Input Source (.rdvxm Upload OR Catalog Select) -->
             <div class="card mb-3">
                 <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
-                    <span><i class="bi bi-file-earmark-music me-2"></i>1. Select or Upload .rdvxm / .rdvxz File(s)</span>
+                    <span><i class="bi bi-file-earmark-music me-2"></i>1. Select or Upload .rdvxm / .rdvxz Audio</span>
                     <span class="badge bg-info text-dark">{{ selectedCountLabel }}</span>
                 </div>
                 <div class="card-body small">
@@ -69,7 +83,7 @@
                     </div>
                     <div class="mb-2">
                         <label class="form-label fw-semibold mb-1">Or Select from Indexed Catalog (Hold Ctrl/Cmd for Multi-Select)</label>
-                        <select multiple v-model="selectedCatalogIds" class="form-select form-select-sm font-monospace" style="height: 110px;">
+                        <select multiple v-model="selectedCatalogIds" class="form-select form-select-sm font-monospace" style="height: 100px;">
                             <option v-for="t in catalogTracks" :key="t.id" :value="t.id">
                                 {{ t.station_id }} | {{ formatTs(t.epoch_s || t.filename) }} | {{ t.filename }} ({{ t.sample_rate_hz }} Hz)
                             </option>
@@ -92,23 +106,104 @@
                 </div>
             </div>
 
-            <!-- 2. Quick Presets & Individual Plugin Toggle Rack -->
-            <div class="card">
+            <!-- Mode Switcher: AI/ML Specialised RL (Default Primary) vs. Manual DSP Fallback -->
+            <ul class="nav nav-pills nav-fill mb-2 small gap-1">
+                <li class="nav-item">
+                    <button class="nav-link py-1 fw-bold" :class="{active: controlMode === 'ai_rl'}" @click="controlMode = 'ai_rl'">
+                        <i class="bi bi-stars me-1"></i> AI/ML Models + RL (Primary)
+                    </button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link py-1" :class="{active: controlMode === 'manual_dsp'}" @click="controlMode = 'manual_dsp'">
+                        <i class="bi bi-sliders2 me-1"></i> Manual DSP Fallback
+                    </button>
+                </li>
+            </ul>
+
+            <!-- 2A. PRIMARY: AI/ML Specialised Audio Model + Reinforcement Learning Control Panel -->
+            <div v-if="controlMode === 'ai_rl'" class="card">
                 <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
-                    <span><i class="bi bi-sliders2 me-2"></i>2. Audio Enhancement Plugin Rack (Toggle ON/OFF)</span>
-                    <button @click="clearAllPlugins()" class="btn btn-outline-light btn-sm py-0">All OFF (Bypass)</button>
+                    <span><i class="bi bi-cpu-fill text-info me-2"></i>2. AI Goal &amp; Specialised Neural Model Router</span>
+                    <span class="badge bg-success">ONNX + HF + RL</span>
                 </div>
                 <div class="card-body small">
                     <div class="mb-2">
-                        <label class="form-label fw-semibold mb-1">One-Click Enhancement Presets</label>
-                        <div class="d-flex flex-wrap gap-1">
-                            <button v-for="pr in presets" :key="pr.id" @click="applyPreset(pr)" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size:0.74rem;" :title="pr.description">
-                                {{ pr.name }}
-                            </button>
+                        <label class="form-label fw-semibold mb-1">AI Enhancement Objective (Natural Language Instruction)</label>
+                        <textarea v-model="goalPrompt" rows="2" class="form-control form-control-sm"
+                                  placeholder="e.g. Unmask quiet overlapping human voices in outdoor wind for court transcription while preserving 50 Hz ENF hum..."></textarea>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold mb-1">Specialised Mission Profile</label>
+                        <select v-model="missionProfile" class="form-select form-select-sm">
+                            <option v-for="mp in missionProfiles" :key="mp.id" :value="mp.id">{{ mp.name }}</option>
+                        </select>
+                        <div class="text-muted mt-1" style="font-size:0.72rem;">{{ activeMissionDesc }}</div>
+                    </div>
+
+                    <div class="row g-2 mb-2 align-items-center">
+                        <div class="col-6">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" v-model="rlAutoOptimize" id="chkRlRollout">
+                                <label class="form-check-label fw-semibold" for="chkRlRollout">RL Closed-Loop Rollout</label>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" v-model="allowHfCloud" id="chkAllowHf">
+                                <label class="form-check-label" for="chkAllowHf">Use HF Cloud if Token Set</label>
+                            </div>
                         </div>
                     </div>
 
-                    <div class="d-flex flex-column gap-2 mt-2" style="max-height: 440px; overflow-y: auto;">
+                    <div class="mb-2">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="form-label fw-semibold mb-0">Specialised Audio Models ({{ mlModels.length }})</label>
+                            <button v-if="explicitModelId" @click="explicitModelId = ''" class="btn btn-link btn-sm p-0 text-decoration-none" style="font-size:0.73rem;">Reset to Auto AI+RL</button>
+                        </div>
+                        <div class="d-flex flex-column gap-1" style="max-height: 280px; overflow-y: auto;">
+                            <div class="model-pick-card" :class="{selected: explicitModelId === ''}" @click="explicitModelId = ''">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <span class="fw-bold text-primary"><i class="bi bi-robot me-1"></i>Autonomous AI + LinUCB RL Selector</span>
+                                    <span class="badge bg-primary">AUTO RL</span>
+                                </div>
+                                <div class="text-muted" style="font-size:0.71rem;">Diagnoses audio, queries episodic memory, runs multi-candidate perceptual RL rollout &amp; picks highest-reward specialised model.</div>
+                            </div>
+                            <div v-for="m in mlModels" :key="m.model_id"
+                                 class="model-pick-card"
+                                 :class="{selected: explicitModelId === m.model_id}"
+                                 @click="explicitModelId = m.model_id">
+                                <div class="d-flex justify-content-between align-items-start gap-1">
+                                    <span class="fw-bold" style="font-size:0.78rem;">{{ m.display_name }}</span>
+                                    <span class="badge bg-dark font-monospace" style="font-size:0.65rem;">
+                                        R={{ Number(m.rl_mean_reward || 0).toFixed(2) }} ({{ m.rl_pulls || 0 }})
+                                    </span>
+                                </div>
+                                <div class="text-muted mt-1" style="font-size:0.70rem;">{{ m.description }}</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button @click="runAiRlEnhancement()" :disabled="busy" class="btn btn-primary w-100 mt-2 fw-bold">
+                        <span v-if="busy"><span class="spinner-border spinner-border-sm me-2"></span>Running AI Acoustic Diagnosis &amp; RL Neural Enhancement...</span>
+                        <span v-else><i class="bi bi-stars me-2"></i>Run AI/ML + RL Audio Enhancement</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 2B. OPTIONAL SECONDARY: Legacy Manual DSP Plugin Rack -->
+            <div v-else class="card">
+                <div class="card-header bg-secondary text-white d-flex justify-content-between align-items-center">
+                    <span><i class="bi bi-sliders2 me-2"></i>Manual DSP Plugin Fallback (Optional)</span>
+                    <button @click="clearAllPlugins()" class="btn btn-outline-light btn-sm py-0">All OFF</button>
+                </div>
+                <div class="card-body small">
+                    <div class="mb-2">
+                        <div class="d-flex flex-wrap gap-1">
+                            <button v-for="pr in presets" :key="pr.id" @click="applyPreset(pr)" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size:0.72rem;">{{ pr.name }}</button>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-column gap-2 mt-2" style="max-height: 360px; overflow-y: auto;">
                         <div v-for="pl in plugins" :key="pl.plugin_id" class="plugin-toggle-card" :class="{enabled: pl.enabled}">
                             <div class="d-flex justify-content-between align-items-start gap-2">
                                 <div class="form-check form-switch mb-0">
@@ -117,42 +212,28 @@
                                 </div>
                                 <span class="badge" :class="pl.enabled ? 'bg-primary' : 'bg-secondary'">{{ pl.enabled ? 'ON' : 'OFF' }}</span>
                             </div>
-                            <div class="text-muted mt-1" style="font-size: 0.73rem;">{{ pl.description }}</div>
-                            <!-- Inline tunable parameters when plugin is ON -->
-                            <div v-if="pl.enabled && Object.keys(pl.params_schema || {}).length" class="row g-2 mt-2 pt-2 border-top">
-                                <div v-for="(schema, pkey) in pl.params_schema" :key="pkey" class="col-6">
-                                    <label class="form-label mb-0 fw-semibold" style="font-size:0.7rem;">{{ pkey }}</label>
-                                    <select v-if="schema.enum" v-model="pl.params[pkey]" class="form-select form-select-sm">
-                                        <option v-for="opt in schema.enum" :key="opt" :value="opt">{{ opt }}</option>
-                                    </select>
-                                    <input v-else-if="schema.type === 'number' || schema.type === 'integer'"
-                                           type="number"
-                                           :step="schema.step || (schema.type === 'integer' ? 1 : 0.1)"
-                                           :min="schema.min" :max="schema.max"
-                                           v-model.number="pl.params[pkey]"
-                                           class="form-control form-control-sm">
-                                    <input v-else type="text" v-model="pl.params[pkey]" class="form-control form-control-sm font-monospace">
-                                </div>
-                            </div>
+                            <div class="text-muted mt-1" style="font-size: 0.72rem;">{{ pl.description }}</div>
                         </div>
                     </div>
-
-                    <button @click="runEnhancement()" :disabled="busy" class="btn btn-danger w-100 mt-3 fw-bold">
-                        <span v-if="busy"><span class="spinner-border spinner-border-sm me-2"></span>Processing Audio Enhancement Chain...</span>
-                        <span v-else><i class="bi bi-magic me-2"></i>Apply Active Plugins &amp; Audition ({{ enabledCount }} ON)</span>
+                    <button @click="runManualDspEnhancement()" :disabled="busy" class="btn btn-danger w-100 mt-3 fw-bold">
+                        <i class="bi bi-sliders me-1"></i>Apply Manual DSP Chain ({{ enabledCount }} ON)
                     </button>
                 </div>
             </div>
         </div>
 
-        <!-- RIGHT COLUMN: A/B Player, Visual Delta, Exports & Isolated Transcription -->
+        <!-- RIGHT COLUMN: AI Reasoning + RL Perceptual Metrics + A/B Audition + RLHF Feedback + Transcripts -->
         <div class="col-lg-7">
             <div v-if="result" class="card mb-3 border-primary">
                 <div class="card-header bg-primary text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
-                    <span><i class="bi bi-soundwave me-2"></i>A/B Audition &amp; Export ({{ result.file_count }} file(s){{ result.is_merged ? ' — Merged Continuous' : '' }})</span>
+                    <span>
+                        <i class="bi bi-soundwave me-2"></i>
+                        <span v-if="result.ai_rl">{{ result.ai_rl.selected_model.display_name }}</span>
+                        <span v-else>A/B Audition ({{ result.file_count }} file(s))</span>
+                    </span>
                     <div class="d-flex gap-1">
                         <a :href="result.export_wav_url" class="btn btn-light btn-sm py-0 fw-semibold">
-                            <i class="bi bi-download me-1"></i>Export Enhanced .WAV
+                            <i class="bi bi-download me-1"></i>Enhanced .WAV
                         </a>
                         <a :href="result.export_zip_url" class="btn btn-warning btn-sm py-0 text-dark fw-semibold">
                             <i class="bi bi-file-earmark-zip me-1"></i>ZIP + SHA-256
@@ -160,39 +241,124 @@
                     </div>
                 </div>
                 <div class="card-body small">
+                    <!-- A/B Players -->
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
                             <div class="p-2 rounded bg-light border">
-                                <div class="fw-bold text-secondary mb-1"><i class="bi bi-volume-off me-1"></i>ORIGINAL AUDIO (Bypass)</div>
+                                <div class="fw-bold text-secondary mb-1"><i class="bi bi-volume-off me-1"></i>ORIGINAL AUDIO</div>
                                 <audio controls :src="result.original_wav_url" class="w-100" style="height:36px;"></audio>
                                 <div class="mt-1 font-monospace" style="font-size:0.72rem;">
-                                    RMS: {{ result.metrics.before.rms_db }} dBFS &bull; SNR: {{ result.metrics.before.snr_est_db }} dB &bull; Mod-SNR: {{ result.metrics.before.mod_snr_db }} dB
+                                    RMS: {{ result.metrics.before.rms_db }} dBFS &bull; SNR: {{ result.metrics.before.snr_est_db }} dB
                                 </div>
                             </div>
                         </div>
                         <div class="col-md-6">
                             <div class="p-2 rounded bg-primary bg-opacity-10 border border-primary">
-                                <div class="fw-bold text-primary mb-1"><i class="bi bi-volume-up-fill me-1"></i>ENHANCED AUDIO ({{ result.plugins_applied.length }} Plugin(s))</div>
+                                <div class="fw-bold text-primary mb-1">
+                                    <i class="bi bi-stars me-1"></i>AI/ML ENHANCED
+                                    <span v-if="result.ai_rl" class="badge bg-dark ms-1" style="font-size:0.62rem;">{{ result.ai_rl.selected_model.execution_backend }}</span>
+                                </div>
                                 <audio controls :src="result.enhanced_wav_url" class="w-100" style="height:36px;"></audio>
                                 <div class="mt-1 font-monospace" style="font-size:0.72rem;">
-                                    RMS: {{ result.metrics.after.rms_db }} dBFS &bull; SNR: {{ result.metrics.after.snr_est_db }} dB
+                                    SNR: {{ result.metrics.after.snr_est_db }} dB
                                     (<strong :class="result.metrics.snr_delta_db >= 0 ? 'text-success' : 'text-danger'">{{ result.metrics.snr_delta_db >= 0 ? '+' : '' }}{{ result.metrics.snr_delta_db }} dB</strong>)
                                 </div>
                             </div>
                         </div>
                     </div>
 
-                    <!-- Vibroacoustic & Forensic Metrics Bar -->
-                    <div v-if="result.vibroacoustic_metrics" class="row g-2 mb-3 text-center">
-                        <div class="col-3"><div class="p-2 bg-light rounded border"><div class="text-muted" style="font-size:0.65rem;">dBA (REL)</div><strong>{{ result.vibroacoustic_metrics.dba_relative }} dBA</strong></div></div>
-                        <div class="col-3"><div class="p-2 bg-light rounded border"><div class="text-muted" style="font-size:0.65rem;">EST. SPL / SONES</div><strong>{{ result.vibroacoustic_metrics.spl_est_db }} dB / {{ result.vibroacoustic_metrics.sones_loudness }}</strong></div></div>
-                        <div class="col-3"><div class="p-2 bg-light rounded border"><div class="text-muted" style="font-size:0.65rem;">WWZ PEAK HZ</div><strong>{{ result.vibroacoustic_metrics.wwz_peak_hz }} Hz</strong></div></div>
-                        <div class="col-3"><div class="p-2 bg-light rounded border"><div class="text-muted" style="font-size:0.65rem;">CREST / MOD-SNR</div><strong>{{ result.vibroacoustic_metrics.crest_factor_db }} / {{ result.vibroacoustic_metrics.speech_mod_snr_db }} dB</strong></div></div>
+                    <!-- AI/ML + RL Perceptual Metrics & Human-in-the-Loop RLHF Bar -->
+                    <div v-if="result.ai_rl && result.ai_rl.perceptual_metrics" class="mb-3">
+                        <div class="row g-2 text-center mb-2">
+                            <div class="col-6 col-md-2">
+                                <div class="p-2 bg-light rounded border">
+                                    <div class="text-muted" style="font-size:0.63rem;">RL REWARD</div>
+                                    <strong :class="result.ai_rl.perceptual_metrics.intrinsic_reward >= 0 ? 'text-success' : 'text-danger'">
+                                        {{ result.ai_rl.perceptual_metrics.intrinsic_reward >= 0 ? '+' : '' }}{{ result.ai_rl.perceptual_metrics.intrinsic_reward }}
+                                    </strong>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-2">
+                                <div class="p-2 bg-light rounded border">
+                                    <div class="text-muted" style="font-size:0.63rem;">&Delta; SI-SDR</div>
+                                    <strong>{{ result.ai_rl.perceptual_metrics.deltas.si_sdr_gain_db >= 0 ? '+' : '' }}{{ result.ai_rl.perceptual_metrics.deltas.si_sdr_gain_db }} dB</strong>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-2">
+                                <div class="p-2 bg-light rounded border">
+                                    <div class="text-muted" style="font-size:0.63rem;">PESQ PROXY</div>
+                                    <strong>{{ result.ai_rl.perceptual_metrics.after.pesq_proxy }}</strong>
+                                    <div class="text-success" style="font-size:0.62rem;">({{ result.ai_rl.perceptual_metrics.deltas.pesq_delta >= 0 ? '+' : '' }}{{ result.ai_rl.perceptual_metrics.deltas.pesq_delta }})</div>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-2">
+                                <div class="p-2 bg-light rounded border">
+                                    <div class="text-muted" style="font-size:0.63rem;">STOI INTELL.</div>
+                                    <strong>{{ result.ai_rl.perceptual_metrics.after.stoi_proxy }}</strong>
+                                    <div class="text-success" style="font-size:0.62rem;">({{ result.ai_rl.perceptual_metrics.deltas.stoi_delta >= 0 ? '+' : '' }}{{ result.ai_rl.perceptual_metrics.deltas.stoi_delta }})</div>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-2">
+                                <div class="p-2 bg-light rounded border">
+                                    <div class="text-muted" style="font-size:0.63rem;">DNSMOS</div>
+                                    <strong>{{ result.ai_rl.perceptual_metrics.after.dnsmos_proxy }}</strong>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-2">
+                                <div class="p-2 bg-light rounded border">
+                                    <div class="text-muted" style="font-size:0.63rem;">ARTIFACT PEN.</div>
+                                    <strong :class="result.ai_rl.perceptual_metrics.artifact_penalty < 0.15 ? 'text-success' : 'text-warning'">
+                                        {{ result.ai_rl.perceptual_metrics.artifact_penalty }}
+                                    </strong>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Human-in-the-Loop RLHF Feedback Strip -->
+                        <div class="p-2 rounded border bg-success bg-opacity-10 border-success d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                            <div>
+                                <div class="fw-bold text-success" style="font-size:0.78rem;"><i class="bi bi-hand-thumbs-up-fill me-1"></i>Reinforce AI/ML Policy (RLHF Feedback)</div>
+                                <div class="text-muted" style="font-size:0.70rem;">Teach the Contextual LinUCB agent &amp; Hybrid Vector Memory for this device and acoustic environment:</div>
+                            </div>
+                            <div class="d-flex flex-wrap gap-1">
+                                <button @click="sendRlFeedback(1.0, 'excellent_clarity')" :disabled="rlFeedbackBusy" class="btn btn-success btn-sm py-0 px-2"><i class="bi bi-hand-thumbs-up me-1"></i>Great (+1)</button>
+                                <button @click="sendRlFeedback(-0.6, 'too_aggressive')" :disabled="rlFeedbackBusy" class="btn btn-outline-warning btn-sm py-0 px-2">Too Aggressive</button>
+                                <button @click="sendRlFeedback(-0.5, 'preserve_enf_infrasound')" :disabled="rlFeedbackBusy" class="btn btn-outline-info btn-sm py-0 px-2">Preserve ENF/Infra</button>
+                                <button @click="sendRlFeedback(-1.0, 'poor_artifacts')" :disabled="rlFeedbackBusy" class="btn btn-outline-danger btn-sm py-0 px-2"><i class="bi bi-hand-thumbs-down me-1"></i>Artifacts (-1)</button>
+                            </div>
+                        </div>
+                        <div v-if="rlFeedbackMsg" class="alert alert-success py-1 px-2 mb-2" style="font-size:0.74rem;">{{ rlFeedbackMsg }}</div>
+
+                        <!-- AI Reasoning & RL Candidate Rollout Trace -->
+                        <details open class="border rounded p-2 bg-light mb-2">
+                            <summary class="fw-bold" style="cursor:pointer;"><i class="bi bi-diagram-3-fill text-primary me-1"></i>AI Acoustic Diagnosis &amp; RL Model Selection Reasoning</summary>
+                            <ul class="mb-2 mt-1 ps-3" style="font-size:0.74rem;">
+                                <li v-for="(step, si) in (result.ai_rl.reasoning_steps || [])" :key="si">{{ step }}</li>
+                            </ul>
+                            <div v-if="(result.ai_rl.rollout_candidates || []).length > 1" class="table-responsive">
+                                <table class="table table-sm table-bordered mb-0" style="font-size:0.72rem;">
+                                    <thead class="table-dark">
+                                        <tr><th>Candidate Specialised Model</th><th>Runtime</th><th>RL Reward</th><th>&Delta;SI-SDR</th><th>&Delta;PESQ</th><th>&Delta;STOI</th><th>Winner</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-for="c in result.ai_rl.rollout_candidates" :key="c.model_id" :class="{'table-success fw-bold': c.selected}">
+                                            <td>{{ c.display_name }}</td>
+                                            <td class="font-monospace">{{ c.execution_backend }}</td>
+                                            <td>{{ c.intrinsic_reward }}</td>
+                                            <td>{{ c.si_sdr_gain_db }} dB</td>
+                                            <td>{{ c.pesq_delta }}</td>
+                                            <td>{{ c.stoi_delta }}</td>
+                                            <td><span class="badge" :class="c.selected ? 'bg-success' : 'bg-secondary'">{{ c.selected ? 'SELECTED' : 'Evaluated' }}</span></td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
                     </div>
 
                     <!-- Interactive Before/After Waveform & Spectrum Comparison -->
-                    <div id="enhWaveformChart" style="height: 210px;" class="mb-2"></div>
-                    <div id="enhSpectrumChart" style="height: 210px;" class="mb-3"></div>
+                    <div id="enhWaveformChart" style="height: 205px;" class="mb-2"></div>
+                    <div id="enhSpectrumChart" style="height: 205px;" class="mb-3"></div>
 
                     <!-- Individual Enhanced Files Table -->
                     <div v-if="result.individual_files && result.individual_files.length" class="table-responsive mb-3">
@@ -221,9 +387,9 @@
                     <div class="p-3 rounded bg-warning bg-opacity-10 border border-warning">
                         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                             <div>
-                                <div class="fw-bold text-dark"><i class="bi bi-chat-square-text me-1"></i>Optional Enhanced-Audio Transcription (Separate Log)</div>
+                                <div class="fw-bold text-dark"><i class="bi bi-chat-square-text me-1"></i>Transcribe AI-Enhanced Audio (Isolated Log)</div>
                                 <div class="text-muted" style="font-size:0.73rem;">
-                                    Transcribes this enhanced audio with &gt;2 speaker diarization &amp; voice-profile tracking into an <strong>isolated table</strong> so the default master transcription log never duplicates raw files.
+                                    Stores enhanced-audio transcription separately so the single-source-of-truth master log never duplicates raw files.
                                 </div>
                             </div>
                             <button @click="transcribeEnhanced()" :disabled="transcribing" class="btn btn-dark btn-sm fw-semibold">
@@ -243,10 +409,10 @@
             </div>
 
             <div v-else class="card text-center p-5 mb-3">
-                <i class="bi bi-sliders2 fs-1 text-primary mb-2"></i>
-                <h5 class="fw-bold">Select .rdvxm File(s) &amp; Toggle Enhancement Plugins</h5>
+                <i class="bi bi-stars fs-1 text-primary mb-2"></i>
+                <h5 class="fw-bold">AI/ML Specialised Audio Enhancement Ready</h5>
                 <p class="text-muted small mb-0">
-                    Choose any combination of EV Spectral Denoiser, Multi-Iteration Adaptive Speech Enhancer, REPET Foreground Separator, Order-16 LPC Extractor, Soft-Knee Dynamics, or FastICA/EASI BSS, then click <strong>Apply Active Plugins &amp; Audition</strong>.
+                    Select any recording and click <strong>Run AI/ML + RL Audio Enhancement</strong>. The AI diagnoses acoustic noise, picks the highest-reward specialised neural model via LinUCB RL, and lets you refine the policy with RLHF.
                 </p>
             </div>
 
@@ -259,7 +425,7 @@
                 <div class="table-responsive">
                     <table class="table table-sm table-hover mb-0 small">
                         <thead class="table-light">
-                            <tr><th>Created</th><th>Source File(s)</th><th>Plugins</th><th>Speakers</th><th>Preview</th><th>Artifacts</th></tr>
+                            <tr><th>Created</th><th>Source File(s)</th><th>Model / Chain</th><th>Speakers</th><th>Preview</th><th>Artifacts</th></tr>
                         </thead>
                         <tbody>
                             <tr v-if="!enhancedTranscripts.length">
@@ -270,7 +436,7 @@
                                 <td>
                                     <a v-for="(fn, fi) in (tr.source_filenames || [])" :key="fi" href="#" class="rv-file-link me-1 font-monospace" style="font-size:0.72rem;" data-rv-open-file :data-rv-filename="fn">{{ fn }}</a>
                                 </td>
-                                <td><span class="badge bg-info text-dark">{{ (tr.plugins_applied || []).length }} plugin(s)</span></td>
+                                <td><span class="badge bg-info text-dark">{{ (tr.plugins_applied && tr.plugins_applied[0] && (tr.plugins_applied[0].display_name || tr.plugins_applied[0].plugin_id)) || 'AI Model' }}</span></td>
                                 <td>{{ tr.speaker_count }}</td>
                                 <td style="max-width:200px;" class="text-truncate">{{ tr.full_text }}</td>
                                 <td>
@@ -296,11 +462,24 @@ const INITIAL_CATALOG_TRACKS = {{ tracks_json|default:"[]"|safe }};
 Vue.createApp({
     data() {
         return {
+            controlMode: 'ai_rl',
             catalogTracks: INITIAL_CATALOG_TRACKS,
             uploadedFiles: [],
             selectedCatalogIds: [],
             mergeSequential: true,
             gapMode: 'skip',
+            // AI/ML + RL state
+            mlModels: [],
+            missionProfiles: [],
+            rlSummary: { total_rl_episodes: 0, mean_policy_reward: 0 },
+            goalPrompt: '',
+            missionProfile: 'auto_ai_rl',
+            explicitModelId: '',
+            rlAutoOptimize: true,
+            allowHfCloud: true,
+            rlFeedbackBusy: false,
+            rlFeedbackMsg: '',
+            // Manual DSP fallback state
             plugins: [],
             presets: [],
             enhancedTranscripts: [],
@@ -319,7 +498,11 @@ Vue.createApp({
         selectedCountLabel() {
             const total = this.uploadedFiles.length + this.selectedCatalogIds.length;
             return total ? `${total} file(s) selected` : 'No files selected';
-        }
+        },
+        activeMissionDesc() {
+            const found = (this.missionProfiles || []).find(m => m.id === this.missionProfile);
+            return found ? found.description : '';
+        },
     },
     async mounted() {
         await this.loadPlugins();
@@ -328,7 +511,7 @@ Vue.createApp({
             await this.refreshCatalog();
             if (!this.result && !this.busy && this.catalogTracks.length) {
                 this.selectedCatalogIds = [this.catalogTracks[0].id];
-                await this.runEnhancement({ bypass: true, silent: true });
+                await this.runAiRlEnhancement({ silent: true });
             }
         });
     },
@@ -347,17 +530,17 @@ Vue.createApp({
             const saved = window.RedVoxWorkspace ? window.RedVoxWorkspace.getSelection() : null;
             if (urlFids.length) {
                 this.selectedCatalogIds = urlFids.slice(0, 4);
-                await this.runEnhancement({ bypass: true, silent: true });
+                await this.runAiRlEnhancement({ silent: true });
             } else if (urlPids.length) {
                 this.pendingPacketIds = urlPids.slice(0, 4);
-                await this.runEnhancement({ bypass: true, silent: true });
+                await this.runAiRlEnhancement({ silent: true });
             } else if (saved && (saved.file_ids?.length || saved.packet_ids?.length)) {
                 this.selectedCatalogIds = (saved.file_ids || []).slice(0, 2);
                 this.pendingPacketIds = this.selectedCatalogIds.length ? [] : (saved.packet_ids || []).slice(0, 2);
-                await this.runEnhancement({ bypass: true, silent: true });
+                await this.runAiRlEnhancement({ silent: true });
             } else if (this.catalogTracks.length) {
                 this.selectedCatalogIds = [this.catalogTracks[0].id];
-                await this.runEnhancement({ bypass: true, silent: true });
+                await this.runAiRlEnhancement({ silent: true });
             }
         },
         formatTs(v) {
@@ -367,6 +550,9 @@ Vue.createApp({
             const resp = await fetch('/api/enhancer/plugins/');
             const data = await resp.json();
             if (data.success) {
+                this.mlModels = data.ml_models || [];
+                this.missionProfiles = data.mission_profiles || [];
+                this.rlSummary = data.rl_summary || this.rlSummary;
                 this.plugins = (data.transform_plugins || []).map(p => {
                     const params = {};
                     Object.entries(p.params_schema || {}).forEach(([k, sc]) => { params[k] = sc.default; });
@@ -391,13 +577,13 @@ Vue.createApp({
                     Object.assign(target.params, step.params || {});
                 }
             });
-            this.notice = `Loaded preset: ${pr.name}`;
+            this.notice = `Loaded DSP preset: ${pr.name}`;
             this.noticeErr = false;
         },
-        async runEnhancement(opts = {}) {
-            const isBypass = Boolean(opts && opts.bypass);
+        async runAiRlEnhancement(opts = {}) {
             const isSilent = Boolean(opts && opts.silent);
             this.busy = true;
+            this.rlFeedbackMsg = '';
             if (!isSilent) this.notice = '';
             this.latestTranscript = null;
             this.latestTranscriptTxt = '';
@@ -410,26 +596,29 @@ Vue.createApp({
                 }
                 fd.append('merge_sequential', this.mergeSequential ? 'true' : 'false');
                 fd.append('gap_mode', this.gapMode);
-                const enabledSteps = isBypass
-                    ? []
-                    : this.plugins
-                        .filter(p => p.enabled)
-                        .map(p => ({ plugin_id: p.plugin_id, enabled: true, params: p.params }));
-                fd.append('plugins_json', JSON.stringify(enabledSteps));
+                fd.append('goal_prompt', this.goalPrompt || '');
+                fd.append('mission_profile', this.missionProfile || 'auto_ai_rl');
+                if (this.explicitModelId) fd.append('model_id', this.explicitModelId);
+                fd.append('rl_auto_optimize', this.rlAutoOptimize ? 'true' : 'false');
+                fd.append('allow_hf_cloud', this.allowHfCloud ? 'true' : 'false');
 
-                const resp = await fetch('/api/enhancer/process/', { method: 'POST', body: fd });
+                const resp = await fetch('/api/enhancer/ai_enhance/', { method: 'POST', body: fd });
                 const data = await resp.json();
                 if (!data.success) {
-                    if (!isSilent) { this.notice = data.error || 'Enhancement failed.'; this.noticeErr = true; }
+                    if (!isSilent) { this.notice = data.error || 'AI enhancement failed.'; this.noticeErr = true; }
                 } else {
                     this.result = data;
+                    if (data.rl_dashboard) {
+                        this.mlModels = data.rl_dashboard.models || this.mlModels;
+                        this.rlSummary = data.rl_dashboard.rl_summary || this.rlSummary;
+                    }
                     if (!this.selectedCatalogIds.length && (data.resolved_file_ids || []).length) {
                         this.selectedCatalogIds = data.resolved_file_ids;
                     }
                     this.pendingPacketIds = [];
-                    this.notice = isBypass
-                        ? `Auto-loaded ${data.file_count} file(s) in instant bypass preview — click "Apply Active Plugins & Audition" to run ${this.enabledCount} toggled plugin(s).`
-                        : `Processed ${data.file_count} file(s) with ${data.plugins_applied.length} plugin(s). Ready for A/B playback & export!`;
+                    const m = (data.ai_rl && data.ai_rl.selected_model) || {};
+                    const rew = data.ai_rl && data.ai_rl.perceptual_metrics ? data.ai_rl.perceptual_metrics.intrinsic_reward : 0;
+                    this.notice = `AI/ML + RL enhanced ${data.file_count} file(s) with ${m.display_name || 'Specialised Model'} (RL Reward ${rew >= 0 ? '+' : ''}${rew}, SNR ${data.metrics.snr_delta_db >= 0 ? '+' : ''}${data.metrics.snr_delta_db} dB).`;
                     this.noticeErr = false;
                     this.$nextTick(() => this.renderCharts());
                 }
@@ -440,14 +629,67 @@ Vue.createApp({
                 this.busy = false;
             }
         },
+        async sendRlFeedback(reward, critique) {
+            const duid = this.result && this.result.ai_rl && this.result.ai_rl.decision_uid;
+            if (!duid) return;
+            this.rlFeedbackBusy = true;
+            try {
+                const resp = await fetch('/api/enhancer/rl_feedback/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ decision_uid: duid, reward, critique }),
+                });
+                const data = await resp.json();
+                if (data.success) {
+                    if (data.rl_dashboard) {
+                        this.mlModels = data.rl_dashboard.models || this.mlModels;
+                        this.rlSummary = data.rl_dashboard.rl_summary || this.rlSummary;
+                    }
+                    this.rlFeedbackMsg = `RLHF feedback (${reward >= 0 ? '+' : ''}${reward}, ${critique}) applied to LinUCB weights & Hybrid Vector Memory!`;
+                    if (critique === 'preserve_enf_infrasound') {
+                        this.missionProfile = 'infrasound_enf_preservation';
+                    }
+                } else {
+                    this.rlFeedbackMsg = data.error || 'Could not save RLHF feedback.';
+                }
+            } finally {
+                this.rlFeedbackBusy = false;
+            }
+        },
+        async runManualDspEnhancement() {
+            this.busy = true;
+            this.notice = '';
+            try {
+                const fd = new FormData();
+                this.uploadedFiles.forEach(f => fd.append('files', f));
+                fd.append('file_ids', JSON.stringify(this.selectedCatalogIds));
+                fd.append('merge_sequential', this.mergeSequential ? 'true' : 'false');
+                fd.append('gap_mode', this.gapMode);
+                const enabledSteps = this.plugins.filter(p => p.enabled).map(p => ({ plugin_id: p.plugin_id, enabled: true, params: p.params }));
+                fd.append('plugins_json', JSON.stringify(enabledSteps));
+                const resp = await fetch('/api/enhancer/process/', { method: 'POST', body: fd });
+                const data = await resp.json();
+                if (data.success) {
+                    this.result = data;
+                    this.notice = `Manual DSP processed ${data.file_count} file(s) with ${data.plugins_applied.length} plugin(s).`;
+                    this.noticeErr = false;
+                    this.$nextTick(() => this.renderCharts());
+                } else {
+                    this.notice = data.error || 'Manual DSP failed.';
+                    this.noticeErr = true;
+                }
+            } finally {
+                this.busy = false;
+            }
+        },
         renderCharts() {
             if (!this.result || typeof Plotly === 'undefined') return;
             const wf = this.result.waveform_compare || {};
             Plotly.newPlot('enhWaveformChart', [
                 { x: wf.t, y: wf.original, name: 'Original', mode: 'lines', line: { color: '#94a3b8', width: 1 } },
-                { x: wf.t, y: wf.enhanced, name: 'Enhanced', mode: 'lines', line: { color: '#2563eb', width: 1.2 } }
+                { x: wf.t, y: wf.enhanced, name: 'AI/ML Enhanced', mode: 'lines', line: { color: '#2563eb', width: 1.25 } }
             ], {
-                title: { text: 'Original vs. Enhanced Waveform', font: { size: 12 } },
+                title: { text: 'Original vs. AI/ML Enhanced Waveform', font: { size: 12 } },
                 margin: { l: 48, r: 15, t: 32, b: 32 },
                 xaxis: { title: 'Time (s)' },
                 yaxis: { title: 'Amplitude' },
@@ -457,9 +699,9 @@ Vue.createApp({
             const sp = this.result.spectrum_compare || {};
             Plotly.newPlot('enhSpectrumChart', [
                 { x: sp.freq_hz, y: sp.original_db, name: 'Original Spectrum (dB)', mode: 'lines', line: { color: '#94a3b8', width: 1 } },
-                { x: sp.freq_hz, y: sp.enhanced_db, name: 'Enhanced Spectrum (dB)', mode: 'lines', line: { color: '#e84855', width: 1.3 } }
+                { x: sp.freq_hz, y: sp.enhanced_db, name: 'AI/ML Enhanced Spectrum (dB)', mode: 'lines', line: { color: '#e84855', width: 1.3 } }
             ], {
-                title: { text: 'Frequency Spectrum Delta (Original vs. Enhanced)', font: { size: 12 } },
+                title: { text: 'Spectral Delta (Original vs. Specialised Neural Model)', font: { size: 12 } },
                 margin: { l: 48, r: 15, t: 32, b: 32 },
                 xaxis: { title: 'Frequency (Hz)' },
                 yaxis: { title: 'Magnitude (dB)' },
@@ -480,7 +722,7 @@ Vue.createApp({
                     this.latestTranscript = data.transcript;
                     this.latestTranscriptTxt = data.transcript_txt || '';
                     this.enhancedTranscripts.unshift(data.transcript);
-                    this.notice = 'Enhanced audio transcribed and stored in the isolated Enhanced Audio Transcript Log (zero duplication in master log).';
+                    this.notice = 'AI-enhanced audio transcribed into the isolated Enhanced Transcript Log (zero master-log duplicates).';
                     this.noticeErr = false;
                 } else {
                     this.notice = data.error || 'Enhanced transcription failed.';

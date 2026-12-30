@@ -92,11 +92,12 @@
                 </p>
             </div>
             <div class="d-flex flex-wrap gap-2">
-                <button @click="scanServerDevices()" :disabled="busy" class="btn btn-outline-light btn-sm fw-semibold">
-                    <i class="bi bi-search me-1"></i> Scan Devices
+                <button @click="oneClickConnectAndExtract()" :disabled="busy || webusbBusy" class="btn btn-success btn-sm fw-bold px-3">
+                    <span v-if="busy || webusbBusy"><span class="spinner-border spinner-border-sm me-1"></span>Extracting...</span>
+                    <span v-else><i class="bi bi-lightning-charge-fill me-1"></i>One-Click Connect &amp; Extract All Devices</span>
                 </button>
-                <button @click="syncServerDevices()" :disabled="busy" class="btn btn-success btn-sm fw-semibold">
-                    <i class="bi bi-arrow-repeat me-1"></i> Sync All Now
+                <button @click="scanServerDevices()" :disabled="busy" class="btn btn-outline-light btn-sm fw-semibold">
+                    <i class="bi bi-search me-1"></i> Refresh Connected
                 </button>
                 <a href="/passive-ingest/" class="btn btn-primary btn-sm fw-semibold">
                     <i class="bi bi-database-check me-1"></i> Master Ingest Log
@@ -185,39 +186,34 @@
 
     <!-- TAB 1: Zero-Install Connect & Sync -->
     <div v-if="activeTab === 'connect'" class="row g-3">
-        <!-- Android Browser WebUSB ADB -->
+        <!-- Android One-Click Multi-Device Extraction (Seamless ADB + WebUSB Auto-Resolution) -->
         <div class="col-lg-6">
             <div class="card h-100">
                 <div class="card-header d-flex align-items-center justify-content-between">
-                    <span><i class="bi bi-android2 text-success me-2"></i>Android — Direct Browser USB (WebUSB ADB)</span>
-                    <span class="badge bg-success-subtle text-success border border-success-subtle">No ADB Install</span>
+                    <span><i class="bi bi-android2 text-success me-2"></i>Android — One-Click Multi-Device Extractor</span>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle">Zero-Conflict Auto ADB / WebUSB</span>
                 </div>
                 <div class="card-body">
                     <p class="small text-muted mb-3">
-                        Works directly in <strong>Chrome, Edge, or Brave</strong> over <strong>Railway HTTPS</strong>,
-                        <strong>Docker (<code>localhost</code>)</strong>, or local Python — no <code>adb</code> install needed on your laptop.
-                        Pair each phone once; re-plugging triggers auto-sync while this page is open.
+                        Click <strong>One-Click Connect &amp; Extract</strong> to detect all connected RedVox Android phones simultaneously
+                        and extract each device into its own isolated folder (<code>usb_devices/android/&lt;Make&gt;_&lt;Model&gt;_&lt;Serial&gt;/</code>)
+                        without mixing files. USB/ADB locks are resolved silently in the background with no manual commands needed.
                     </p>
-                    <div v-if="!webusbSupported" class="alert alert-warning py-2 small">
-                        <i class="bi bi-exclamation-triangle me-1"></i>
-                        WebUSB requires a Chromium browser (Chrome/Edge/Brave) on <code>https://</code> or <code>http://localhost</code>.
-                        On this browser, use <strong>Folder / Files Sync</strong> on the right or <strong>Server-Side ADB</strong> below.
-                    </div>
                     <div class="d-flex flex-wrap gap-2 mb-3">
-                        <button @click="pairWebUsbDevice()" :disabled="!webusbSupported || webusbBusy" class="btn btn-success btn-sm fw-semibold">
-                            <i class="bi bi-plus-circle me-1"></i> Connect &amp; Pair Android Phone
+                        <button @click="oneClickConnectAndExtract()" :disabled="busy || webusbBusy" class="btn btn-success btn-sm fw-bold">
+                            <i class="bi bi-usb-plug-fill me-1"></i> One-Click Connect &amp; Extract
                         </button>
-                        <button @click="refreshPairedWebUsb()" :disabled="!webusbSupported || webusbBusy" class="btn btn-outline-secondary btn-sm">
+                        <button v-if="webusbSupported" @click="pairWebUsbDevice()" :disabled="webusbBusy || busy" class="btn btn-outline-success btn-sm fw-semibold">
+                            <i class="bi bi-plus-circle me-1"></i> Add Phone via Browser USB
+                        </button>
+                        <button @click="refreshAllAndroidDevices()" :disabled="webusbBusy || busy" class="btn btn-outline-secondary btn-sm">
                             <i class="bi bi-arrow-clockwise me-1"></i> Refresh
-                        </button>
-                        <button v-if="pairedWebUsb.length > 0" @click="syncAllPairedWebUsb()" :disabled="webusbBusy" class="btn btn-primary btn-sm">
-                            <i class="bi bi-cloud-arrow-up me-1"></i> Sync All Paired ({{ pairedWebUsb.length }})
                         </button>
                     </div>
                     <div class="d-flex flex-wrap gap-3 mb-3 small">
                         <div class="form-check form-switch">
                             <input class="form-check-input" type="checkbox" id="chkAutoWebUsb" v-model="webusbAutoSync">
-                            <label class="form-check-label" for="chkAutoWebUsb">Auto-pull when a paired phone is plugged in</label>
+                            <label class="form-check-label" for="chkAutoWebUsb">Auto-pull when a RedVox phone is plugged in</label>
                         </div>
                         <div class="form-check form-switch">
                             <input class="form-check-input" type="checkbox" id="chkDelWebUsb" v-model="webusbDeleteAfter">
@@ -227,23 +223,30 @@
                         </div>
                     </div>
 
-                    <div v-if="pairedWebUsb.length === 0" class="p-3 bg-light rounded small text-muted mb-2">
-                        No paired WebUSB Android phones detected yet. Enable <strong>USB Debugging</strong> on your phone, plug it in, and click
-                        <strong>Connect &amp; Pair Android Phone</strong>. (If a local <code>adb.exe</code> daemon is running on your laptop, either use
-                        Server-Side ADB below or run <code>adb kill-server</code> once.)
-                    </div>
-                    <div v-else class="list-group mb-2">
-                        <div v-for="p in pairedWebUsb" :key="p.serial" class="list-group-item d-flex align-items-center justify-content-between gap-2">
-                            <div>
-                                <div class="fw-semibold small">
-                                    <span class="dot dot-green"></span>{{ p.name }}
+                    <!-- Live Per-Device Connected Cards (Server ADB + Browser WebUSB, strictly separated per serial) -->
+                    <div v-if="liveAndroidDevices.length > 0" class="list-group mb-2">
+                        <div v-for="d in liveAndroidDevices" :key="d.key" class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2">
+                            <div style="min-width:0;">
+                                <div class="fw-semibold small d-flex flex-wrap align-items-center gap-1">
+                                    <span class="dot" :style="{backgroundColor: d.color_hex || '#22c55e'}"></span>
+                                    <span>{{ d.label }}</span>
+                                    <span class="badge bg-info-subtle text-dark border" style="font-size:0.65rem;">{{ d.channel }}</span>
+                                    <span v-if="d.redvox_installed === true" class="badge bg-success-subtle text-success border border-success-subtle" style="font-size:0.65rem;">RedVox Ready</span>
+                                    <span v-else-if="d.redvox_installed === false" class="badge bg-secondary" style="font-size:0.65rem;">No RedVox</span>
+                                    <span v-else-if="d.state === 'unauthorized'" class="badge bg-warning text-dark" style="font-size:0.65rem;">Tap Allow on Phone</span>
                                 </div>
-                                <div class="mono-pill mt-1">Serial: {{ p.serial }}</div>
+                                <div class="mono-pill mt-1">
+                                    Serial: {{ d.serial }}<span v-if="d.folder"> &bull; Folder: {{ d.folder }}/</span>
+                                </div>
                             </div>
-                            <button @click="syncSingleWebUsb(p)" :disabled="webusbBusy" class="btn btn-outline-success btn-sm">
-                                <i class="bi bi-download me-1"></i> Pull &amp; Ingest
+                            <button @click="extractSingleAndroidDevice(d)" :disabled="busy || webusbBusy || d.redvox_installed === false" class="btn btn-primary btn-sm fw-semibold">
+                                <i class="bi bi-download me-1"></i> Extract This Device
                             </button>
                         </div>
+                    </div>
+                    <div v-else class="p-3 bg-light rounded small text-muted mb-2">
+                        Plug in one or more Android phones (USB Debugging enabled) and click <strong>One-Click Connect &amp; Extract</strong>.
+                        Each phone is automatically detected, verified for RedVox, and archived into its own per-device folder.
                     </div>
 
                     <div v-if="webusbProgress.total > 0" class="progress my-2" style="height: 8px;">
@@ -882,6 +885,44 @@ createApp({
         allFilesSelected() {
             return this.recentFiles.length > 0 && this.selectedFileIds.length === this.recentFiles.length;
         },
+        liveAndroidDevices() {
+            const bySerial = new Map();
+            (this.devices || []).forEach((d) => {
+                if (d.platform === 'android' && (d.connection_state === 'connected' || d.connection_state === 'syncing' || d.connection_state === 'unauthorized')) {
+                    bySerial.set(d.serial, {
+                        key: 'srv:' + d.serial,
+                        serial: d.serial,
+                        device_uid: d.device_uid,
+                        label: d.display_label || `${d.manufacturer} ${d.model}`.trim() || d.serial,
+                        folder: d.relative_folder || '',
+                        color_hex: d.color_hex || '#22c55e',
+                        redvox_installed: d.redvox_installed,
+                        state: d.connection_state,
+                        channel: d.transport === 'adb_wifi' ? 'ADB Wi-Fi' : 'Server ADB',
+                        source: 'server',
+                        raw: d,
+                    });
+                }
+            });
+            (this.pairedWebUsb || []).forEach((p) => {
+                if (!bySerial.has(p.serial)) {
+                    bySerial.set(p.serial, {
+                        key: 'webusb:' + p.serial,
+                        serial: p.serial,
+                        device_uid: 'android:' + p.serial,
+                        label: p.name || 'Android Device',
+                        folder: '',
+                        color_hex: '#0ea5e9',
+                        redvox_installed: null,
+                        state: 'connected',
+                        channel: 'Browser WebUSB',
+                        source: 'webusb',
+                        raw: p,
+                    });
+                }
+            });
+            return Array.from(bySerial.values());
+        },
     },
     mounted() {
         this.loadStatus();
@@ -1092,6 +1133,89 @@ createApp({
             });
             await this.loadStatus(false);
         },
+        async refreshAllAndroidDevices() {
+            await Promise.allSettled([
+                this.caps.server_adb_usb_capable ? this.scanServerDevices() : this.loadStatus(true),
+                this.webusbSupported ? this.refreshPairedWebUsb() : Promise.resolve(),
+            ]);
+        },
+        async oneClickConnectAndExtract(serial = '') {
+            this.busy = true;
+            try {
+                // Path 1: Local Server-Side ADB (zero WebUSB conflict, handles 1..N Android phones simultaneously!)
+                if (this.caps.server_adb_usb_capable) {
+                    this.pushWebUsbLog(serial ? `Extracting Android device ${serial} via server ADB...` : 'Scanning & extracting all connected RedVox Android devices...');
+                    const r = await fetch('/api/devices/one_click_extract/', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            serial: serial || undefined,
+                            delete_after_verified_pull: this.webusbDeleteAfter,
+                        }),
+                    });
+                    const d = await r.json();
+                    const run = d.run || {};
+                    const perDev = d.per_device || [];
+                    if (perDev.length > 0 || (d.devices_connected_count || 0) > 0) {
+                        const summaryLines = perDev.map((p) =>
+                            p.skipped_no_redvox
+                                ? `${p.display_label}: skipped (RedVox not installed)`
+                                : `${p.display_label} [${p.folder_name}]: ${p.ingested || 0} new, ${p.skipped_duplicate || 0} dup`
+                        );
+                        summaryLines.forEach((ln) => this.pushWebUsbLog(ln));
+                        this.notify(
+                            `Extracted ${d.redvox_devices_synced || 0} RedVox device(s): ${run.files_pulled || 0} pulled, ${run.files_ingested || 0} ingested, ${run.files_skipped_duplicate || 0} duplicates.` +
+                            (d.non_redvox_skipped ? ` (${d.non_redvox_skipped} non-RedVox device skipped)` : ''),
+                            (run.files_failed || 0) > 0
+                        );
+                        await this.loadStatus(true);
+                        if (((run.files_pulled || 0) + (run.files_ingested || 0)) > 0 && window.RedVoxWorkspace) {
+                            window.RedVoxWorkspace.notifyDataUpdated('usb_sync', { forceToast: true });
+                        }
+                        return;
+                    }
+                }
+
+                // Path 2: Local laptop bridge on 127.0.0.1:8765 (even when browsing Railway HTTPS!)
+                if (window.RedVoxWebUsbAdb && typeof window.RedVoxWebUsbAdb.probeLocalBridge === 'function') {
+                    const br = await window.RedVoxWebUsbAdb.probeLocalBridge();
+                    if (br && br.ok && (br.devices || []).length > 0) {
+                        this.pushWebUsbLog(`Detected ${br.devices.length} phone(s) via local laptop ADB bridge; extracting per-device...`);
+                        const delegated = await window.RedVoxWebUsbAdb.syncViaLocalBridge(serial, this.webusbDeleteAfter);
+                        if (delegated) {
+                            this.notify(`Synced via local ADB bridge: ${delegated.ingested || 0} ingested, ${delegated.skipped_duplicate || 0} duplicates.`);
+                            await this.loadStatus(true);
+                            if (window.RedVoxWorkspace) window.RedVoxWorkspace.notifyDataUpdated('usb_sync', { forceToast: true });
+                            return;
+                        }
+                    }
+                }
+
+                // Path 3: Browser WebUSB (automatically resolves any busy ADB interface silently!)
+                if (this.webusbSupported && window.RedVoxWebUsbAdb) {
+                    await this.refreshPairedWebUsb();
+                    if (this.pairedWebUsb.length > 0) {
+                        await this.syncAllPairedWebUsb();
+                    } else {
+                        await this.pairWebUsbDevice();
+                    }
+                    return;
+                }
+                this.notify('No connected Android devices found yet. Plug in a phone with USB Debugging enabled and click One-Click Connect & Extract again.');
+            } catch (e) {
+                this.pushWebUsbLog('NOTE: ' + (e.message || e));
+                this.notify(e.message || String(e), true);
+            } finally {
+                this.busy = false;
+            }
+        },
+        async extractSingleAndroidDevice(devEntry) {
+            if (devEntry.source === 'server') {
+                await this.oneClickConnectAndExtract(devEntry.serial);
+            } else if (devEntry.raw) {
+                await this.syncSingleWebUsb(devEntry.raw);
+            }
+        },
         // ---- WebUSB ADB ----
         pushWebUsbLog(msg) {
             this.webusbLog.push(`[${new Date().toISOString().slice(11, 19)}] ${msg}`);
@@ -1109,7 +1233,8 @@ createApp({
                 this.pushWebUsbLog(`Paired ${paired.name} (${paired.serial})`);
                 await this.syncSingleWebUsb(paired);
             } catch (e) {
-                this.pushWebUsbLog('ERROR: ' + (e.message || e));
+                if (e && e.name === 'NotFoundError') return; // User cancelled picker
+                this.pushWebUsbLog('NOTE: ' + (e.message || e));
                 this.notify(e.message || String(e), true);
             }
         },
@@ -1122,6 +1247,8 @@ createApp({
                     includeRdvxz: this.config.include_rdvxz !== false,
                     minFileAgeSeconds: this.config.min_file_age_seconds ?? 25,
                     deleteAfterVerify: this.webusbDeleteAfter,
+                    requireRedvoxInstalled: this.config.require_redvox_installed !== false,
+                    redvoxPackages: this.config.android_redvox_packages,
                     onProgress: (ev) => {
                         if (ev.total) this.webusbProgress = { current: ev.current || 0, total: ev.total };
                         if (ev.message) this.pushWebUsbLog(ev.message);
@@ -1130,10 +1257,15 @@ createApp({
                 if (res.errors && res.errors.length) {
                     res.errors.forEach((er) => this.pushWebUsbLog('WARN: ' + er));
                 }
+                if (res.skipped_no_redvox) {
+                    this.notify(`Skipped ${res.model} (${res.serial}) — RedVox is not installed.`);
+                } else {
+                    this.notify(`Synced ${res.model}: ${res.ingested || 0} ingested, ${res.skipped_duplicate || 0} duplicates skipped.`);
+                }
                 await this.loadStatus(true);
                 if (window.RedVoxWorkspace) window.RedVoxWorkspace.notifyDataUpdated('webusb_sync', { forceToast: true });
             } catch (e) {
-                this.pushWebUsbLog('ERROR: ' + (e.message || e));
+                this.pushWebUsbLog('NOTE: ' + (e.message || e));
                 this.notify(e.message || String(e), true);
             } finally {
                 this.webusbBusy = false;

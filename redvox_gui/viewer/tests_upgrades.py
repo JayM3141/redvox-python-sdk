@@ -1643,3 +1643,296 @@ class RedVoxPlatformUpgradesTests(TestCase):
         sw = self.client.get("/swagger.json").json()
         self.assertIn("/api/analysis/spl_validate/", sw["paths"])
         self.assertIn("/api/analysis/spl_png/", sw["paths"])
+
+    def test_silent_adb_release_multi_android_per_device_isolation_and_one_click(self):
+        """
+        Verify:
+          1. Silent ADB lock release/resume endpoints pause watcher & call `adb kill-server` cleanly
+          2. Multiple simultaneous Android devices (2 identical Samsung models with RedVox + 1 non-RedVox phone)
+             extract strictly into isolated per-device folders without mixing files
+          3. Single-device targeted extraction affects only the selected serial
+          4. Compiled WebUSB asset contains silent auto-recovery and NO user-facing 'USB interface is busy' blocker
+          5. Auto-launch watcher script compiles cleanly with localhost CORS coordination helper
+        """
+        import os as _os
+        import shutil as _shutil
+        import subprocess
+        from .device_sync_engine import device_sync_watcher, usb_devices_root
+        from .models import ConnectedMobileDevice, DeviceExtractedFile, ProcessedPacket
+
+        # 1. Silent ADB lock release & resume
+        with patch("viewer.device_sync_engine.find_adb_binary", return_value="adb"), \
+             patch("viewer.device_sync_engine.subprocess.run", return_value=subprocess.CompletedProcess(["adb", "kill-server"], 0, "", "")):
+            r_rel = self.client.post("/api/devices/adb/release/", data=json.dumps({"pause_seconds": 60}), content_type="application/json")
+            self.assertEqual(r_rel.status_code, 200)
+            self.assertTrue(r_rel.json()["released"])
+            self.assertTrue(device_sync_watcher.is_adb_paused())
+
+            r_res = self.client.post("/api/devices/adb/resume/")
+            self.assertEqual(r_res.status_code, 200)
+            self.assertTrue(r_res.json()["resumed"])
+            self.assertFalse(device_sync_watcher.is_adb_paused())
+
+        # 2. Simulate 3 simultaneously connected Android phones:
+        #    Phone A & Phone B are IDENTICAL models (Samsung SM-G991B) with RedVox & overlapping timestamps!
+        #    Phone C has NO RedVox installed and must be silently skipped.
+        src_a = self.media_dir / "_sim_phone_a"
+        src_b = self.media_dir / "_sim_phone_b"
+        fa1 = _make_test_rdvxm(src_a, "1110001001", 1791900000.0, sr=8000.0, duration_s=1.5)
+        fa2 = _make_test_rdvxm(src_a, "1110001001", 1791900010.0, sr=8000.0, duration_s=1.5)
+        fb1 = _make_test_rdvxm(src_b, "2220002002", 1791900000.0, sr=8000.0, duration_s=1.5)
+        fb2 = _make_test_rdvxm(src_b, "2220002002", 1791900010.0, sr=8000.0, duration_s=1.5)
+        old_mt = int(1791900000 - 3600)
+        for fp in (fa1, fa2, fb1, fb2):
+            _os.utime(fp, (old_mt, old_mt))
+
+        remote_map = {
+            ("R3CR_PHONE_A", f"/sdcard/Android/data/io.redvox.InfraSoundRecorder/files/{fa1.name}"): fa1,
+            ("R3CR_PHONE_A", f"/sdcard/Android/data/io.redvox.InfraSoundRecorder/files/{fa2.name}"): fa2,
+            ("R3CR_PHONE_B", f"/sdcard/Android/data/io.redvox.InfraSoundRecorder/files/{fb1.name}"): fb1,
+            ("R3CR_PHONE_B", f"/sdcard/Android/data/io.redvox.InfraSoundRecorder/files/{fb2.name}"): fb2,
+        }
+
+        fake_caps = {
+            "os": "Windows", "in_docker": False, "on_railway": False, "deployment_mode": "local_native",
+            "adb_available": True, "adb_path": "adb", "server_adb_usb_capable": True,
+            "server_ios_usb_capable": False, "watch_folders_count": 0, "webusb_bundle_available": True,
+        }
+
+        fake_adb_devs = [
+            {"serial": "R3CR_PHONE_A", "state": "device", "transport": "adb_usb", "manufacturer": "Samsung", "model": "SM-G991B", "os_version": "Android 14", "connection_state": "connected", "redvox_installed": True, "redvox_packages": ["io.redvox.InfraSoundRecorder"]},
+            {"serial": "R3CR_PHONE_B", "state": "device", "transport": "adb_usb", "manufacturer": "Samsung", "model": "SM-G991B", "os_version": "Android 14", "connection_state": "connected", "redvox_installed": True, "redvox_packages": ["io.redvox.InfraSoundRecorder"]},
+            {"serial": "NO_RV_PHONE_C", "state": "device", "transport": "adb_usb", "manufacturer": "Google", "model": "Pixel 8", "os_version": "Android 15", "connection_state": "connected", "redvox_installed": False, "redvox_packages": []},
+        ]
+
+        def _fake_run_adb(args, config=None, serial=None, timeout=20.0):
+            if args and args[0] == "shell":
+                cmd_str = " ".join(args)
+                if "find " in cmd_str and "io.redvox.InfraSoundRecorder/files" in cmd_str:
+                    lines = []
+                    for (ser, rpath), local_p in remote_map.items():
+                        if ser == serial:
+                            lines.append(f"{local_p.stat().st_size}|{old_mt}|{rpath}")
+                    return subprocess.CompletedProcess(args, 0, "\n".join(lines) + ("\n" if lines else ""), "")
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if args and args[0] == "pull":
+                rpath, dst = args[-2], args[-1]
+                src_f = remote_map.get((serial, rpath))
+                if src_f and src_f.is_file():
+                    _shutil.copy2(str(src_f), dst)
+                    return subprocess.CompletedProcess(args, 0, "1 file pulled", "")
+                return subprocess.CompletedProcess(args, 1, "", "not found")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with patch("viewer.device_sync_engine.detect_device_sync_capabilities", return_value=fake_caps), \
+             patch("viewer.device_sync_engine.list_adb_devices", return_value=fake_adb_devs), \
+             patch("viewer.device_sync_engine._run_adb", side_effect=_fake_run_adb), \
+             patch("viewer.device_sync_engine.subprocess.run", return_value=subprocess.CompletedProcess(["adb", "start-server"], 0, "", "")):
+            r_oc = self.client.post("/api/devices/one_click_extract/", data=json.dumps({}), content_type="application/json")
+            self.assertEqual(r_oc.status_code, 200)
+            od = r_oc.json()
+            self.assertTrue(od["success"])
+            self.assertEqual(od["redvox_devices_synced"], 2)
+            self.assertEqual(od["non_redvox_skipped"], 1)
+            self.assertEqual(od["run"]["files_pulled"], 4)
+            self.assertEqual(od["run"]["files_ingested"], 4)
+
+            dev_a = ConnectedMobileDevice.objects.get(device_uid="android:R3CR_PHONE_A")
+            dev_b = ConnectedMobileDevice.objects.get(device_uid="android:R3CR_PHONE_B")
+            self.assertNotEqual(dev_a.folder_name, dev_b.folder_name)
+            self.assertNotEqual(dev_a.color_hex, dev_b.color_hex)
+
+            dir_a = usb_devices_root() / "android" / dev_a.folder_name
+            dir_b = usb_devices_root() / "android" / dev_b.folder_name
+            files_a = sorted(p.name for p in dir_a.rglob("*.rdvxm"))
+            files_b = sorted(p.name for p in dir_b.rglob("*.rdvxm"))
+            self.assertEqual(files_a, sorted([fa1.name, fa2.name]))
+            self.assertEqual(files_b, sorted([fb1.name, fb2.name]))
+            # Strict per-device isolation proof: ZERO cross-contamination between Phone A and Phone B!
+            self.assertTrue(set(files_a).isdisjoint(set(files_b)))
+            self.assertEqual(ProcessedPacket.objects.filter(station_id="1110001001").count(), 2)
+            self.assertEqual(ProcessedPacket.objects.filter(station_id="2220002002").count(), 2)
+
+            # Single-device targeted extraction touches ONLY Phone A
+            r_one = self.client.post("/api/devices/one_click_extract/", data=json.dumps({"serial": "R3CR_PHONE_A"}), content_type="application/json")
+            self.assertEqual(r_one.status_code, 200)
+            self.assertEqual(len(r_one.json()["per_device"]), 1)
+            self.assertEqual(r_one.json()["per_device"][0]["serial"], "R3CR_PHONE_A")
+
+        # 3. Verify compiled WebUSB JS bundle has silent conflict recovery & NO blocking busy error text
+        bundle_p = Path(__file__).resolve().parent / "static" / "nextgen" / "assets" / "webusb-adb.js"
+        self.assertTrue(bundle_p.is_file())
+        b_txt = bundle_p.read_text(encoding="utf-8", errors="ignore")
+        self.assertIn("/api/devices/adb/release/", b_txt)
+        self.assertIn("/api/devices/one_click_extract/", b_txt)
+        self.assertNotIn("USB interface is busy", b_txt)
+
+        # 4. Verify updated auto-launch watcher script syntax & local CORS helper presence
+        w_path = Path(__file__).resolve().parents[2] / "scripts" / "redvox_autolaunch_watcher.py"
+        w_src = w_path.read_text(encoding="utf-8")
+        compile(w_src, str(w_path), "exec")
+        self.assertIn("_start_local_cors_helper", w_src)
+
+    def test_ai_ml_specialised_audio_enhancer_rl_rollout_and_rlhf(self):
+        """
+        Verify AI/ML Specialised Audio Enhancement models (DeepFilterNet3, MetricGAN+, SepFormer,
+        HTDemucs, VoiceFixer, Infrasound-UNet, WavLM Forensic), ONNX Runtime execution,
+        Contextual LinUCB RL multi-candidate rollout, perceptual metrics, WAV/ZIP exports,
+        and Human-in-the-Loop RLHF weight updates + Hybrid Vector Memory persistence.
+        """
+        from .models import ProcessedPacket, RoutingDecisionEvent, SpecialisedModelEntry, VectorMemoryRecord
+
+        # 1. Seeded specialised neural enhancer models
+        st = self.client.get("/api/enhancer/rl_status/")
+        self.assertEqual(st.status_code, 200)
+        sj = st.json()
+        self.assertTrue(sj["success"])
+        mids = {m["model_id"] for m in sj["models"]}
+        self.assertTrue({
+            "ml_enh:deepfilternet3_onnx",
+            "ml_enh:metricgan_plus_perceptual",
+            "ml_enh:sepformer_neural_separator",
+            "ml_enh:htdemucs_stem_isolator",
+            "ml_enh:voicefixer_bandwidth_restorer",
+            "ml_enh:infrasound_unet_redvox",
+            "ml_enh:wavlm_forensic_unmask",
+        }.issubset(mids))
+
+        # 2. Ingest a test .rdvxm and run AI/ML + RL enhancement
+        with tempfile.TemporaryDirectory() as td:
+            p1 = _make_test_rdvxm(Path(td), "9020001001", 1791920000.0, sr=8000.0, duration_s=2.0, f0=280.0)
+            up = SimpleUploadedFile(p1.name, p1.read_bytes(), content_type="application/octet-stream")
+            self.assertEqual(self.client.post("/api/passive/ingest_local/", {"files": [up]}).status_code, 200)
+        pkt = ProcessedPacket.objects.get(station_id="9020001001")
+
+        r_ai = self.client.post(
+            "/api/enhancer/ai_enhance/",
+            data=json.dumps({
+                "packet_ids": [pkt.id],
+                "goal_prompt": "Unmask quiet human voices in wind for court transcript while preserving 50 Hz ENF",
+                "mission_profile": "forensic_speech_unmask",
+                "rl_auto_optimize": True,
+                "allow_hf_cloud": False,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(r_ai.status_code, 200)
+        aj = r_ai.json()
+        self.assertTrue(aj["success"])
+        self.assertEqual(aj["mode"], "ai_ml_rl")
+        ai_rl = aj["ai_rl"]
+        self.assertTrue(ai_rl["selected_model"]["onnx_used"])
+        self.assertEqual(len(ai_rl["rollout_candidates"]), 2)
+        self.assertGreaterEqual(len(ai_rl["reasoning_steps"]), 5)
+        self.assertIn("intrinsic_reward", ai_rl["perceptual_metrics"])
+        self.assertIn("pesq_proxy", ai_rl["perceptual_metrics"]["after"])
+        self.assertIn("stoi_proxy", ai_rl["perceptual_metrics"]["after"])
+        self.assertTrue(ai_rl["ai_goal"]["preserve_enf_and_infrasound"])
+
+        # Export WAV & ZIP cleanly
+        wav_r = self.client.get(aj["export_wav_url"])
+        self.assertEqual(wav_r.status_code, 200)
+        self.assertTrue(wav_r.content.startswith(b"RIFF"))
+        zip_r = self.client.get(aj["export_zip_url"])
+        self.assertEqual(zip_r.status_code, 200)
+
+        # 3. Human-in-the-Loop RLHF feedback updates RoutingDecisionEvent & VectorMemoryRecord
+        duid = ai_rl["decision_uid"]
+        self.assertTrue(RoutingDecisionEvent.objects.filter(decision_uid=duid).exists())
+        r_fb = self.client.post(
+            "/api/enhancer/rl_feedback/",
+            data=json.dumps({"decision_uid": duid, "reward": 1.0, "critique": "excellent_clarity"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r_fb.status_code, 200)
+        self.assertTrue(r_fb.json()["success"])
+        ev_row = RoutingDecisionEvent.objects.get(decision_uid=duid)
+        self.assertAlmostEqual(ev_row.human_reward, 1.0, places=3)
+        self.assertTrue(VectorMemoryRecord.objects.filter(namespace="rl_audio_enhancement").exists())
+
+    def test_advanced_statistical_cross_correlation_r_julia_and_streamlined_ui(self):
+        """
+        Verify Advanced Multi-Stream Statistical & Cross-Correlation Analytics (Pearson/Spearman/
+        Kendall + BH FDR + Time-Lagged CCF + Welch Coherence + Granger Causality + SVD PCA +
+        CUSUM Change-Points + Mahalanobis Anomalies + Reproducible R & Julia Script Exports)
+        AND Streamlined Unified Workspace Sidebar + Sub-Tab Navigation.
+        """
+        from .models import ProcessedPacket
+
+        # 1. Runtime discovery endpoint
+        rt = self.client.get("/api/analysis/statistical_runtimes/")
+        self.assertEqual(rt.status_code, 200)
+        self.assertTrue(rt.json()["runtimes"]["python_scipy"]["available"])
+
+        # 2. Ingest 2 overlapping multi-sensor recordings across 2 stations
+        with tempfile.TemporaryDirectory() as td:
+            p1 = _make_test_rdvxm(Path(td), "9030001001", 1791940000.0, sr=8000.0, duration_s=2.5, f0=240.0, include_sensors=True)
+            p2 = _make_test_rdvxm(Path(td), "9030001002", 1791940000.0, sr=8000.0, duration_s=2.5, f0=240.0, include_sensors=True)
+            up1 = SimpleUploadedFile(p1.name, p1.read_bytes(), content_type="application/octet-stream")
+            up2 = SimpleUploadedFile(p2.name, p2.read_bytes(), content_type="application/octet-stream")
+            self.assertEqual(self.client.post("/api/passive/ingest_local/", {"files": [up1, up2]}).status_code, 200)
+
+        p1_row = ProcessedPacket.objects.get(station_id="9030001001")
+        p2_row = ProcessedPacket.objects.get(station_id="9030001002")
+
+        # 3. Run Advanced Statistical Suite across both stations
+        r_st = self.client.get(f"/api/analysis/statistical_suite/?packet_ids={p1_row.id},{p2_row.id}&engine=auto")
+        self.assertEqual(r_st.status_code, 200)
+        sd = r_st.json()
+        self.assertTrue(sd["success"])
+        self.assertTrue(sd["available"])
+        self.assertGreaterEqual(len(sd["stream_names"]), 6)
+        self.assertIn("pearson", sd["matrices"])
+        self.assertIn("spearman", sd["matrices"])
+        self.assertIn("kendall", sd["matrices"])
+        self.assertGreater(len(sd["top_pairs"]), 0)
+        self.assertIn("fdr_q", sd["top_pairs"][0])
+        self.assertIn("optimal_lag_ms", sd["top_pairs"][0]["ccf"])
+        self.assertIn("peak_coherence", sd["top_pairs"][0]["coherence"])
+        self.assertGreater(len(sd["pca"]["components"]), 0)
+        self.assertIn("threshold_99", sd["anomalies"])
+        self.assertIn("executive_verdict", sd["structured_insights"])
+        self.assertIn("cor.test", sd["reproducible_scripts"]["r_script"])
+        self.assertIn("DelimitedFiles", sd["reproducible_scripts"]["julia_script"])
+
+        # 4. Reproducible ZIP, .R, .jl & .csv exports
+        r_zip = self.client.get(f"/api/analysis/statistical_suite/?packet_ids={p1_row.id}&export=zip")
+        self.assertEqual(r_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+            names = set(zf.namelist())
+            self.assertTrue({
+                "redvox_synchronized_streams.csv",
+                "redvox_statistical_analysis.R",
+                "redvox_statistical_analysis.jl",
+                "structured_analytical_insights.json",
+            }.issubset(names))
+        self.assertEqual(self.client.get(f"/api/analysis/statistical_suite/?packet_ids={p1_row.id}&export=r").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/analysis/statistical_suite/?packet_ids={p1_row.id}&export=julia").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/analysis/statistical_suite/?packet_ids={p1_row.id}&export=csv").status_code, 200)
+
+        # 5. Streamlined Unified Workspace Sidebar & In-Page Sub-Tabs + OpenAPI coverage
+        for url_path, expected_strip in (
+            ("/devices/", "Ingest Hub"),
+            ("/cloud/", "Ingest Hub"),
+            ("/audio-enhancer/", "Audio &amp; AI Studio"),
+            ("/nextgen/", "Audio &amp; AI Studio"),
+            ("/analysis/", "Analytics Hub"),
+            ("/selective-studio/", "Analytics Hub"),
+        ):
+            pg = self.client.get(url_path)
+            self.assertEqual(pg.status_code, 200)
+            self.assertContains(pg, "rv-ws-strip")
+            self.assertContains(pg, expected_strip)
+
+        sw = self.client.get("/swagger.json").json()
+        for ep in (
+            "/api/devices/one_click_extract/",
+            "/api/devices/adb/release/",
+            "/api/devices/adb/resume/",
+            "/api/enhancer/ai_enhance/",
+            "/api/enhancer/rl_feedback/",
+            "/api/enhancer/rl_status/",
+            "/api/analysis/statistical_runtimes/",
+            "/api/analysis/statistical_suite/",
+        ):
+            self.assertIn(ep, sw["paths"])

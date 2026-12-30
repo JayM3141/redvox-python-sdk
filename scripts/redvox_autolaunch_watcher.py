@@ -18,6 +18,7 @@ When an Android device is plugged in (USB or ADB Wi-Fi):
 from __future__ import annotations
 
 import argparse
+import http.server
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -36,6 +38,8 @@ DEFAULT_REDVOX_PACKAGES = ("io.redvox.InfraSoundRecorder", "io.redvox.")
 PID_FILE = Path.home() / ".redvox_autolaunch.pid"
 LOG_FILE = Path.home() / ".redvox_autolaunch.log"
 REPO_ROOT = Path(__file__).resolve().parents[1]
+BRIDGE_HELPER_PORT = int(os.getenv("REDVOX_BRIDGE_PORT", "8765") or 8765)
+_ADB_PAUSED_UNTIL = [0.0]
 
 logging.basicConfig(
     filename=str(LOG_FILE),
@@ -267,15 +271,123 @@ def _iter_adb_track_events(adb_host: str = "127.0.0.1", adb_port: int = 5037):
             yield parse_track_payload(payload)
 
 
+def _start_local_cors_helper(default_server: str, patterns: Sequence[str]) -> None:
+    """
+    Lightweight pure-stdlib localhost helper (`127.0.0.1:8765`) so even cloud-hosted
+    RedVox (Railway HTTPS) or local browsers can silently release local `adb.exe`
+    for WebUSB OR delegate one-click multi-device ADB sync with ZERO error messages.
+    """
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def _send_json(self, payload: Dict, status: int = 200) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_OPTIONS(self):  # noqa: N802
+            self._send_json({"ok": True})
+
+        def do_GET(self):  # noqa: N802
+            if self.path.startswith("/status"):
+                adb = find_adb()
+                devs = []
+                if adb and time.monotonic() >= _ADB_PAUSED_UNTIL[0]:
+                    try:
+                        res = subprocess.run([adb, "devices", "-l"], capture_output=True, text=True, timeout=6, creationflags=_no_window_flags(), check=False)
+                        for ln in (res.stdout or "").splitlines()[1:]:
+                            pts = ln.strip().split()
+                            if len(pts) >= 2:
+                                ser, st = pts[0], pts[1].lower()
+                                has_rv = False
+                                if st == "device":
+                                    has_rv, _ = device_has_redvox(adb, ser, patterns=patterns)
+                                devs.append({"serial": ser, "state": st, "redvox_installed": has_rv})
+                    except Exception:
+                        pass
+                self._send_json({"ok": True, "adb_available": bool(adb), "paused": time.monotonic() < _ADB_PAUSED_UNTIL[0], "devices": devs})
+                return
+            self._send_json({"error": "not found"}, 404)
+
+        def do_POST(self):  # noqa: N802
+            try:
+                clen = int(self.headers.get("Content-Length", "0") or 0)
+                body = json.loads(self.rfile.read(clen).decode("utf-8")) if clen > 0 else {}
+            except Exception:
+                body = {}
+            adb = find_adb()
+            if self.path.startswith("/release-adb"):
+                pause_s = max(15, min(600, int(body.get("pause_seconds") or 120)))
+                _ADB_PAUSED_UNTIL[0] = time.monotonic() + pause_s
+                killed = False
+                if adb:
+                    try:
+                        r = subprocess.run([adb, "kill-server"], capture_output=True, text=True, timeout=8, creationflags=_no_window_flags(), check=False)
+                        killed = r.returncode == 0
+                    except Exception:
+                        pass
+                logger.info("Local helper released ADB for WebUSB (paused %ss, killed=%s)", pause_s, killed)
+                self._send_json({"success": True, "released": True, "adb_killed": killed, "paused_seconds": pause_s})
+                return
+            if self.path.startswith("/sync"):
+                _ADB_PAUSED_UNTIL[0] = 0.0
+                target_srv = str(body.get("server_url") or default_server).rstrip("/")
+                serial = str(body.get("serial") or "").strip()
+                if is_server_healthy(target_srv, timeout=4.0):
+                    ok = trigger_device_sync(target_srv, serial) if serial else False
+                    if not serial:
+                        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                        req = urllib.request.Request(
+                            f"{target_srv}/api/devices/one_click_extract/",
+                            data=json.dumps({"delete_after_verified_pull": bool(body.get("delete_after_verify"))}).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        try:
+                            with opener.open(req, timeout=180) as resp:
+                                data = json.loads(resp.read().decode("utf-8"))
+                                self._send_json(data)
+                                return
+                        except Exception as exc:
+                            self._send_json({"success": False, "error": str(exc)}, 502)
+                            return
+                    self._send_json({"success": ok, "serial": serial})
+                    return
+                self._send_json({"success": False, "error": "Target server unreachable"}, 502)
+                return
+            self._send_json({"error": "not found"}, 404)
+
+    try:
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", BRIDGE_HELPER_PORT), _Handler)
+        t = threading.Thread(target=srv.serve_forever, name="redvox-local-bridge-http", daemon=True)
+        t.start()
+        logger.info("Local ADB coordination helper listening on http://127.0.0.1:%s", BRIDGE_HELPER_PORT)
+    except OSError as exc:
+        logger.debug("Local bridge helper port %s already in use: %s", BRIDGE_HELPER_PORT, exc)
+
+
 def run_watcher(args: argparse.Namespace) -> None:
     # Single-instance guard via PID file
     PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
     logger.info("RedVox Android Auto-Launch Watcher started (pid=%s, mode=%s)", os.getpid(), args.mode)
     patterns = [p.strip() for p in args.packages.split(",") if p.strip()] or list(DEFAULT_REDVOX_PACKAGES)
+    if not args.once:
+        _start_local_cors_helper(args.server, patterns)
     seen_online: Set[str] = set()
     last_browser_open = [0.0]
 
     while True:
+        if time.monotonic() < _ADB_PAUSED_UNTIL[0]:
+            time.sleep(2)
+            continue
         adb = find_adb()
         if not adb:
             logger.info("adb binary not found; retrying in 15s...")
@@ -284,6 +396,8 @@ def run_watcher(args: argparse.Namespace) -> None:
         try:
             subprocess.run([adb, "start-server"], capture_output=True, timeout=15, creationflags=_no_window_flags(), check=False)
             for states in _iter_adb_track_events("127.0.0.1", 5037):
+                if time.monotonic() < _ADB_PAUSED_UNTIL[0]:
+                    break
                 now_online = {s for s, st in states.items() if st == "device"}
                 newly_connected = sorted(now_online - seen_online)
                 seen_online = now_online

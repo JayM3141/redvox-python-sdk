@@ -28,8 +28,11 @@ from .device_sync_engine import (
     get_or_create_device_sync_config,
     ingest_uploaded_device_files,
     mark_remote_files_deleted,
+    one_click_extract_devices,
     refresh_connected_devices,
+    release_adb_usb_lock,
     render_host_bridge_script,
+    resume_adb_usb_lock,
     sync_all_devices,
     usb_devices_root,
 )
@@ -189,6 +192,47 @@ def api_devices_sync(request):
         "run": run.to_dict(),
         "devices": [d.to_dict() for d in ConnectedMobileDevice.objects.all()],
     })
+
+
+@csrf_exempt
+@require_POST
+def api_devices_one_click_extract(request):
+    """
+    Conflict-free one-click extraction across one or multiple connected RedVox Android/iOS
+    devices with strict per-device folder isolation and per-device progress breakdown.
+    """
+    body = _parse_json_or_query(request)
+    device_uid = str(body.get("device_uid") or "").strip() or None
+    serial = str(body.get("serial") or "").strip() or None
+    delete_override = None
+    if "delete_after_verified_pull" in body and body["delete_after_verified_pull"] is not None:
+        delete_override = _as_bool(body["delete_after_verified_pull"], default=False)
+    res = one_click_extract_devices(
+        device_uid=device_uid,
+        serial=serial,
+        delete_override=delete_override,
+        trigger="one_click",
+    )
+    return JsonResponse(res)
+
+
+@csrf_exempt
+@require_POST
+def api_devices_adb_release(request):
+    """Silently release local ADB USB locks so Browser WebUSB can claim Android interfaces without conflict."""
+    body = _parse_json_or_query(request)
+    try:
+        pause_s = int(body.get("pause_seconds") or 120)
+    except (TypeError, ValueError):
+        pause_s = 120
+    return JsonResponse(release_adb_usb_lock(pause_seconds=pause_s))
+
+
+@csrf_exempt
+@require_POST
+def api_devices_adb_resume(request):
+    """Resume background ADB tracking after Browser WebUSB finishes."""
+    return JsonResponse(resume_adb_usb_lock())
 
 
 @csrf_exempt

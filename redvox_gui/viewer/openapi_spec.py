@@ -1361,6 +1361,31 @@ def build_openapi_spec(request=None) -> Dict[str, Any]:
         "/api/analysis/spl_png/": {
             "get": _op("Interactive 2D/3D Signal Analysis", "Export standalone high-DPI PNG of the Barometric Pressure (kPa) & Acoustic Sound Pressure Level (dB SPL re 20 uPa) chart", parameters=[_param("session_id", "query", "string", "Analysis session ID", required=True), _param("file_index", "query", "integer", "File index within session", default=0)], operation_id="exportPressureSplPng"),
         },
+        "/api/analysis/statistical_runtimes/": {
+            "get": _op("Interactive 2D/3D Signal Analysis", "Inspect available statistical execution runtimes (Python SciPy, Native R `Rscript`, Native Julia `julia`)", operation_id="getStatisticalRuntimes"),
+        },
+        "/api/analysis/statistical_suite/": {
+            "get": _op("Interactive 2D/3D Signal Analysis", "Run Advanced Multi-Stream Statistical & Cross-Correlation Suite (Pearson/Spearman/Kendall + BH FDR + Time-Lagged CCF + Welch Coherence + Granger Causality + SVD PCA + CUSUM Change-Points + Mahalanobis Anomalies + Native R/Julia execution & `.R`/`.jl`/`.csv`/`.zip` reproducible exports)", parameters=[_param("session_id", "query", "string", "Optional Signal Analysis session ID"), _param("packet_ids", "query", "string", "Comma-separated ProcessedPacket IDs"), _param("file_ids", "query", "string", "Comma-separated catalog file IDs"), _param("latest", "query", "integer", "Analyze newest N files", default=2), _param("engine", "query", "string", "Statistical runtime engine", default="auto", enum=["auto", "python", "r", "julia"]), _param("export", "query", "string", "Export format", default="json", enum=["json", "zip", "r", "julia", "csv"])], operation_id="runAdvancedStatisticalSuite"),
+            "post": _op("Interactive 2D/3D Signal Analysis", "Run Advanced Multi-Stream Statistical & Cross-Correlation Suite via JSON or multipart `.rdvxm` upload", request_body=_json_body({"session_id": {"type": "string"}, "packet_ids": {"type": "array", "items": {"type": "integer"}}, "file_ids": {"type": "array", "items": {"type": "string"}}, "engine": {"type": "string", "default": "auto"}, "export": {"type": "string", "default": "json"}}), operation_id="runAdvancedStatisticalSuitePost"),
+        },
+        "/api/devices/one_click_extract/": {
+            "post": _op("Mobile Device USB & Wireless Sync", "Conflict-free one-click extraction across one or multiple connected RedVox Android/iOS devices with strict per-device folder isolation", request_body=_json_body({"device_uid": {"type": "string"}, "serial": {"type": "string"}, "delete_after_verified_pull": {"type": "boolean", "default": False}}), operation_id="oneClickExtractDevices"),
+        },
+        "/api/devices/adb/release/": {
+            "post": _op("Mobile Device USB & Wireless Sync", "Silently pause background ADB tracking and release USB interfaces for Browser WebUSB", request_body=_json_body({"pause_seconds": {"type": "integer", "default": 120}}), operation_id="releaseAdbUsbLock"),
+        },
+        "/api/devices/adb/resume/": {
+            "post": _op("Mobile Device USB & Wireless Sync", "Resume background ADB tracking after Browser WebUSB session completes", operation_id="resumeAdbUsbLock"),
+        },
+        "/api/enhancer/ai_enhance/": {
+            "post": _op("Audio Enhancer & Plugins", "Run AI/ML Specialised Audio Enhancement with Contextual LinUCB Reinforcement Learning, ONNX Neural ERB models, HF Cloud fallback, and Hybrid Vector Memory", request_body=_json_body({"file_ids": {"type": "array", "items": {"type": "string"}}, "packet_ids": {"type": "array", "items": {"type": "integer"}}, "goal_prompt": {"type": "string"}, "mission_profile": {"type": "string", "default": "auto_ai_rl"}, "model_id": {"type": "string"}, "rl_auto_optimize": {"type": "boolean", "default": True}}), operation_id="runAiRlAudioEnhancement"),
+        },
+        "/api/enhancer/rl_feedback/": {
+            "post": _op("Audio Enhancer & Plugins", "Submit Human-in-the-Loop RLHF feedback (-1.0..+1.0 + critique) to update the audio enhancement RL policy & Hybrid Memory", request_body=_json_body({"decision_uid": {"type": "string"}, "reward": {"type": "number", "example": 1.0}, "critique": {"type": "string", "example": "excellent_clarity"}}, required=["decision_uid", "reward"]), operation_id="submitEnhancerRlFeedback"),
+        },
+        "/api/enhancer/rl_status/": {
+            "get": _op("Audio Enhancer & Plugins", "Get Specialised Audio Enhancement ML models, Contextual LinUCB RL policy metrics, mission profiles, and recent RL episodes", operation_id="getEnhancerRlStatus"),
+        },
     }
 
     return {

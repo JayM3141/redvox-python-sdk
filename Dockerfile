@@ -43,7 +43,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install OS libraries for audio DSP, Postgres, plus bundled Android ADB & optional Apple iOS USB tools
+# Install OS libraries for audio DSP, Postgres, bundled Android ADB, optional iOS USB & native R statistical runtime
 RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     ffmpeg \
@@ -54,6 +54,7 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
     netcat-openbsd \
     curl \
     adb \
+    && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends r-base-core || true) \
     && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libimobiledevice-utils ifuse usbmuxd || true) \
     && rm -rf /var/lib/apt/lists/*
 

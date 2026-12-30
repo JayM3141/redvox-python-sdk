@@ -35,6 +35,11 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
 from scipy import signal as sp_signal
 
+from .advanced_analytics_engine import (
+    build_reproducible_stats_bundle_zip,
+    detect_statistical_runtimes,
+    run_advanced_statistical_analytics,
+)
 from .ai_summary_engine import generate_ai_executive_summary
 from .audio_engine import audio_catalog, extract_audio_samples, media_root
 from .device_orientation_engine import infer_device_orientation, render_3d_phone_matplotlib_png
@@ -1099,3 +1104,141 @@ def api_analysis_spl_validate(request):
         "certificate": cert,
         "has_measured_series": bool(spl_data and spl_data.get("available")),
     })
+
+
+@csrf_exempt
+@require_http_methods(["GET"])
+def api_analysis_statistical_runtimes(request):
+    """Report availability of Python SciPy, native R (`Rscript`), and native Julia (`julia`) engines."""
+    return JsonResponse({"success": True, "runtimes": detect_statistical_runtimes()})
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def api_analysis_statistical_suite(request):
+    """
+    Execute Advanced Multi-Stream Statistical & Cross-Correlation Analytics across 1 or multiple
+    RedVox recordings (Pearson/Spearman/Kendall + BH FDR + Time-Lagged CCF + Welch Coherence +
+    Granger Causality F-Test + SVD PCA + CUSUM Change-Points + Mahalanobis Anomalies +
+    Native R / Julia execution & reproducible `.R` / `.jl` / `.csv` / `.zip` exports).
+    """
+    from .views_workspace import _parse_int_list, _split_csv, parse_request_params, resolve_unified_targets
+
+    params = parse_request_params(request)
+    preferred_engine = str(params.get("engine") or "auto").strip().lower()
+    export_fmt = str(params.get("export") or params.get("format") or "json").strip().lower()
+    try:
+        target_points = max(32, min(240, int(params.get("target_points") or 120)))
+    except (TypeError, ValueError):
+        target_points = 120
+    try:
+        granger_lag = max(1, min(6, int(params.get("granger_lag") or 3)))
+    except (TypeError, ValueError):
+        granger_lag = 3
+
+    packet_items: List[Dict[str, Any]] = []
+    temp_paths: List[Path] = []
+    try:
+        uploaded = request.FILES.getlist("files") or request.FILES.getlist("file")
+        for up in uploaded[:6]:
+            ext = Path(up.name).suffix.lower()
+            if ext not in (".rdvxm", ".rdvxz"):
+                continue
+            with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+                for chunk in up.chunks():
+                    tmp.write(chunk)
+                tp = Path(tmp.name)
+            temp_paths.append(tp)
+            packet_items.append({"path": tp, "filename": Path(up.name).name})
+
+        if not packet_items:
+            file_ids = _split_csv(params.get("file_ids") or params.get("file_id"))
+            packet_ids = _parse_int_list(params.get("packet_ids") or params.get("packet_id"))
+            extracted_ids = _parse_int_list(params.get("extracted_ids") or params.get("extracted_id"))
+            filename = str(params.get("filename") or "").strip()
+            stations = _split_csv(params.get("stations") or params.get("station_id"))
+            date_str = str(params.get("date") or "").strip()
+            try:
+                latest_n = int(params.get("latest") or 0)
+            except (TypeError, ValueError):
+                latest_n = 0
+
+            # If a session_id is supplied, extract matching filenames/ids cleanly
+            sess_id = str(params.get("session_id") or "").strip()
+            if sess_id and not (file_ids or packet_ids or extracted_ids or filename or stations or date_str or latest_n > 0):
+                try:
+                    sess = _load_session_payload(sess_id)
+                    s_fids = [str(f.get("file_id") or "") for f in (sess.get("files") or []) if f.get("file_id")]
+                    s_pids = [int(f["packet_id"]) for f in (sess.get("files") or []) if f.get("packet_id")]
+                    if s_fids:
+                        file_ids = s_fids[:6]
+                    elif s_pids:
+                        packet_ids = s_pids[:6]
+                    elif sess.get("files"):
+                        filename = str(sess["files"][0].get("filename") or "")
+                except Http404:
+                    pass
+
+            if not (file_ids or packet_ids or extracted_ids or filename or stations or date_str or latest_n > 0):
+                latest_n = 2
+
+            resolved, _ = resolve_unified_targets(
+                file_ids=file_ids,
+                packet_ids=packet_ids,
+                extracted_ids=extracted_ids,
+                filename=filename,
+                stations=stations,
+                date=date_str,
+                latest=latest_n,
+                max_items=6,
+            )
+            for r_item in resolved:
+                p = r_item.get("path")
+                if p is not None and p.exists():
+                    packet_items.append({"path": p, "filename": r_item["filename"]})
+
+        if not packet_items:
+            return JsonResponse({
+                "success": True,
+                "available": False,
+                "reason": "No indexed RedVox recordings available yet. Upload, pull via Cloud API, or extract from a device first.",
+                "runtimes": detect_statistical_runtimes(),
+            })
+
+        result = run_advanced_statistical_analytics(
+            packet_items,
+            preferred_engine=preferred_engine,
+            target_points=target_points,
+            granger_lag=granger_lag,
+        )
+
+        if export_fmt == "zip" and result.get("available"):
+            zbytes = build_reproducible_stats_bundle_zip(result)
+            resp = HttpResponse(zbytes, content_type="application/zip")
+            resp["Content-Disposition"] = f'attachment; filename="redvox_statistical_bundle_{datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")}.zip"'
+            resp["Content-Length"] = str(len(zbytes))
+            return resp
+        if export_fmt == "r" and result.get("available"):
+            txt = (result.get("reproducible_scripts") or {}).get("r_script") or ""
+            resp = HttpResponse(txt, content_type="text/plain; charset=utf-8")
+            resp["Content-Disposition"] = 'attachment; filename="redvox_statistical_analysis.R"'
+            return resp
+        if export_fmt == "julia" and result.get("available"):
+            txt = (result.get("reproducible_scripts") or {}).get("julia_script") or ""
+            resp = HttpResponse(txt, content_type="text/plain; charset=utf-8")
+            resp["Content-Disposition"] = 'attachment; filename="redvox_statistical_analysis.jl"'
+            return resp
+        if export_fmt == "csv" and result.get("available"):
+            txt = result.get("_csv_text") or ""
+            resp = HttpResponse(txt, content_type="text/csv; charset=utf-8")
+            resp["Content-Disposition"] = 'attachment; filename="redvox_synchronized_streams.csv"'
+            return resp
+
+        result.pop("_csv_text", None)
+        return JsonResponse(result)
+    finally:
+        for tp in temp_paths:
+            try:
+                tp.unlink()
+            except OSError:
+                pass

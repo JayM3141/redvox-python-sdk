@@ -1545,6 +1545,108 @@ def sync_all_devices(
         return run
 
 
+def release_adb_usb_lock(pause_seconds: int = 120, config: Optional[DeviceSyncConfig] = None) -> Dict[str, Any]:
+    """
+    Silently pause the background ADB watcher and run ``adb kill-server`` so Browser WebUSB
+    (or another exclusive USB consumer) can claim Android USB interfaces cleanly without
+    encountering 'USB interface is busy' conflicts.
+    """
+    if config is None:
+        config = get_or_create_device_sync_config()
+    pause_s = max(15, min(600, int(pause_seconds or 120)))
+    device_sync_watcher.pause_adb_for_webusb(pause_s)
+    adb_bin = find_adb_binary(config)
+    killed = False
+    msg = "Background ADB watcher paused."
+    if adb_bin:
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+            res = subprocess.run([adb_bin, "kill-server"], capture_output=True, text=True, timeout=8, creationflags=flags, check=False)
+            killed = res.returncode == 0
+            msg = "Local ADB daemon released cleanly for WebUSB."
+        except Exception as exc:  # noqa: BLE001
+            msg = f"ADB watcher paused (kill-server note: {exc})."
+    return {
+        "success": True,
+        "released": True,
+        "adb_killed": killed,
+        "paused_seconds": pause_s,
+        "message": msg,
+    }
+
+
+def resume_adb_usb_lock() -> Dict[str, Any]:
+    """Resume background ADB tracking after a Browser WebUSB session completes."""
+    device_sync_watcher.resume_adb_after_webusb()
+    return {"success": True, "resumed": True}
+
+
+def one_click_extract_devices(
+    *,
+    device_uid: Optional[str] = None,
+    serial: Optional[str] = None,
+    delete_override: Optional[bool] = None,
+    trigger: str = "one_click",
+) -> Dict[str, Any]:
+    """
+    Unified conflict-free one-click extraction across one or multiple simultaneously
+    connected RedVox Android (and iOS) devices, guaranteeing strict per-device directory
+    and metadata isolation (``usb_devices/<platform>/<Make>_<Model>_<Serial>/``).
+    """
+    config = get_or_create_device_sync_config()
+    caps = detect_device_sync_capabilities(config)
+    device_sync_watcher.resume_adb_after_webusb()
+
+    # Ensure local ADB server is awake (silently recovers if previously killed for WebUSB)
+    if caps["server_adb_usb_capable"] and caps.get("adb_path"):
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+            subprocess.run([caps["adb_path"], "start-server"], capture_output=True, timeout=12, creationflags=flags, check=False)
+        except Exception:  # noqa: BLE001
+            pass
+
+    target_uid = (device_uid or "").strip() or (f"android:{serial.strip()}" if serial and serial.strip() else None)
+    run = sync_all_devices(
+        trigger=trigger,
+        device_uid=target_uid,
+        respect_auto_sync=False,
+        delete_override=delete_override,
+    )
+
+    all_devices = [d.to_dict() for d in ConnectedMobileDevice.objects.all()]
+    connected = [d for d in all_devices if d["connection_state"] in ("connected", "syncing")]
+    unauthorized = [d for d in all_devices if d["connection_state"] in ("unauthorized", "unpaired")]
+    per_device_raw = (run.details or {}).get("devices") or []
+    dev_map = {d["device_uid"]: d for d in all_devices}
+    per_device = []
+    for st in per_device_raw:
+        uid = st.get("device_uid", "")
+        meta = dev_map.get(uid, {})
+        per_device.append({
+            **st,
+            "display_label": meta.get("display_label") or uid,
+            "serial": meta.get("serial") or "",
+            "folder_name": meta.get("folder_name") or "",
+            "relative_folder": meta.get("relative_folder") or "",
+            "color_hex": meta.get("color_hex") or "#2563eb",
+            "redvox_installed": meta.get("redvox_installed"),
+            "station_ids": meta.get("station_ids") or [],
+        })
+
+    return {
+        "success": run.files_failed == 0,
+        "transport_used": "server_adb" if caps["server_adb_usb_capable"] else "watch_folders",
+        "server_adb_usb_capable": caps["server_adb_usb_capable"],
+        "devices_connected_count": len(connected),
+        "redvox_devices_synced": sum(1 for p in per_device if not p.get("skipped_no_redvox")),
+        "non_redvox_skipped": sum(1 for p in per_device if p.get("skipped_no_redvox")),
+        "unauthorized_devices": unauthorized,
+        "per_device": per_device,
+        "devices": all_devices,
+        "run": run.to_dict(),
+    }
+
+
 # ---------------------------------------------------------------------------------------------
 # Zero-Install Browser WebUSB / Folder / iPhone Files / Host-Bridge Upload Endpoints Logic
 # ---------------------------------------------------------------------------------------------
@@ -1824,6 +1926,29 @@ class MobileDeviceSyncWatcher:
         self._last_poll_utc: Optional[str] = None
         self._events_seen = 0
         self._last_error = ""
+        self._adb_paused_until: float = 0.0
+
+    def is_adb_paused(self) -> bool:
+        return time.monotonic() < self._adb_paused_until
+
+    def pause_adb_for_webusb(self, seconds: int = 120) -> None:
+        self._adb_paused_until = time.monotonic() + max(15, min(600, int(seconds or 120)))
+        proc = self._adb_proc
+        if proc is not None:
+            try:
+                if hasattr(proc, "close"):
+                    proc.close()
+                else:
+                    proc.terminate()
+            except Exception:  # noqa: BLE001
+                pass
+            self._adb_proc = None
+
+    def resume_adb_after_webusb(self) -> None:
+        was_paused = self.is_adb_paused()
+        self._adb_paused_until = 0.0
+        if was_paused:
+            self._wake.set()
 
     @property
     def is_running(self) -> bool:
@@ -1936,17 +2061,21 @@ class MobileDeviceSyncWatcher:
                 interval = max(10, int(cfg.poll_interval_seconds or 15))
                 if cfg.enabled:
                     caps = detect_device_sync_capabilities(cfg)
-                    if caps["server_adb_usb_capable"]:
-                        self._ensure_adb_tracker(cfg)
-                    if caps["server_adb_usb_capable"] or caps["server_ios_usb_capable"] or caps["watch_folders_count"] > 0:
-                        if cfg.auto_pull_on_connect:
-                            sync_all_devices(trigger="auto_connect", respect_auto_sync=True)
-                        else:
-                            refresh_connected_devices(cfg)
-                        self._last_poll_utc = datetime.now(dt_tz.utc).isoformat()
+                    if self.is_adb_paused():
+                        # Yield USB interface cleanly while Browser WebUSB holds the handset
+                        interval = 5
                     else:
-                        # Cloud / container without USB passthrough: stay quiet and sleep longer
-                        interval = max(interval, 60)
+                        if caps["server_adb_usb_capable"]:
+                            self._ensure_adb_tracker(cfg)
+                        if caps["server_adb_usb_capable"] or caps["server_ios_usb_capable"] or caps["watch_folders_count"] > 0:
+                            if cfg.auto_pull_on_connect:
+                                sync_all_devices(trigger="auto_connect", respect_auto_sync=True)
+                            else:
+                                refresh_connected_devices(cfg)
+                            self._last_poll_utc = datetime.now(dt_tz.utc).isoformat()
+                        else:
+                            # Cloud / container without USB passthrough: stay quiet and sleep longer
+                            interval = max(interval, 60)
             except Exception as exc:  # noqa: BLE001
                 self._last_error = str(exc)
                 logger.debug("Mobile device watcher tick skipped: %s", exc)
@@ -1963,6 +2092,7 @@ class MobileDeviceSyncWatcher:
         return {
             "running": self.is_running,
             "adb_tracker_active": bool(self._adb_tracker_thread and self._adb_tracker_thread.is_alive()),
+            "adb_paused_for_webusb": self.is_adb_paused(),
             "events_seen": self._events_seen,
             "last_event_utc": self._last_event_utc,
             "last_poll_utc": self._last_poll_utc,

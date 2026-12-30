@@ -28,6 +28,160 @@ const DEFAULT_ANDROID_ROOTS = [
   '/sdcard/Download/RedVox',
 ];
 
+const DEFAULT_REDVOX_PACKAGES = ['io.redvox.infrasoundrecorder', 'io.redvox.'];
+const LOCAL_BRIDGE_BASE = 'http://127.0.0.1:8765';
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchQuiet(url, opts = {}, timeoutMs = 1500) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function silentlyReleaseLocalAdb(pauseSeconds = 120) {
+  // Silently ask BOTH the active Django server (when local) AND any local host bridge
+  // on 127.0.0.1:8765 to pause ADB tracking and run `adb kill-server` so Chrome WebUSB
+  // can claim the USB interface with ZERO user intervention or error banner.
+  await Promise.allSettled([
+    fetchQuiet(
+      '/api/devices/adb/release/',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pause_seconds: pauseSeconds }),
+      },
+      2500
+    ),
+    fetchQuiet(
+      `${LOCAL_BRIDGE_BASE}/release-adb`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pause_seconds: pauseSeconds }),
+      },
+      900
+    ),
+  ]);
+}
+
+async function silentlyResumeLocalAdb() {
+  await fetchQuiet(
+    '/api/devices/adb/resume/',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+    1500
+  );
+}
+
+async function silentlyDelegateToLocalAdb(serial, deleteAfterVerify = false) {
+  // Fallback 1: Active Django server's own bundled ADB (when running locally / Linux Docker USB)
+  const srvResp = await fetchQuiet(
+    '/api/devices/one_click_extract/',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        serial: serial || undefined,
+        delete_after_verified_pull: Boolean(deleteAfterVerify),
+      }),
+    },
+    180000
+  );
+  if (srvResp && srvResp.ok) {
+    const data = await srvResp.json().catch(() => null);
+    if (data && data.server_adb_usb_capable && ((data.per_device || []).length > 0 || (data.devices_connected_count || 0) > 0)) {
+      const matched =
+        (data.per_device || []).find((d) => !serial || d.serial === serial || d.device_uid === `android:${serial}`) ||
+        (data.per_device || [])[0] ||
+        {};
+      return {
+        delegated: true,
+        transport: 'server_adb',
+        serial: matched.serial || serial || '',
+        manufacturer: '',
+        model: matched.display_label || 'Android Device',
+        os_version: 'Android',
+        discovered: matched.discovered || (data.run && data.run.files_discovered) || 0,
+        pulled: matched.pulled || (data.run && data.run.files_pulled) || 0,
+        ingested: matched.ingested || (data.run && data.run.files_ingested) || 0,
+        skipped_duplicate: matched.skipped_duplicate || (data.run && data.run.files_skipped_duplicate) || 0,
+        skipped_active: matched.skipped_active || (data.run && data.run.files_skipped_active) || 0,
+        deleted_remote: matched.deleted_remote || (data.run && data.run.files_deleted_remote) || 0,
+        failed: matched.failed || (data.run && data.run.files_failed) || 0,
+        skipped_no_redvox: Boolean(matched.skipped_no_redvox),
+        errors: matched.errors || [],
+        per_device: data.per_device || [],
+      };
+    }
+  }
+
+  // Fallback 2: Local laptop RedVox Auto-Launch / USB Bridge helper on 127.0.0.1:8765 (works even from Railway HTTPS!)
+  const brResp = await fetchQuiet(
+    `${LOCAL_BRIDGE_BASE}/sync`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        serial: serial || undefined,
+        server_url: window.location.origin,
+        delete_after_verify: Boolean(deleteAfterVerify),
+      }),
+    },
+    180000
+  );
+  if (brResp && brResp.ok) {
+    const bd = await brResp.json().catch(() => null);
+    if (bd && bd.success) {
+      return {
+        delegated: true,
+        transport: 'local_host_bridge',
+        serial: serial || '',
+        manufacturer: '',
+        model: bd.model || 'Android Device',
+        os_version: 'Android',
+        discovered: bd.discovered || 0,
+        pulled: bd.pulled || 0,
+        ingested: bd.ingested || 0,
+        skipped_duplicate: bd.skipped_duplicate || 0,
+        skipped_active: bd.skipped_active || 0,
+        deleted_remote: bd.deleted_remote || 0,
+        failed: bd.failed || 0,
+        errors: bd.errors || [],
+        per_device: bd.per_device || [],
+      };
+    }
+  }
+  return null;
+}
+
+async function checkRedvoxInstalledWebUsb(adb, patterns = DEFAULT_REDVOX_PACKAGES) {
+  try {
+    const out = await adb.subprocess.noneProtocol.spawnWaitText(['pm', 'list', 'packages']);
+    const lowPats = (patterns || DEFAULT_REDVOX_PACKAGES).map((p) => String(p || '').trim().toLowerCase()).filter(Boolean);
+    const matched = [];
+    for (const rawLine of String(out || '').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      const pkg = line.startsWith('package:') ? line.slice(8).trim() : line;
+      if (!pkg) continue;
+      const low = pkg.toLowerCase();
+      if (lowPats.some((pat) => low === pat || low.startsWith(pat))) {
+        matched.push(pkg);
+      }
+    }
+    return { installed: matched.length > 0, packages: matched };
+  } catch {
+    return { installed: null, packages: [] };
+  }
+}
+
 const credentialStore = new AdbWebCredentialStore('RedVox SDK GUI');
 
 function isSupported() {
@@ -234,11 +388,14 @@ class RedVoxWebUsbManager {
       includeRdvxz = true,
       minFileAgeSeconds = 25,
       deleteAfterVerify = false,
+      requireRedvoxInstalled = true,
+      redvoxPackages = DEFAULT_REDVOX_PACKAGES,
       onProgress = () => {},
     } = options;
 
     let adb = null;
     let sync = null;
+    let releasedLocalAdb = false;
     const summary = {
       serial: usbDev.serial,
       manufacturer: '',
@@ -249,6 +406,7 @@ class RedVoxWebUsbManager {
       ingested: 0,
       skipped_duplicate: 0,
       skipped_active: 0,
+      skipped_no_redvox: false,
       deleted_remote: 0,
       failed: 0,
       errors: [],
@@ -259,17 +417,66 @@ class RedVoxWebUsbManager {
         phase: 'connecting',
         message: `Connecting to ${usbDev.name || usbDev.serial} (tap "Allow USB debugging" on the phone if prompted)...`,
       });
-      let connection;
-      try {
-        connection = await usbDev.connect();
-      } catch (err) {
-        if (err instanceof AdbDaemonWebUsbDevice.DeviceBusyError || /claim|busy/i.test(String(err))) {
-          throw new Error(
-            'USB interface is busy — another ADB server (such as local adb.exe) is holding this phone. ' +
-              'Either use Server-Side ADB Sync above, or run "adb kill-server" once before connecting via Browser WebUSB.'
-          );
+      let connection = null;
+      let lastConnectErr = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          connection = await usbDev.connect();
+          lastConnectErr = null;
+          break;
+        } catch (err) {
+          lastConnectErr = err;
+          const isBusy =
+            err instanceof AdbDaemonWebUsbDevice.DeviceBusyError ||
+            /claim|busy|in use|access denied/i.test(String(err));
+          if (!isBusy) {
+            throw err;
+          }
+          // Silently resolve USB interface contention in the background with ZERO error banner:
+          // 1) Ask local Django server & local host bridge to pause watcher and run `adb kill-server`
+          if (attempt === 0) {
+            onProgress({
+              phase: 'connecting',
+              message: `Coordinating USB channel for ${usbDev.name || usbDev.serial}...`,
+            });
+            await silentlyReleaseLocalAdb(150);
+            releasedLocalAdb = true;
+            await sleep(750);
+          } else if (attempt === 1) {
+            await sleep(1100);
+          } else if (attempt === 2) {
+            // If an external ADB process still holds the phone, silently hand off to
+            // Server-Side ADB or the local laptop bridge so extraction completes in one click!
+            onProgress({
+              phase: 'connecting',
+              message: `Routing ${usbDev.name || usbDev.serial} via active local ADB channel...`,
+            });
+            const delegated = await silentlyDelegateToLocalAdb(usbDev.serial, deleteAfterVerify);
+            if (delegated) {
+              releasedLocalAdb = false; // Server-side ADB is active and just completed
+              onProgress({
+                phase: 'done',
+                message: `Synced ${delegated.model}: ${delegated.ingested} ingested, ${delegated.skipped_duplicate} duplicates skipped.`,
+              });
+              return delegated;
+            }
+            await silentlyReleaseLocalAdb(150);
+            await sleep(1300);
+          }
         }
-        throw err;
+      }
+      if (!connection) {
+        // Final silent delegation attempt before giving a gentle non-blocking status
+        const delegated = await silentlyDelegateToLocalAdb(usbDev.serial, deleteAfterVerify);
+        if (delegated) {
+          releasedLocalAdb = false;
+          onProgress({
+            phase: 'done',
+            message: `Synced ${delegated.model}: ${delegated.ingested} ingested, ${delegated.skipped_duplicate} duplicates skipped.`,
+          });
+          return delegated;
+        }
+        throw lastConnectErr || new Error('Could not open USB connection to device.');
       }
 
       const transport = await AdbDaemonTransport.authenticate({
@@ -286,6 +493,18 @@ class RedVoxWebUsbManager {
         summary.os_version = rel ? `Android ${rel}` : 'Android';
       } catch {
         // Non-fatal; fallback to USB productName
+      }
+
+      if (requireRedvoxInstalled) {
+        const rvChk = await checkRedvoxInstalledWebUsb(adb, redvoxPackages);
+        if (rvChk.installed === false) {
+          summary.skipped_no_redvox = true;
+          onProgress({
+            phase: 'done',
+            message: `Skipped ${summary.model} (${usbDev.serial}) — RedVox is not installed on this device.`,
+          });
+          return summary;
+        }
       }
 
       const deviceUid = `android:${usbDev.serial}`;
@@ -423,8 +642,21 @@ class RedVoxWebUsbManager {
       if (adb) {
         await adb.close().catch(() => {});
       }
+      if (releasedLocalAdb) {
+        await silentlyResumeLocalAdb().catch(() => {});
+      }
       this.activeSyncs.delete(usbDev.serial);
     }
+  }
+
+  async probeLocalBridge() {
+    const resp = await fetchQuiet(`${LOCAL_BRIDGE_BASE}/status`, { method: 'GET' }, 650);
+    if (!resp || !resp.ok) return null;
+    return resp.json().catch(() => null);
+  }
+
+  async syncViaLocalBridge(serial = '', deleteAfterVerify = false) {
+    return silentlyDelegateToLocalAdb(serial, deleteAfterVerify);
   }
 }
 

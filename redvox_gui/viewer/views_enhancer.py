@@ -41,6 +41,13 @@ from .audio_engine import (
     resample_audio,
 )
 from .holistic_processor import convert_samples_to_wav_bytes, extract_holistic_packet_data
+from .ml_audio_enhancer import (
+    AI_MISSION_PROFILES,
+    ensure_enhancer_models_seeded,
+    get_enhancer_rl_dashboard,
+    run_ai_rl_audio_enhancement,
+    submit_enhancer_rl_feedback,
+)
 from .models import EnhancedAudioTranscript
 from .plugin_engine import compute_enhancement_metrics, get_plugin_registry
 from .profile_settings import format_timestamp_with_pattern, get_active_date_format
@@ -245,22 +252,317 @@ def audio_enhancer_view(request):
 
 @require_GET
 def api_enhancer_plugins(request):
-    """List all signal enhancement plugins, presets, and isolated EnhancedAudioTranscript history."""
+    """List specialised ML/RL audio enhancement models, mission profiles, legacy DSP plugins & isolated transcripts."""
     reg = get_plugin_registry()
     all_plugs = reg.list_plugins()
     transforms = [p for p in all_plugs if p.get("kind") == "signal_transform"]
     extractors = [p for p in all_plugs if p.get("kind") == "feature_extractor"]
+    rl_dash = get_enhancer_rl_dashboard()
     try:
         transcripts = [t.to_dict() for t in EnhancedAudioTranscript.objects.all()[:50]]
     except Exception:  # noqa: BLE001
         transcripts = []
     return JsonResponse({
         "success": True,
+        "ml_models": rl_dash["models"],
+        "mission_profiles": rl_dash["mission_profiles"],
+        "rl_summary": rl_dash["rl_summary"],
+        "recent_rl_decisions": rl_dash["recent_decisions"],
         "transform_plugins": transforms,
         "feature_plugins": extractors,
         "presets": ENHANCER_PRESETS,
         "enhanced_transcripts": transcripts,
     })
+
+
+@require_GET
+def api_enhancer_rl_status(request):
+    """Return specialised audio enhancement ML models, Contextual LinUCB RL stats, and recent RL episodes."""
+    return JsonResponse(get_enhancer_rl_dashboard())
+
+
+@csrf_exempt
+@require_POST
+def api_enhancer_ai_enhance(request):
+    """
+    AI/ML-driven Specialised Audio Enhancement with Closed-Loop Contextual LinUCB
+    Reinforcement Learning & Hybrid Vector Memory (replaces manual DSP slider workflows).
+    """
+    reg = get_plugin_registry()
+    date_fmt = get_active_date_format()
+    from .views_workspace import _parse_int_list, _split_csv, parse_request_params, resolve_unified_targets
+
+    params = parse_request_params(request)
+    goal_prompt = str(params.get("goal_prompt") or params.get("prompt") or "").strip()
+    mission_profile = str(params.get("mission_profile") or "auto_ai_rl").strip()
+    explicit_model_id = str(params.get("model_id") or "").strip() or None
+    rl_opt_raw = params.get("rl_auto_optimize", True)
+    rl_auto_optimize = rl_opt_raw if isinstance(rl_opt_raw, bool) else str(rl_opt_raw).lower() in ("1", "true", "yes", "on")
+    allow_hf_raw = params.get("allow_hf_cloud", True)
+    allow_hf_cloud = allow_hf_raw if isinstance(allow_hf_raw, bool) else str(allow_hf_raw).lower() in ("1", "true", "yes", "on")
+    aggr_override = None
+    if params.get("aggressiveness") not in (None, "", "auto"):
+        try:
+            aggr_override = float(params["aggressiveness"])
+        except (TypeError, ValueError):
+            aggr_override = None
+
+    file_ids = _split_csv(params.get("file_ids") or params.get("file_id"))
+    packet_ids = _parse_int_list(params.get("packet_ids") or params.get("packet_id"))
+    extracted_ids = _parse_int_list(params.get("extracted_ids") or params.get("extracted_id"))
+    filename = str(params.get("filename") or "").strip()
+    stations = _split_csv(params.get("stations") or params.get("station_id"))
+    date_str = str(params.get("date") or "").strip()
+    try:
+        latest_n = int(params.get("latest") or 0)
+    except (TypeError, ValueError):
+        latest_n = 0
+    try:
+        max_files = min(8, max(1, int(params.get("max_files") or 6)))
+    except (TypeError, ValueError):
+        max_files = 6
+    merge_raw = params.get("merge_sequential", True)
+    merge_sequential = merge_raw if isinstance(merge_raw, bool) else str(merge_raw).lower() in ("1", "true", "yes", "on")
+    gap_mode = str(params.get("gap_mode") or "skip").lower()
+
+    uploaded_files = request.FILES.getlist("files") or request.FILES.getlist("file")
+    entries: List[Dict[str, Any]] = []
+    temp_paths: List[Path] = []
+    resolved_file_ids: List[str] = []
+
+    try:
+        for up in uploaded_files:
+            ext = Path(up.name).suffix.lower()
+            if ext not in (".rdvxm", ".rdvxz"):
+                continue
+            with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+                for chunk in up.chunks():
+                    tmp.write(chunk)
+                tp = Path(tmp.name)
+            temp_paths.append(tp)
+            entries.append(_load_packet_audio_entry(tp, Path(up.name).name))
+
+        has_selector = bool(file_ids or packet_ids or extracted_ids or filename or stations or date_str or latest_n > 0)
+        if not has_selector and not entries:
+            latest_n = 1
+            has_selector = True
+
+        if has_selector and len(entries) < max_files:
+            resolved, _ = resolve_unified_targets(
+                file_ids=file_ids,
+                packet_ids=packet_ids,
+                extracted_ids=extracted_ids,
+                filename=filename,
+                stations=stations,
+                date=date_str,
+                latest=latest_n,
+                max_items=max_files - len(entries),
+            )
+            for item_r in resolved:
+                p = item_r.get("path")
+                if p is not None and p.exists() and p.suffix.lower() in (".rdvxm", ".rdvxz"):
+                    loaded = _load_packet_audio_entry(p, item_r["filename"])
+                    loaded["file_id"] = item_r.get("file_id") or ""
+                    loaded["packet_id"] = item_r.get("packet_id")
+                    entries.append(loaded)
+                    if loaded["file_id"]:
+                        resolved_file_ids.append(loaded["file_id"])
+
+        if not entries:
+            return JsonResponse({"success": False, "error": "Select or upload at least one .rdvxm/.rdvxz recording first."}, status=400)
+
+        entries.sort(key=lambda e: (e["start_epoch_s"], e["filename"]))
+        session_uid = f"aiml_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+        s_dir = _enhancer_root() / session_uid
+        s_dir.mkdir(parents=True, exist_ok=True)
+        m_root = media_root().resolve()
+
+        individual_results: List[Dict[str, Any]] = []
+        enhanced_entries: List[Dict[str, Any]] = []
+        primary_ai_meta: Optional[Dict[str, Any]] = None
+
+        for idx, item in enumerate(entries):
+            orig_sig = item["samples"]
+            sr = float(item["sample_rate_hz"])
+            ai_res = run_ai_rl_audio_enhancement(
+                orig_sig,
+                sr,
+                goal_prompt=goal_prompt,
+                mission_profile=mission_profile,
+                explicit_model_id=explicit_model_id,
+                rl_auto_optimize=rl_auto_optimize,
+                allow_hf_cloud=allow_hf_cloud,
+                aggressiveness_override=aggr_override,
+                station_id=item["station_id"],
+                filename=item["filename"],
+            )
+            enh_sig = ai_res.pop("enhanced_samples")
+            if primary_ai_meta is None:
+                primary_ai_meta = ai_res
+
+            orig_wav_bytes, _ = convert_samples_to_wav_bytes(orig_sig, sr)
+            enh_wav_bytes, enh_wav_sr = convert_samples_to_wav_bytes(enh_sig, sr)
+            stem = Path(item["filename"]).stem
+            orig_name = f"{idx+1:02d}_{stem}_original.wav"
+            enh_name = f"{idx+1:02d}_{stem}_ai_enhanced.wav"
+            (s_dir / orig_name).write_bytes(orig_wav_bytes)
+            (s_dir / enh_name).write_bytes(enh_wav_bytes)
+            sha_hex = hashlib.sha256(enh_wav_bytes).hexdigest()
+            metrics = compute_enhancement_metrics(orig_sig, enh_sig, sr)
+
+            individual_results.append({
+                "index": idx,
+                "file_id": item.get("file_id") or "",
+                "packet_id": item.get("packet_id"),
+                "filename": item["filename"],
+                "station_id": item["station_id"],
+                "device_label": item["device_label"],
+                "api_version": item["api_version"],
+                "start_epoch_s": item["start_epoch_s"],
+                "formatted_timestamp": format_timestamp_with_pattern(item["start_epoch_s"] or item["filename"], date_fmt),
+                "duration_s": round(item["duration_s"], 3),
+                "sample_rate_hz": round(sr, 1),
+                "wav_sample_rate_hz": int(enh_wav_sr),
+                "original_wav_url": f"/media/{(s_dir / orig_name).resolve().relative_to(m_root).as_posix()}",
+                "enhanced_wav_url": f"/media/{(s_dir / enh_name).resolve().relative_to(m_root).as_posix()}",
+                "enhanced_wav_name": enh_name,
+                "sha256": sha_hex,
+                "metrics": metrics,
+                "selected_model": ai_res["selected_model"],
+                "decision_uid": ai_res["decision_uid"],
+                "perceptual_metrics": ai_res["perceptual_metrics"],
+            })
+
+            enh_copy = dict(item)
+            enh_copy["samples"] = enh_sig
+            enh_copy["sample_rate_hz"] = sr
+            enhanced_entries.append(enh_copy)
+
+        boundaries: List[Dict[str, Any]] = []
+        is_merged = len(entries) > 1 and merge_sequential
+        if is_merged:
+            primary_orig, primary_sr, boundaries = _stitch_sequential_entries(entries, gap_mode=gap_mode)
+            primary_enh, enh_sr_m, _ = _stitch_sequential_entries(enhanced_entries, gap_mode=gap_mode)
+            orig_wav_b, _ = convert_samples_to_wav_bytes(primary_orig, primary_sr)
+            enh_wav_b, out_wav_sr = convert_samples_to_wav_bytes(primary_enh, enh_sr_m)
+            primary_orig_path = s_dir / "merged_original.wav"
+            primary_enh_path = s_dir / "merged_enhanced.wav"
+            primary_orig_path.write_bytes(orig_wav_b)
+            primary_enh_path.write_bytes(enh_wav_b)
+            primary_metrics = compute_enhancement_metrics(primary_orig, primary_enh, enh_sr_m)
+            wf_cmp, spec_cmp = _compact_compare_curves(primary_orig, primary_enh, enh_sr_m)
+            total_dur_s = float(primary_enh.size / max(enh_sr_m, 1.0))
+        else:
+            primary_orig = entries[0]["samples"]
+            primary_enh = enhanced_entries[0]["samples"]
+            enh_sr_m = float(enhanced_entries[0]["sample_rate_hz"])
+            primary_orig_path = s_dir / individual_results[0]["original_wav_url"].rsplit("/", 1)[-1]
+            primary_enh_path = s_dir / individual_results[0]["enhanced_wav_name"]
+            out_wav_sr = individual_results[0]["wav_sample_rate_hz"]
+            primary_metrics = individual_results[0]["metrics"]
+            wf_cmp, spec_cmp = _compact_compare_curves(primary_orig, primary_enh, enh_sr_m)
+            total_dur_s = individual_results[0]["duration_s"]
+            boundaries = [{
+                "filename": entries[0]["filename"],
+                "station_id": entries[0]["station_id"],
+                "start_s": 0.0,
+                "end_s": round(total_dur_s, 3),
+                "start_epoch_s": entries[0]["start_epoch_s"],
+            }]
+
+        vibro_feats = reg.run_feature_plugin("vibroacoustic_wwz_metrics", primary_enh, enh_sr_m)
+        sel_m = (primary_ai_meta or {}).get("selected_model") or {}
+        prov_sha = hashlib.sha256(
+            json.dumps({
+                "session_uid": session_uid,
+                "model_id": sel_m.get("model_id"),
+                "decision_uid": (primary_ai_meta or {}).get("decision_uid"),
+                "files": [f["sha256"] for f in individual_results],
+            }, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+
+        manifest = {
+            "session_uid": session_uid,
+            "mode": "ai_ml_rl",
+            "created_utc": datetime.now(timezone.utc).isoformat(),
+            "is_merged": is_merged,
+            "gap_mode": gap_mode,
+            "file_count": len(entries),
+            "source_filenames": [e["filename"] for e in entries],
+            "station_ids": sorted({e["station_id"] for e in entries}),
+            "plugins_applied": [{"plugin_id": sel_m.get("model_id", "ml_enh:auto"), "display_name": sel_m.get("display_name", "AI Specialised Model")}],
+            "ai_rl": primary_ai_meta,
+            "provenance_sha256": prov_sha,
+            "duration_s": round(total_dur_s, 3),
+            "sample_rate_hz": round(float(out_wav_sr), 1),
+            "primary_original_relpath": primary_orig_path.resolve().relative_to(m_root).as_posix(),
+            "primary_enhanced_relpath": primary_enh_path.resolve().relative_to(m_root).as_posix(),
+            "boundaries": boundaries,
+            "metrics": primary_metrics,
+            "vibroacoustic_metrics": vibro_feats,
+            "individual_files": individual_results,
+        }
+        (s_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+        return JsonResponse({
+            "success": True,
+            "mode": "ai_ml_rl",
+            "session_uid": session_uid,
+            "resolved_file_ids": resolved_file_ids,
+            "is_merged": is_merged,
+            "file_count": len(entries),
+            "duration_s": round(total_dur_s, 3),
+            "sample_rate_hz": round(float(out_wav_sr), 1),
+            "original_wav_url": f"/media/{manifest['primary_original_relpath']}",
+            "enhanced_wav_url": f"/media/{manifest['primary_enhanced_relpath']}",
+            "export_wav_url": f"/api/enhancer/export/{session_uid}/wav/",
+            "export_zip_url": f"/api/enhancer/export/{session_uid}/zip/",
+            "plugins_applied": manifest["plugins_applied"],
+            "ai_rl": primary_ai_meta,
+            "provenance_sha256": prov_sha,
+            "metrics": primary_metrics,
+            "vibroacoustic_metrics": vibro_feats,
+            "boundaries": boundaries,
+            "individual_files": individual_results,
+            "waveform_compare": wf_cmp,
+            "spectrum_compare": spec_cmp,
+            "rl_dashboard": get_enhancer_rl_dashboard(),
+        })
+    except ValueError as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=400)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("AI/ML RL audio enhancement failed")
+        return JsonResponse({"success": False, "error": f"AI/ML audio enhancement failed: {exc}"}, status=500)
+    finally:
+        for tp in temp_paths:
+            try:
+                tp.unlink()
+            except OSError:
+                pass
+
+
+@csrf_exempt
+@require_POST
+def api_enhancer_rl_feedback(request):
+    """Submit Human-in-the-Loop RLHF feedback (-1.0..+1.0 + critique) to adapt the audio enhancement RL policy."""
+    try:
+        body = json.loads(request.body.decode("utf-8")) if request.body else {}
+    except Exception:  # noqa: BLE001
+        body = dict(request.POST)
+    decision_uid = str(body.get("decision_uid") or "").strip()
+    if not decision_uid:
+        return JsonResponse({"success": False, "error": "decision_uid is required."}, status=400)
+    try:
+        reward = float(body.get("reward") if body.get("reward") is not None else body.get("human_reward", 0.0))
+        res = submit_enhancer_rl_feedback(
+            decision_uid=decision_uid,
+            human_reward=reward,
+            critique=str(body.get("critique") or "").strip(),
+            note=str(body.get("note") or "").strip(),
+        )
+        return JsonResponse({**res, "rl_dashboard": get_enhancer_rl_dashboard()})
+    except ValueError as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=404)
 
 
 @csrf_exempt
